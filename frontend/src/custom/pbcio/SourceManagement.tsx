@@ -132,7 +132,10 @@ export function SyncForm({ fixedSource }: { fixedSource?: string }) {
       {['daily', 'trading_status'].includes(selectedDataset) && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={allSymbols} onChange={event => setAllSymbols(event.target.checked)} />按目录范围分批</label>}
       {allSymbols && ['daily', 'trading_status'].includes(selectedDataset) && <><label className="text-sm">市场 <select className={inputClass} value={market} onChange={event => setMarket(event.target.value)}><option value="CN">境内</option><option value="HK">港股</option><option value="US">美股</option></select></label><label className="text-sm">对象 <select className={inputClass} value={assetType} onChange={event => setAssetType(event.target.value)}><option value="stock">个股</option><option value="index">指数</option><option value="fund">基金</option></select></label></>}
     </div>
-    <label className="block text-sm">附加参数<textarea aria-label="附加同步参数" value={additional} onChange={event => setAdditional(event.target.value)} className={inputClass + ' mt-1 block min-h-20 w-full font-mono'} /></label>
+    <details className="rounded-btn border border-border/60 p-3">
+      <summary className="cursor-pointer text-sm text-secondary">高级参数</summary>
+      <label className="mt-3 block text-sm">附加参数<textarea aria-label="附加同步参数" value={additional} onChange={event => setAdditional(event.target.value)} className={inputClass + ' mt-1 block min-h-20 w-full font-mono'} /></label>
+    </details>
     <div className="flex flex-wrap items-center gap-3">
       <label className="text-sm">更新间隔 <input type="number" min={5} value={interval} onChange={event => setInterval(Number(event.target.value))} className={inputClass + ' w-24'} /> 分钟</label>
       <label className="text-sm">优先级 <select value={priority} onChange={event => setPriority(Number(event.target.value))} className={inputClass}>

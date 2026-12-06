@@ -119,23 +119,25 @@ class ResearchRelationCollector(ExtCollector):
         return result
 
 
-class FundManagerTable:
-    """Native relation for the catalog's manager names, tied to the raw archive."""
+class _VerifiedArchiveTable:
+    """Publish a queryable native snapshot after verifying the archived relation."""
 
-    _ID = "pbcio_standard_fund_managers"
-    _READ_COLUMNS = ("symbol", "name", "manager_name", "begin_date", "end_date", "announcement_date", "ann_date", "date")
-    _LEGACY_COLUMNS = ("manager_name", "ann_date", "date")
+    _DATASET: str
+    _DESCRIPTION: str
+    _EXTRA_COLUMNS: tuple[str, ...] = ()
     _VERSION = 1
     _MAX_ROWS = 1_000_000
 
     def __init__(self, store: ResearchStore) -> None:
         self.store = store
         self.data_dir = store.root.parent
-        self.directory = self.data_dir / "ext_data" / self._ID
+        self.table_id = "pbcio_standard_" + self._DATASET
+        self.directory = self.data_dir / "ext_data" / self.table_id
+        self.collector = ResearchRelationCollector(self._DATASET)
+        self._verified_frame: tuple[tuple, pl.DataFrame] | None = None
 
-    @staticmethod
-    def _source_fingerprint(manifest: dict) -> str:
-        sources = manifest["datasets"].get("fund_managers", {})
+    def _source_fingerprint(self, manifest: dict) -> str:
+        sources = manifest["datasets"].get(self._DATASET, {})
         # Use the same source and object order as the compatibility reader.
         objects = [(source, row.get("sha256") or row["path"]) for source, partitions in sources.items()
                    for row in sorted(partitions.values(), key=lambda entry: entry.get("updated_at", ""))]
@@ -153,21 +155,35 @@ class FundManagerTable:
             pass
         return None
 
-    def catalog_rows(self, manifest: dict) -> list[dict] | None:
-        checked = self._checked_partition(self._source_fingerprint(manifest))
+    def _read_frame(self, manifest: dict, columns: tuple[str, ...]) -> pl.DataFrame | None:
+        fingerprint = self._source_fingerprint(manifest)
+        try:
+            index = (self.directory / "archive.json").stat()
+            partition = (self.directory / "part.parquet").stat()
+        except OSError:
+            return None
+        signature = tuple((stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) for stat in (index, partition))
+        key = (fingerprint, columns, signature)
+        cached = self._verified_frame
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        checked = self._checked_partition(fingerprint)
         if checked is None:
             return None
         contents, rows = checked
         try:
-            frame = pl.read_parquet(BytesIO(contents), columns=self._READ_COLUMNS)
+            frame = pl.read_parquet(BytesIO(contents), columns=columns)
         except (OSError, ValueError, pl.exceptions.PolarsError):
             return None
-        return frame.to_dicts() if frame.height == rows else None
+        if frame.height != rows:
+            return None
+        self._verified_frame = (key, frame)
+        return frame
 
     def refresh(self) -> None:
         """Reconcile a committed archive on the existing research worker."""
         manifest = self.store.manifest()
-        sources = manifest["datasets"].get("fund_managers", {})
+        sources = manifest["datasets"].get(self._DATASET, {})
         if not sources:
             return
         fingerprint = self._source_fingerprint(manifest)
@@ -176,27 +192,31 @@ class FundManagerTable:
         try:
             self._write_verified(manifest, fingerprint)
         except (OSError, ValueError, TypeError, RuntimeError, pl.exceptions.PolarsError) as exc:
-            logger.warning("基金经理任期标准表未通过核验，继续读取已发布档案 (%s)", type(exc).__name__)
+            logger.warning("%s标准表未通过核验，继续读取已发布档案 (%s)", self.collector.label, type(exc).__name__)
 
     def _write_verified(self, manifest: dict, fingerprint: str) -> None:
-        partitions = manifest["datasets"]["fund_managers"].values()
+        partitions = manifest["datasets"][self._DATASET].values()
         if sum(row["rows"] for partition in partitions for row in partition.values()) > self._MAX_ROWS:
-            raise ValueError("基金经理任期档案超出当前标准表单次处理上限")
+            raise ValueError("研究档案超出标准表单次处理上限")
         with self.store.read_snapshot(manifest):
-            rows = self.store.rows("fund_managers", limit=self._MAX_ROWS)
+            rows = self.store.rows(self._DATASET, limit=self._MAX_ROWS)
         if not rows:
             return
-        collector = ResearchRelationCollector("fund_managers")
+        collector = self.collector
         projected = []
         for row in rows:
             values = collector._project(row, manifest)
-            values.update({field: str(row[field]) if row.get(field) else None for field in self._LEGACY_COLUMNS})
+            values.update({field: str(row[field]) if row.get(field) is not None else None for field in self._EXTRA_COLUMNS})
             projected.append(values)
         fields = [ExtField.from_dict(field) for field in collector.default_fields]
-        fields.extend(ExtField(name, dtype="string") for name in self._LEGACY_COLUMNS)
-        config = ExtConfig(self._ID, collector.label, collector.default_mode, fields,
-                           description="PBCIO 根据已发布基金经理档案逐值核验，自动更新。",
-                           primary_key=collector.required_primary_key)
+        fields.extend(ExtField(name, dtype="string") for name in self._EXTRA_COLUMNS)
+        primary_key = collector.required_primary_key
+        if collector.default_mode == "timeseries":
+            # The original daily collector uses the partition date as part of
+            # its key. The query snapshot includes that dimension explicitly.
+            primary_key = (*primary_key, "date")
+        config = ExtConfig(self.table_id, collector.label, "snapshot", fields,
+                           description=self._DESCRIPTION, primary_key=primary_key)
         configs = ExtConfigStore(self.data_dir)
         with self.store._publish_guard():
             if self._source_fingerprint(self.store.manifest()) != fingerprint:
@@ -217,8 +237,46 @@ class FundManagerTable:
                                     replace_partition=True, keep_strategy_cache=True)
             payload = (self.directory / "part.parquet").read_bytes()
             if count != len(rows) or pl.read_parquet(BytesIO(payload)).to_dicts() != projected:
-                raise ValueError("基金经理任期标准表字段或主键未通过逐值核验")
+                raise ValueError("标准表字段或主键未通过逐值核验")
             write_json(self.directory / "archive.json", {
                 "schema": self._VERSION, "source_fingerprint": fingerprint, "archive_generation": manifest["generation"],
                 "parquet_sha256": hashlib.sha256(payload).hexdigest(), "rows": count,
             }, private=True)
+
+
+class FundManagerTable(_VerifiedArchiveTable):
+    _DATASET = "fund_managers"
+    _DESCRIPTION = "PBCIO 根据已发布基金经理档案逐值核验，自动更新。"
+    _EXTRA_COLUMNS = ("manager_name", "ann_date", "date")
+    _READ_COLUMNS = ("symbol", "name", "manager_name", "begin_date", "end_date", "announcement_date", "ann_date", "date")
+
+    def catalog_rows(self, manifest: dict) -> list[dict] | None:
+        frame = self._read_frame(manifest, self._READ_COLUMNS)
+        return frame.to_dicts() if frame is not None else None
+
+
+class YieldCurveTable(_VerifiedArchiveTable):
+    _DATASET = "yield_curve"
+    _DESCRIPTION = "PBCIO 根据已发布收益率曲线逐值核验，供同快照的利差查询。"
+    _EXTRA_COLUMNS = ("filing_date", "announcement_date", "ann_date")
+    _READ_COLUMNS = ("symbol", "source", "date", "term_years", "value", "unit", "currency", "curve_provider", "yield_type", *_EXTRA_COLUMNS)
+
+    def spread_rows(self, manifest: dict, legs: tuple[tuple[str, str, float], tuple[str, str, float]],
+                    *, start: str, end: str, as_of: str) -> tuple[list[dict], list[dict]] | None:
+        frame = self._read_frame(manifest, self._READ_COLUMNS)
+        if frame is None:
+            return None
+        window = frame.filter(
+            pl.col("date").is_between(pl.lit(start), pl.lit(min(end, as_of) if end else as_of)),
+            pl.col("filing_date").fill_null("") <= as_of,
+            pl.col("announcement_date").fill_null("") <= as_of,
+            pl.col("announcement_date").is_not_null()
+            | (pl.col("ann_date").fill_null("").str.replace_all("-", "") <= as_of.replace("-", "")),
+        )
+
+        def leg_rows(leg: tuple[str, str, float]) -> list[dict]:
+            symbol, source, term = leg
+            return window.filter(pl.col("symbol") == symbol, pl.col("source") == source,
+                                 pl.col("term_years") == term).to_dicts()
+
+        return leg_rows(legs[0]), leg_rows(legs[1])

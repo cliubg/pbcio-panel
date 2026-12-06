@@ -159,10 +159,16 @@ pinned archive. While the table is being rebuilt, or if validation fails, the
 directory reads the published manager archive. Manager details continue to
 show the original records, including any provider-specific fields.
 
-Yield curves and holdings still use their original research read paths during
-shadow verification. In data coverage, contract listings show their listing
-date range apart from the latest futures prices. `updated_at` records local
-publication even when no recent contract listing exists.
+The worker builds `pbcio_standard_yield_curve` through the same native snapshot
+writer. Its key adds the observation date to the source, symbol, and tenor. A
+spread query uses the existing source routes and verifies both legs against the
+same published archive. The native snapshot is used only when its receipt
+matches the pinned archive. The daily collectors and the detailed archive
+queries remain available. Holdings continue with shadow verification.
+
+In data coverage, contract listings show their listing date range apart from
+the latest futures prices. `updated_at` records publication even when the
+contract listing itself has an older date.
 
 Validation must cover source routing, original pages, complete task receipts,
 native repository refreshes, concurrent publication, historical snapshots,

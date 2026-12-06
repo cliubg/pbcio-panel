@@ -75,6 +75,16 @@ it('keeps the existing settings entry instead of wrapping it in a second source 
   expect(host.textContent).not.toContain('在用 A 股行情能力')
 })
 
+it('keeps task parameters in an opt-in section while normal updates use the form', async () => {
+  await mount(<SyncForm />, '/research/tasks')
+  const extra = host.querySelector<HTMLTextAreaElement>('[aria-label="附加同步参数"]')!
+  const advanced = extra.closest('details')!
+  expect(advanced.open).toBe(false)
+  expect(host.querySelector('[aria-label="同步标的"]')?.closest('details')).toBeNull()
+  await act(async () => advanced.querySelector('summary')!.click())
+  expect(advanced.open).toBe(true)
+})
+
 it('opens an index detail from the full directory and returns without losing its filters', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', compiler: '中证指数有限公司', day_change_pct: -1.333547, latest_date: '2026-12-04' }], total: 1 })
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })

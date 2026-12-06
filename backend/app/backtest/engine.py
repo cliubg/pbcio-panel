@@ -12,29 +12,17 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 import pyarrow as pa
-from tivelo_backtest.legacy.simulator import (
-    LegacySimulator,
-)
-from tivelo_backtest.legacy.simulator import (
+from pbcio_host_core.simulation import (
     MatcherConfig as MatcherConfig,
-)
-from tivelo_backtest.legacy.simulator import (
-    SimResult as SimResult,
-)
-from tivelo_backtest.legacy.simulator import (
-    SimulationOptions as SimulationOptions,
-)
-from tivelo_backtest.legacy.simulator import (
     TradeRecord as TradeRecord,
-)
-from tivelo_backtest.legacy.simulator import (
+    SimResult as SimResult,
+    SimulationOptions as SimulationOptions,
+    _resolve_signal_id as _resolve_signal_id,
     _apply_position_policy as _apply_position_policy,
 )
+from tivelo_backtest.legacy.simulator import LegacySimulator
 from tivelo_backtest.legacy.simulator import (
     _matrix_entry_score as _matrix_entry_score,
-)
-from tivelo_backtest.legacy.simulator import (
-    _resolve_signal_id as _resolve_signal_id,
 )
 
 from app.backtest.matrix import (

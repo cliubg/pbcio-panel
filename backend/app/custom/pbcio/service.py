@@ -35,7 +35,7 @@ from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
-from .standard_tables import FundManagerTable
+from .standard_tables import FundManagerTable, YieldCurveTable
 from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
 
 _INDEX_SEEDS = [
@@ -79,6 +79,7 @@ class ResearchService:
         self._catalog_view: CatalogQuery | None = None
         self._catalog_native_refs: tuple = ()
         self.fund_managers = FundManagerTable(self.store)
+        self.yield_curves = YieldCurveTable(self.store)
         self.jobs = ResearchJobs(self.store.root, self.collect, lambda: self.config()["schedules"], self._maintenance_tick)
 
     def config(self) -> dict:
@@ -617,7 +618,7 @@ class ResearchService:
                         item["day_change_pct"] = (latest[-1]["close"] / latest[-2]["close"] - 1) * 100 if len(latest) > 1 and latest[-2].get("close") else None
         return result
 
-    def observations(self, dataset: str, symbol: str, *, source: str = "", start: str = "", end: str = "", limit: int = 5000, filters: dict | None = None) -> dict:
+    def _observation_source(self, dataset: str, symbol: str, source: str = "") -> tuple[str, list[str]]:
         routes = self.config()["routes"]
         market_route = ""
         if dataset == "daily" and symbol.endswith(".US") and routes.get("daily:US"):
@@ -634,11 +635,17 @@ class ResearchService:
                 references = self.store.rows("catalog", symbol=symbol, limit=100)
                 selected_source = next((row["source"] for row in reversed(references) if row.get("source") in available), "")
                 if not selected_source:
-                    return {
-                        "symbol": symbol, "dataset": dataset, "rows": [], "summary": {},
-                        "generation": self.store.manifest()["generation"], "available_sources": available,
-                        "reason": "存在多个来源，请在数据源配置中明确该序列的读取路由",
-                    }
+                    return "", available
+        return selected_source, []
+
+    def observations(self, dataset: str, symbol: str, *, source: str = "", start: str = "", end: str = "", limit: int = 5000, filters: dict | None = None) -> dict:
+        selected_source, available = self._observation_source(dataset, symbol, source)
+        if available:
+            return {
+                "symbol": symbol, "dataset": dataset, "rows": [], "summary": {},
+                "generation": self.store.manifest()["generation"], "available_sources": available,
+                "reason": "存在多个来源，请在数据源配置中明确该序列的读取路由",
+            }
         filtering = any(value not in (None, "") for value in (filters or {}).values())
         read_end = end
         if dataset == "daily":
@@ -815,10 +822,20 @@ class ResearchService:
             return {**result, "rows": [], "summary": observation_summary([], relative=False),
                     "reason": "两条曲线使用同一到期期限时才能比较信用或等级利差。"}
         with self.store.read_snapshot(manifest):
-            credit = self.observations("yield_curve", credit_symbol, start=start, end=end, limit=1000000,
-                                       filters={"term_years": term_years})["rows"]
-            benchmark = self.observations("yield_curve", benchmark_symbol, start=start, end=end, limit=1000000,
-                                          filters={"term_years": benchmark_term})["rows"]
+            credit_source, _ = self._observation_source("yield_curve", credit_symbol)
+            benchmark_source, _ = self._observation_source("yield_curve", benchmark_symbol)
+            curves = None
+            if credit_source and benchmark_source:
+                legs = ((credit_symbol, credit_source, term_years), (benchmark_symbol, benchmark_source, benchmark_term))
+                curves = self.yield_curves.spread_rows(manifest, legs, start=start, end=end,
+                                                       as_of=datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())
+            if curves is None:
+                credit = self.observations("yield_curve", credit_symbol, start=start, end=end, limit=1000000,
+                                           filters={"term_years": term_years})["rows"]
+                benchmark = self.observations("yield_curve", benchmark_symbol, start=start, end=end, limit=1000000,
+                                              filters={"term_years": benchmark_term})["rows"]
+            else:
+                credit, benchmark = curves
         credit_points = spread_curve_points(credit)
         benchmark_points = spread_curve_points(benchmark)
         values = []
@@ -898,6 +915,7 @@ class ResearchService:
     def _maintenance_tick(self) -> None:
         self._reminder_tick()
         self.fund_managers.refresh()
+        self.yield_curves.refresh()
 
     def _reminder_tick(self) -> None:
         from .store import now_iso

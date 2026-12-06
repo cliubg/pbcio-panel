@@ -102,3 +102,56 @@ def test_fund_catalog_reads_manager_terms_from_native_table_and_uses_archive_on_
         {'symbol': symbol, 'record_id': 'replacement', 'date': '2024-01-01', 'name': '接任经理'},
     ], {'snapshot_scope': {'symbol': symbol}})
     assert fresh.catalog(asset_type='fund')['items'][0]['manager'] == '接任经理'
+
+
+def test_credit_spread_prefers_the_verified_typed_history_and_preserves_archive_revisions(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    common = {'date': '2026-01-12', 'term_years': 3, 'unit': 'ratio', 'currency': 'CNY',
+              'curve_provider': 'Example Compiler', 'yield_type': 'ytm'}
+    gov = {**common, 'symbol': 'GOV.CN', 'record_id': 'gov-3y', 'value': .018}
+    credit = {**common, 'symbol': 'AAA.CN', 'record_id': 'aaa-3y', 'value': .022}
+    service.store.publish('yield_curve', 'example', [gov, credit])
+    before = service.spread('AAA.CN', 'GOV.CN', 3, '', '')
+    assert before['rows'][0]['value'] == 40.0
+
+    table = tmp_path / 'ext_data' / 'pbcio_standard_yield_curve'
+    assert service.jobs.start()
+    try:
+        deadline = time.monotonic() + 2
+        while not (table / 'archive.json').is_file() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert (table / 'archive.json').is_file(), '已发布的曲线应写入并校验原生标准表'
+    finally:
+        service.jobs.close()
+    cfg = ExtConfigStore(tmp_path).get(table.name)
+    assert cfg is not None and cfg.primary_key == ('symbol', 'source', 'term_years', 'date')
+
+    fresh = ResearchService(tmp_path)
+    read_archive = fresh.store.rows
+
+    def only_catalog_reads(dataset, **kwargs):
+        assert dataset != 'yield_curve', '信用利差应使用已检验的原生标准表'
+        return read_archive(dataset, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(fresh.store, 'rows', only_catalog_reads)
+        assert fresh.spread('AAA.CN', 'GOV.CN', 3, '', '') == before
+
+    file = table / 'part.parquet'
+    payload = file.read_bytes()
+    file.write_bytes(b'incomplete test copy')
+    legacy_reads = []
+
+    def track_fallback(dataset, **kwargs):
+        if dataset == 'yield_curve':
+            legacy_reads.append(kwargs['symbol'])
+        return read_archive(dataset, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(fresh.store, 'rows', track_fallback)
+        assert fresh.spread('AAA.CN', 'GOV.CN', 3, '', '') == before
+    assert legacy_reads == ['AAA.CN', 'GOV.CN']
+    file.write_bytes(payload)
+    service.store.publish('yield_curve', 'example', [{**credit, 'value': .025}])
+    result = fresh.spread('AAA.CN', 'GOV.CN', 3, '', '')
+    assert result['generation'] == 2 and result['rows'][0]['value'] == 70.0
