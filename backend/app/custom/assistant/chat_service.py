@@ -20,6 +20,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+from fastapi.encoders import jsonable_encoder
+
 from app.custom.assistant import actions as assistant_actions
 from app.custom.assistant import tools as assistant_tools
 from app.custom.assistant.codex import stream_codex_round
@@ -258,7 +260,7 @@ async def chat_stream(
                     "elapsed_ms": int((time.monotonic() - started) * 1000),
                 })
                 return result
-        result = await assistant_tools.execute_assistant_tool(name, args, tool_ctx)
+        result = jsonable_encoder(await assistant_tools.execute_assistant_tool(name, args, tool_ctx))
         elapsed_ms = int((time.monotonic() - started) * 1000)
         event = {
             "type": "tool_result",

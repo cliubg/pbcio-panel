@@ -7,6 +7,7 @@ SSE 流式工具循环的事件顺序与逐字 delta、历史截断、本地工�
 from __future__ import annotations
 
 import json
+from datetime import UTC, date, datetime
 from typing import Any
 
 import polars as pl
@@ -148,6 +149,32 @@ async def test_chat_stream_streams_text_deltas_word_by_word(monkeypatch: pytest.
     kinds = [e["type"] for e in events]
     assert kinds == ["delta"] * 5 + ["done"]
     assert "".join(e["content"] for e in events[:-1]) == "你好共有 2 个策略。"
+
+
+@pytest.mark.parametrize("codex", [False, True])
+async def test_tool_dates_reach_the_following_model_round(monkeypatch, codex) -> None:
+    """The shared HTTP/model boundary keeps native catalog dates as ISO values."""
+    captured = {}
+    script = [
+        {"tool_calls": [{"id": "catalog_date", "name": "research_catalog", "arguments": "{}"}]},
+        {"text_pieces": ["已查到指数日期。"]},
+    ]
+
+    async def execute(name, args, ctx):
+        return {"ok": True, "result": {"items": [{"symbol": "DEMO.IDX", "date": date(2026, 1, 2)}],
+                                          "retrieved_at": datetime(2026, 1, 3, 4, 5, tzinfo=UTC)}}
+
+    monkeypatch.setattr(chat_service, "ai_configured", lambda: True)
+    monkeypatch.setattr(chat_service, "is_codex_cli_provider", lambda provider=None: codex)
+    monkeypatch.setattr(chat_service, "stream_codex_round" if codex else "stream_openai_round", _stream_script(script, captured))
+    monkeypatch.setattr(assistant_tools, "execute_assistant_tool", execute)
+    events = await _collect(await _drain(chat_service.chat_stream(history=[{"role": "user", "content": "查指数日期"}])))
+
+    assert [event["type"] for event in events] == ["tool_call", "tool_result", "delta", "done"]
+    result = json.loads(captured["messages"][1][-1]["content"])["result"]
+    assert result["items"][0]["date"] == "2026-01-02"
+    assert result["retrieved_at"] == "2026-01-03T04:05:00+00:00"
+    assert events[2]["content"] == "已查到指数日期。"
 
 
 async def test_chat_stream_emits_tool_events_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
