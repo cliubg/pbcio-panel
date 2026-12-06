@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from .base import FetchResult, ResearchProvider, SourceError
@@ -354,6 +354,17 @@ class SecProvider(ResearchProvider):
             self._submissions[cik] = self._edgar_document(f"submissions/CIK{cik}.json", "发行人档案")
         return self._submissions[cik]
 
+    def _has_recent_financial_filing(self, cik: str, start: str, end: str) -> bool:
+        filings = self._submission(cik).get("filings")
+        recent = filings.get("recent") if isinstance(filings, dict) else None
+        if not isinstance(recent, dict):
+            raise SourceError(self.name, "invalid_data", "发行人档案缺少近期申报清单")
+        forms, dates = recent.get("form"), recent.get("filingDate")
+        if (not isinstance(forms, list) or not isinstance(dates, list) or len(forms) != len(dates)
+                or any(not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) for day in dates)):
+            raise SourceError(self.name, "invalid_data", "发行人档案缺少可核验的近期申报日期")
+        return any(form in FORMS and start <= filed <= end for form, filed in zip(forms, dates, strict=True))
+
     def _fetch_batch(self, dataset: str, params: dict[str, Any]) -> FetchResult:
         symbols = params.pop("symbols")
         if (not isinstance(symbols, list) or not 1 <= len(symbols) <= 25
@@ -366,6 +377,8 @@ class SecProvider(ResearchProvider):
         rows, failures = [], []
         entity_metadata = {}
         deferred = []
+        unchanged = []
+        filing_window = None
         for index, symbol in enumerate(symbols):
             try:
                 selected = self.fetch(dataset, {**params, "symbol": symbol})
@@ -381,8 +394,12 @@ class SecProvider(ResearchProvider):
                                           details={"failed_symbols": failures, "deferred_symbols": deferred}) from None
                     break
                 continue
+            filing_window = selected.metadata.get("filing_window") or filing_window
             if not selected.rows:
-                failures.append({"symbol": symbol, "category": "empty"})
+                if selected.metadata.get("no_new_filings"):
+                    unchanged.append(symbol)
+                else:
+                    failures.append({"symbol": symbol, "category": "empty"})
                 continue
             rows.extend(selected.rows)
             entity_metadata[symbol] = selected.metadata
@@ -392,6 +409,9 @@ class SecProvider(ResearchProvider):
             ), count_basis={"company_profiles": "official_ticker_verified_issuer_profiles",
                             "financials": "statement_period_and_accession", "filings": "filing"}[dataset],
         )
+        if filing_window:
+            result.metadata.update(filing_window=filing_window, unchanged_symbols=unchanged,
+                                   no_new_filings=len(unchanged) == len(symbols))
         result.entity_metadata = entity_metadata
         return result
 
@@ -425,6 +445,19 @@ class SecProvider(ResearchProvider):
                 "record_id": f"{symbol}|profile|{cik}",
             }], cik=cik, identifier_verified=True)
         if dataset == "financials":
+            filing_window = None
+            if params.get("filed_since"):
+                try:
+                    filed_since = date.fromisoformat(str(params["filed_since"])).isoformat()
+                    filed_through = date.fromisoformat(str(params.get("as_of") or datetime.now(UTC).date())).isoformat()
+                except ValueError:
+                    raise SourceError(self.name, "input", "财报申报区间须使用有效日期") from None
+                if filed_since > filed_through:
+                    raise SourceError(self.name, "input", "财报申报区间的起止日期无效")
+                filing_window = {"start_date": filed_since, "end_date": filed_through}
+                if not self._has_recent_financial_filing(cik, filed_since, filed_through):
+                    return self.result([], cik=cik, no_new_filings=True, filing_window=filing_window)
+                params["as_of"] = filed_through
             data = self._edgar_document(f"api/xbrl/companyfacts/CIK{cik}.json", "结构化财务数据")
             if str(data.get("cik") or "").lstrip("0") != cik.lstrip("0"):
                 raise SourceError(self.name, "identity", "SEC 财务响应与请求发行人不一致")
@@ -477,6 +510,12 @@ class SecProvider(ResearchProvider):
                 (not params.get("start_date") or row["period_end"] >= params["start_date"])
                 and (not params.get("end_date") or row["period_end"] <= params["end_date"])
             )]
+            if filing_window:
+                rows = [row for row in rows if row["filing_date"] >= filing_window["start_date"]]
+                if not rows:
+                    raise SourceError(self.name, "pending_financial_facts", "区间内已发现申报，暂无符合范围的标准财务字段",
+                                      details={"filing_window": filing_window})
+                coverage["filing_window"] = filing_window
             return self.result(
                 rows, cik=cik, count_basis="statement_period_and_accession",
                 newest_filing=max((row["filing_date"] for row in rows), default=None),

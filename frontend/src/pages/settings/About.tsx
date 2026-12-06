@@ -9,7 +9,7 @@ import { getNavigationEntries } from '@/lib/navigation'
 import { pbcioAvailable } from '@/lib/pbcioNavigation'
 import { ScrollText, ExternalLink, CheckCircle2, Download, RefreshCw, Sparkles, Scale, Heart, Rocket, X } from 'lucide-react'
 import { useVersion } from '@/lib/useSharedQueries'
-import { PBCIO_RELEASES_URL, useUpdateCheck } from '@/lib/updateCheck'
+import { PBCIO_RELEASES_URL, PBCIO_REPOSITORY_URL, useUpdateCheck } from '@/lib/updateCheck'
 import { Modal } from '@/components/Modal'
 import { OssLicenseDialog, LicenseComplianceNotice, TiveloLicenseNotice } from '@/components/OssLicenseDialog'
 import { PROJECT_LICENSE_NAME, PROJECT_REPO_URL } from '@/data/ossLicenses'
@@ -46,7 +46,10 @@ export function SettingsAboutPanel() {
       {isPBCIO && <section className="space-y-3 rounded-card border border-border bg-surface p-5">
         <h3 className="text-sm font-medium">PBCIO {runtime.data?.product_version || '版本读取中'}</h3>
         <p className="text-xs text-secondary">基于 TSP {runtime.data?.upstream_version || '0.4.3'}。桌面窗口与浏览器连接当前同一后台，共用数据源、自选和策略记录。</p>
-        <a className="text-xs text-accent underline" href={window.location.origin} target="_blank" rel="noreferrer">在浏览器打开同一系统 ↗</a>
+        <div className="flex flex-wrap gap-4">
+          <a className="text-xs text-accent underline" href={window.location.origin} target="_blank" rel="noreferrer">在浏览器打开同一系统 ↗</a>
+          <a className="text-xs text-accent underline" href={PBCIO_REPOSITORY_URL} target="_blank" rel="noreferrer">PBCIO 项目仓库 ↗</a>
+        </div>
         <p className="text-xs text-muted break-all">构建 {runtime.data?.build_id?.slice(0, 16) || '—'} · 后台 {runtime.data?.pid || '—'}</p>
       </section>}
       {/* ===== 版权 ===== */}
@@ -75,7 +78,7 @@ export function SettingsAboutPanel() {
                        bg-elevated text-secondary hover:text-foreground transition-colors"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            仓库
+            {isPBCIO ? 'TSP 上游仓库' : '仓库'}
           </a>
         </div>
 

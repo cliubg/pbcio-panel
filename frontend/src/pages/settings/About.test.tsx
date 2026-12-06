@@ -28,6 +28,8 @@ it('shows the installed PBCIO build when extension registration IDs differ from 
     for (let count = 0; count < 30 && !host.textContent?.includes('PBCIO 0.1.0-rc.7'); count++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
     expect(host.textContent).toContain('PBCIO 0.1.0-rc.7')
     expect(host.textContent).toContain('TSP 上游基线 0.4.3')
+    expect([...host.querySelectorAll('a')].find(link => link.textContent === 'PBCIO 项目仓库 ↗')?.getAttribute('href')).toBe('https://github.com/cliubg/pbcio-panel')
+    expect([...host.querySelectorAll('a')].find(link => link.textContent === 'TSP 上游仓库')?.getAttribute('href')).toBe('https://github.com/shy3130/tick-stock-panel')
     expect([...host.querySelectorAll('a')].find(link => link.textContent === 'PBCIO 发布记录')?.getAttribute('href')).toBe('https://github.com/cliubg/pbcio-panel/releases')
     expect(host.textContent).toContain('构建 1234567890abcdef · 后台 1234')
     expect([...host.querySelectorAll('a')].find(link => link.textContent === '在浏览器打开同一系统 ↗')?.getAttribute('href')).toBe(window.location.origin)

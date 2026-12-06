@@ -204,6 +204,62 @@ def test_sec_batch_publishes_each_issuer_with_its_own_coverage_and_keeps_failed_
     assert [row['record_id'] for row in old['rows']] == ['previous']
 
 
+def test_sec_rolling_update_uses_filing_dates_and_reuses_the_archive_without_new_filings(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    import httpx
+
+    from app.data_providers.pbcio.sec import SecProvider
+
+    today = datetime.now(ZoneInfo('America/New_York')).date()
+    recent = (today - timedelta(days=1)).isoformat()
+    old = (today - timedelta(days=30)).isoformat()
+    period = (today - timedelta(days=100)).isoformat()
+    symbols = {1: 'NEW', 2: 'OLD'}
+    requested_companyfacts = []
+    service = ResearchService(tmp_path)
+    service.store.publish('issuer_reference', 'sec', [
+        {'symbol': name + '.US', 'native_symbol': name, 'cik': str(cik)} for cik, name in symbols.items()
+    ])
+    service.store.publish('financials', 'sec', [{
+        'symbol': 'OLD.US', 'record_id': 'already-published', 'date': period, 'period_end': period,
+        'table': 'balance_sheet', 'total_assets': 50, 'currency': 'USD',
+    }])
+    service.configure_source('sec', {'user_agent': 'synthetic test'}, True)
+
+    def handler(request):
+        cik = int(request.url.path.split('CIK')[-1].split('.')[0])
+        accession = f'{cik:010d}-26-000001'
+        filing = recent if cik == 1 else old
+        if request.url.path.startswith('/submissions/'):
+            return httpx.Response(200, json={'cik': cik, 'tickers': [symbols[cik]], 'filings': {'recent': {
+                'form': ['10-Q'], 'filingDate': [filing], 'reportDate': [period], 'accessionNumber': [accession],
+            }}})
+        requested_companyfacts.append(cik)
+        return httpx.Response(200, json={'cik': cik, 'facts': {'us-gaap': {
+            'Assets': {'units': {'USD': [{'end': period, 'filed': filing, 'form': '10-Q', 'val': 100, 'accn': accession}]}},
+        }}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr('app.data_providers.pbcio.create_provider',
+                        lambda _name, config: SecProvider({**config, 'min_interval': 0}, client=client))
+    job = service.submit('sec', 'financials', {'rolling_days': 7, 'symbols': ['NEW.US', 'OLD.US']})['job']
+    result = service.jobs.run_one(job['id'])
+    assert result['status'] == 'succeeded' and result['result']['rows_received'] == 1
+    assert result['result']['metadata']['unchanged_symbols'] == ['OLD.US']
+    assert requested_companyfacts == [1]
+    rows = service.observations('financials', 'NEW.US', source='sec')['rows']
+    assert rows[0]['period_end'] == period and rows[0]['filing_date'] == recent
+    generation = service.store.manifest()['generation']
+    no_new = service.submit('sec', 'financials', {'rolling_days': 7, 'symbol': 'OLD.US'})['job']
+    done = service.jobs.run_one(no_new['id'])
+    assert done['status'] == 'skipped' and service.store.manifest()['generation'] == generation
+    assert requested_companyfacts == [1]
+    previous = service.observations('financials', 'OLD.US', source='sec')['rows']
+    assert [row['record_id'] for row in previous] == ['already-published']
+
+
 def test_limited_directory_probe_preserves_other_members_of_the_same_scope(tmp_path, monkeypatch):
     from app.data_providers.pbcio.base import FetchResult
 

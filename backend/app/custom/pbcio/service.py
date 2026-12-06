@@ -341,7 +341,8 @@ class ResearchService:
             return {"queued_jobs": len(queued.get("jobs", [])), "child_job_ids": [job["id"] for job in queued.get("jobs", [])], "symbols": queued.get("symbols", 0)}
         rolling = params.pop("rolling_days", None)
         if rolling:
-            today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            is_sec_financials = source == "sec" and request["dataset"] == "financials"
+            today = datetime.now(ZoneInfo("America/New_York" if is_sec_financials else "Asia/Shanghai")).date()
             first = today - timedelta(days=int(rolling))
             if request["dataset"] in {"daily", "series", "futures_daily", "yield_curve", "adj_factor"}:
                 entries = self.store.manifest()["datasets"].get(request["dataset"], {}).get(source, {})
@@ -352,8 +353,12 @@ class ResearchService:
                         first = min(first, date.fromisoformat(entry["last_date"]) - timedelta(days=int(rolling)))
                     elif request["dataset"] == "daily":
                         first = min(first, today - timedelta(days=366))
-            params["start_date"] = first.isoformat()
-            params["end_date"] = today.isoformat()
+            if is_sec_financials:
+                params.pop("start_date", None)
+                params.pop("end_date", None)
+                params.update(filed_since=first.isoformat(), as_of=today.isoformat())
+            else:
+                params.update(start_date=first.isoformat(), end_date=today.isoformat())
         try:
             connection_config = resolve_credentials(spec, saved, self.data_dir)
             provider_config = dict(connection_config)
@@ -394,6 +399,11 @@ class ResearchService:
             categories = {str(item.get("category") or "upstream") for item in blocking}
             category = next(iter(categories)) if len(categories) == 1 else "partial"
             raise SourceError(source, category, f"该批次全部标的未成功（{category}），保留上次有效数据", details={"partial": True, "failed_symbols": failures})
+        if not result.rows and result.metadata.get("no_new_filings"):
+            reason = "官方申报目录在所选日期内暂无新财报，保留已发布记录"
+            self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "filing_window": result.metadata.get("filing_window")})
+            return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0,
+                    "reason": reason, "metadata": result.metadata}
         if not result.rows and params.get("date"):
             self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "observation_date": params["date"], "error": "来源在该日暂无发布，保留上次有效数据"})
             return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0, "reason": "该日暂无发布，未改变数据版本"}

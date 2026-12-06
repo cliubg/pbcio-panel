@@ -17,6 +17,7 @@ import { Eye, EyeOff, Loader2, Lock, ShieldCheck, ShieldAlert, Sparkles } from '
 import { api } from '@/lib/api'
 import { Logo } from '@/components/Logo'
 import { cn } from '@/lib/cn'
+import { PBCIO_REPOSITORY_URL } from '@/lib/updateCheck'
 
 export function Auth() {
   const navigate = useNavigate()
@@ -173,7 +174,7 @@ export function Auth() {
               <p>
                 详细配置说明见{' '}
                 <a
-                  href="https://github.com/shy3130/tickflow-stock-panel/blob/main/docs/deploy-password.md"
+                  href={`${PBCIO_REPOSITORY_URL}/blob/main/docs/deploy-password.md`}
                   target="_blank"
                   rel="noreferrer"
                   className="text-accent underline-offset-2 hover:underline"
