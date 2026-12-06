@@ -154,6 +154,29 @@ def test_fund_dividends_are_per_share_and_date_query_is_ex_date():
     assert row["distribution_status"] == "实施"
 
 
+@pytest.mark.parametrize(("offset", "expected_date", "expected_cash"), [(0, "2026-01-02", 0.2), (1, "2026-02-02", 0.3)])
+def test_fund_dividend_window_is_filtered_before_the_result_limit(offset, expected_date, expected_cash):
+    rows = [
+        ["000001.OF", "20190101", "20190102", 0.1],
+        ["000001.OF", "20260101", "20260102", 0.2],
+        ["000001.OF", "20260201", "20260202", 0.3],
+    ]
+
+    def handler(request):
+        params = json.loads(request.content)["params"]
+        offset, limit = params.get("offset", 0), params.get("limit", 2000)
+        return httpx.Response(200, json={"code": 0, "data": {
+            "fields": ["ts_code", "ann_date", "ex_date", "div_cash"],
+            "items": rows[offset:offset + limit],
+        }})
+
+    source = create_provider("tushare", {"token": "test", "min_interval": 0}, client=client(handler))
+    result = source.fetch("fund_dividends", {"symbol": "000001.OF", "start_date": "2026-01-01", "end_date": "2026-12-31", "offset": offset, "limit": 1})
+    assert len(result.rows) == 1
+    assert result.rows[0]["ex_date"] == expected_date
+    assert result.rows[0]["cash_per_share"] == expected_cash
+
+
 def test_tushare_price_limits_preserve_actual_reported_limits():
     source = create_provider("tushare", {"token": "test", "min_interval": 0}, client=client(
         lambda request: httpx.Response(200, json={"code": 0, "data": {

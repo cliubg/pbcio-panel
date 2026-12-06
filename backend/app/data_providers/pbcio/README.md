@@ -57,7 +57,7 @@ result = source.fetch("daily", {
 - `market=CN` 表示资产地域，原始登记市场单独保留 `fund_market/source_market=E/O`，不覆盖或推断份额/通道关联。
 - `tushare/fund_managers` 保留公告日、开始/结束任职日及未来生效状态。原接口未提供原公告 URL、主基金 ID 或可靠的跨公司同名个人 ID，不推定这些字段。
 - `tushare/fund_nav` 支持 `symbol/start_date/end_date`，也支持 `date` 映射 `nav_date` 做全市场日批，`market=E/O` 可分开，自动 2,000 行分页。`net_asset` 原值单位未在官方页面明确，不猜换算。NAV 未有币种列时 `currency=None/unit=source_currency/share`，可传已核实 `currency`。
-- `tushare/fund_dividends` 以 `date` 查询除息日，或 `symbol` 查询历史后按窗口筛选。`cash_per_share` 等于原 `div_cash`，官方定义是每份基金份额派息元，不能再除以 10。保留 `distribution_status/ex_date/record_date/pay_date/announcement_date`。再投资计算须使用已实施分红与明确币种。
+- `tushare/fund_dividends` 以 `date` 查询除息日，或 `symbol` 查询历史后按窗口筛选。窗口查询先在有界分页中取得来源记录、筛选日期，再应用结果的 `offset/limit`，避免旧记录先占满条数而把有效窗口误报为空。`cash_per_share` 等于原 `div_cash`，官方定义是每份基金份额派息元，不能再除以 10。保留 `distribution_status/ex_date/record_date/pay_date/announcement_date`。再投资计算须使用已实施分红与明确币种。
 - `tushare/fund_assets` 调用 fund_share，返回真实份额数，`asset_data_kind=fund_shares/unit=shares`，不是 AUM。`eastmoney/fund_assets` 返回净资产 `asset_data_kind=net_asset_value/unit=CNY`，报告期与公告日分开。
 - `tushare/adj_factor` 的 fund_adj 已验证场内 ETF/LOF 返回，普通 .OF 样本为空。场内交易价格因子不能直接证明净值总回报口径。fund_nav 的原 adj_nav 已发现个别历史断点，使用前应对比单位净值、分红和折算；不自动修正原值。
 - `eastmoney/fund_holdings` 支持 `symbol` 和可选 `period=YYYYMMDD`。标准 `weight_nav_ratio` 是占 NAV 比例；Tushare 的 `weight_stock_assets_ratio` 是占股票资产比例，两者不能替换。东方财富持仓和规模未提供公告日，留空；不能直接用于公告时点回测。

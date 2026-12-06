@@ -257,8 +257,9 @@ class TushareProvider(ResearchProvider):
                 values["ex_date"] = values.pop("trade_date")
             values.pop("start_date", None)
             values.pop("end_date", None)
-            raw = self.call("fund_div", values, limit=limit, offset=offset)
             start, end = iso_date(params.get("start_date")), iso_date(params.get("end_date"))
+            windowed = bool(start or end)
+            raw = self.call("fund_div", values, limit=None if windowed else limit, offset=0 if windowed else offset)
             rows = [{
                 **row, "symbol": row.get("ts_code"),
                 "date": iso_date(row.get("ex_date") or row.get("ann_date")),
@@ -277,6 +278,8 @@ class TushareProvider(ResearchProvider):
             } for row in raw]
             rows = [row for row in rows if row["date"] and (not start or row["date"] >= start)
                     and (not end or row["date"] <= end)]
+            if windowed:
+                rows = rows[offset:offset + limit if limit is not None else None]
             return self.result(rows, dividend_unit_basis="Tushare fund_div div_cash is yuan per fund share, not per ten shares")
         if dataset == "fund_holdings":
             raw = self.call("fund_portfolio", values, limit=limit, offset=offset)
