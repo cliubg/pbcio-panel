@@ -55,6 +55,16 @@ if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
         if source_file.is_file():
             source_id.update(source_file.relative_to(ROOT).as_posix().encode())
             source_id.update(source_file.read_bytes())
+    runtime_files = [ROOT / "backend" / "uv.lock", ROOT / "packaging" / "tsp.spec"]
+    for package in sorted((ROOT / "packages").iterdir()):
+        if not (package / "src").is_dir():
+            continue
+        runtime_files.append(package / "pyproject.toml")
+        runtime_files.extend(sorted(path for path in (package / "src").rglob("*")
+                                    if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"))
+    for source_file in runtime_files:
+        source_id.update(source_file.relative_to(ROOT).as_posix().encode())
+        source_id.update(source_file.read_bytes())
     commit = subprocess.run(
         ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False,
     ).stdout.strip() or "source-archive"
@@ -65,6 +75,10 @@ if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
         "upstream_version": "0.4.3", "commit": commit, "build_id": source_id.hexdigest(),
     }), encoding="utf-8")
     datas.append((str(pbcio_marker), "app"))
+    host_core = ROOT / "packages" / "pbcio-host-core"
+    if host_core.is_dir():
+        for filename in ("LICENSE", "NOTICE"):
+            datas.append((str(host_core / filename), "licenses/pbcio-host-core"))
 binaries = []
 hiddenimports = []
 

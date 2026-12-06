@@ -2,6 +2,6 @@
 
 import sys
 
-from tivelo_data.legacy import normalizer as _implementation
+from pbcio_host_core import normalizer as _implementation
 
 sys.modules[__name__] = _implementation

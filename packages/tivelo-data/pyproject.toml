@@ -7,6 +7,7 @@ requires-python = ">=3.11"
 license = "PolyForm-Noncommercial-1.0.0 AND MIT"
 license-files = ["LICENSE", "LICENSE-MIT", "NOTICE"]
 dependencies = [
+    "pbcio-host-core>=0.1,<0.2",
     "tivelo-contracts>=0.1.0a1,<0.2",
     "pyarrow>=24,<25",
     "duckdb>=1.5,<2",
@@ -33,6 +34,7 @@ build-backend = "hatchling.build"
 packages = ["src/tivelo_data"]
 
 [tool.uv.sources]
+pbcio-host-core = { path = "../pbcio-host-core", editable = true }
 tivelo-extensions = { path = "../tivelo-extensions", editable = true }
 tivelo-contracts = { path = "../tivelo-contracts", editable = true }
 tivelo-market-cn = { path = "../tivelo-market-cn", editable = true }

@@ -1,0 +1,15 @@
+[project]
+name = "pbcio-host-core"
+version = "0.1.0"
+description = "Shared compatibility primitives from the MIT-licensed TSP host"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = ["polars>=1.44,<1.45"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pbcio_host_core"]

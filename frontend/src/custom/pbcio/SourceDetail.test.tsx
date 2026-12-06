@@ -13,6 +13,35 @@ vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssist
 
 afterEach(() => vi.restoreAllMocks())
 
+it('defaults to named oil series and submits the selected series without typing a code', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:eia', source_name: 'eia', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '美国能源信息署', datasets: ['catalog', 'series'], config_fields: [], config: {}, enabled: true, configured: true,
+    dataset_choices: { series: [{ symbol: 'DCOILWTICO', label: 'WTI 库欣现货' }, { symbol: 'DCOILBRENTEU', label: 'Brent 欧洲现货' }] },
+  }
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({})
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="同步内容"]')?.value).toBe('series')
+    const choice = host.querySelector<HTMLSelectElement>('[aria-label="选择指标"]')!
+    expect(choice.selectedOptions[0].text).toBe('WTI 库欣现货')
+    await act(async () => {
+      choice.value = 'DCOILBRENTEU'
+      choice.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '立即同步')!
+    await act(async () => submit.click())
+    expect(sync).toHaveBeenCalledExactlyOnceWith('eia', 'series', { symbol: 'DCOILBRENTEU' }, 1)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
+
 it('honors a specified contract and history window instead of the saved whole-market rolling scope', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const source: ManagedDataSourceItem = { name: 'pbcio.research:tushare', source_name: 'tushare', extension_id: 'pbcio.research', catalog_id: 'pbcio.research', display_name: 'Tushare',

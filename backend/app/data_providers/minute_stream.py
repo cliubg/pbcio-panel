@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from datetime import datetime
 
 import polars as pl
-from tivelo_data.legacy.pacing import RequestPacer as RequestPacer
+from pbcio_host_core.pacing import RequestPacer as RequestPacer
 
 from app.data_providers.base import AssetType
 from app.data_providers.minute_normalizer import _normalize_minute

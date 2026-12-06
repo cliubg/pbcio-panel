@@ -181,7 +181,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
             title={`「${cap.label}」当前路由的源无法提供该能力 — 可切换下方可用源, 或在数据源区接入其他源`}
           >
             <AlertTriangle className="h-3 w-3 shrink-0" />
-            能力不可用
+            当前不可用
           </span>
         ) : (
           <>
@@ -318,8 +318,8 @@ function CapabilityRoutingSection() {
       <div className="flex items-center justify-between mb-1 gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <Route className="h-4 w-4 text-secondary shrink-0" />
-          <h2 className="text-sm font-medium text-foreground">能力路由</h2>
-          <span className="text-[10px] text-muted/60 shrink-0">{list.length} 个能力</span>
+          <h2 className="text-sm font-medium text-foreground">A 股行情和财务</h2>
+          <span className="text-[10px] text-muted/60 shrink-0">{list.length} 类数据</span>
         </div>
         {anyCustom && (
           <button
@@ -333,15 +333,14 @@ function CapabilityRoutingSection() {
         )}
       </div>
       <p className="text-[11px] text-muted mb-4">
-        每个能力独立选择提供方 — 点标签即刻生效。选项只列出当前可提供该能力的源
-        (各源按自身可用性过滤, 详见下方数据源介绍); 未就绪的源置灰提示。
+        每类数据可单独选择来源，点选后立即保存。灰色来源暂不能提供该类数据，原因见标签提示。
       </p>
 
       {matrix.isError ? (
         <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-danger/20 bg-danger/5">
           <div className="flex items-center gap-2 text-xs text-danger min-w-0">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">能力矩阵加载失败: {(matrix.error as Error)?.message || '未知错误'}</span>
+            <span className="truncate">接口状态读取失败：{(matrix.error as Error)?.message || '未知错误'}</span>
           </div>
           <button
             onClick={() => matrix.refetch()}

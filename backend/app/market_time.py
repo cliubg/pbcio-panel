@@ -1,7 +1,7 @@
-"""Compatibility import for the extracted v1 market clock."""
+"""Use the shared MIT-era Beijing market clock."""
 
 import sys
 
-from tivelo_market_cn.legacy import market_time as _implementation
+from pbcio_host_core import market_time as _implementation
 
 sys.modules[__name__] = _implementation

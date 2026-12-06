@@ -30,16 +30,16 @@ from datetime import time as dt_time
 from pathlib import Path
 
 import polars as pl
-from tivelo_data.legacy.daily_validation import (
+from pbcio_host_core.daily_validation import (
     CLOSE_CUTOFF,
     DAILY_REQUIRED,
     _daily_validation,
-    invalid_daily_rows,
+    invalid_daily_rows as invalid_daily_rows,
 )
-
 from app.market_time import CN_TZ, cn_today
 
 logger = logging.getLogger(__name__)
+
 
 # 扫描窗口: 最近 N 个自然日内、今天之前的交易日
 SCAN_WINDOW_DAYS = 7

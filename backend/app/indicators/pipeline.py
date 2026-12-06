@@ -25,7 +25,7 @@ from datetime import timedelta as _timedelta
 from pathlib import Path
 
 import polars as pl
-from tivelo_data.legacy.frame import filter_halt_days
+from pbcio_host_core.frame import filter_halt_days
 
 from app.config import settings
 from app.enriched_generation import (

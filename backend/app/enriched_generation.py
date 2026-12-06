@@ -14,10 +14,10 @@ from typing import Any, BinaryIO
 
 import polars as pl
 import psutil
-from tivelo_data.legacy.repository_state import _MAX_RANGE_GENERATIONS as _MAX_RANGE_GENERATIONS
-from tivelo_data.legacy.repository_state import (
-    EnrichedGenerationSnapshot,
-    EnrichedGenerationUnavailableError,
+from pbcio_host_core.repository_state import (
+    EnrichedGenerationSnapshot as EnrichedGenerationSnapshot,
+    EnrichedGenerationUnavailableError as EnrichedGenerationUnavailableError,
+    _MAX_RANGE_GENERATIONS as _MAX_RANGE_GENERATIONS,
     _is_ready_payload,
     _marker_path,
     _read_marker,

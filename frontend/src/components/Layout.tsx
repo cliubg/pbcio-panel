@@ -252,7 +252,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
         className="tsp-sidebar-status-row"
       >
         <DatabaseZap className="tsp-sidebar-note h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span className="shrink-0">数据源</span>
+        <span className="shrink-0">A 股数据</span>
         {hasCapabilities && (
           <span className="ml-auto flex min-w-0 items-center gap-0.5" aria-hidden="true">
             {caps.map(c => <span key={c.id} className={`h-1.5 w-1.5 rounded-sm ${capSquareCls(c)}`} />)}
@@ -272,7 +272,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
             <div className="mb-2 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <DatabaseZap className="h-3.5 w-3.5 text-accent" />
-                数据来源
+                A 股接口状态
               </span>
               <span className={`text-[11px] font-semibold ${countCls}`}>
                 {hasCapabilities ? `${count} 可用` : count}
@@ -280,7 +280,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
             </div>
             <div className="space-y-1.5 border-t border-border/60 pt-2">
               {!hasCapabilities ? (
-                <div className="tsp-sidebar-note py-0.5 text-[11px]">{failed ? '暂时无法读取能力状态。' : count}</div>
+                <div className="tsp-sidebar-note py-0.5 text-[11px]">{failed ? '暂时无法读取接口状态。' : count}</div>
               ) : caps.map(c => (
                 <div key={c.id} className="flex min-w-0 items-center gap-2">
                   <span className={`h-2 w-2 shrink-0 rounded-[2px] ${capSquareCls(c)}`} />

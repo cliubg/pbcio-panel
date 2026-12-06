@@ -36,16 +36,16 @@ export function SourceDetail({ source, refresh }: { source: ManagedDataSourceIte
     {field.secret && source.credential_storage?.[field.name] && <span className="text-xs text-secondary">{STORAGE[source.credential_storage[field.name]]}</span>}
   </label>
   return <section className="space-y-5 rounded-card border border-border bg-surface p-5" aria-label={source.display_name + '设置'}>
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-medium">{source.display_name}</h2><p className="mt-2 text-sm text-secondary">{source.description}</p></div><Button onClick={() => setShowUsage(true)}>套用</Button></div>
+    <div><h2 className="text-sm font-medium">{source.display_name}</h2><p className="mt-2 text-sm text-secondary">{source.description}</p></div>
     {source.usage_note && <p className="text-xs leading-relaxed text-secondary">{source.usage_note}
       {source.terms_url && <a className="ml-2 text-accent underline" href={source.terms_url} target="_blank" rel="noreferrer">查看官方使用说明</a>}
     </p>}
     <section className="space-y-3"><h3 className="text-sm font-medium">连接设置</h3>
       <div className="pbcio-form-grid">{source.config_fields.filter(field => PRIMARY.has(field.name)).map(renderField)}</div>
-      {!source.config_fields.some(field => PRIMARY.has(field.name)) && <p className="text-sm text-secondary">无需填写密钥，可直接测试连接和同步数据。</p>}
+      {!source.config_fields.some(field => PRIMARY.has(field.name)) && <p className="text-sm text-secondary">该来源不需要密钥。</p>}
       <details className="rounded-btn border border-border/60 p-3"><summary className="cursor-pointer text-sm text-secondary">高级设置</summary><div className="mt-3 pbcio-form-grid">{source.config_fields.filter(field => !PRIMARY.has(field.name)).map(renderField)}</div></details>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用这个数据源</label>
-      <div className="flex flex-wrap items-center gap-3"><Button onClick={() => save.mutate()} disabled={save.isPending}>保存配置</Button><Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending}>测试连接</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
+      <div className="flex flex-wrap items-center gap-3"><Button onClick={() => save.mutate()} disabled={save.isPending}>保存配置</Button><Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending}>测试连接</Button><Button onClick={() => setShowUsage(true)}>套用</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
       <Notice error={save.error ?? test.error} />
       {connection && <p role="status" className={'text-sm ' + (connection.status === 'failed' ? 'text-danger' : 'text-secondary')}>{String(connection.message || '')}</p>}
       <p className="text-xs text-secondary">测试连接只检查接口，不会写入行情或研究数据。</p>
@@ -64,11 +64,15 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const plans = source.update_plans ?? []
   const requestOf = (plan: Record<string, unknown>) => plan.request as { source: string; dataset: string; params: Record<string, unknown> }
   const requestedDataset = search.get('dataset') || ''
-  const initialPlan = plans.find(plan => requestedDataset && requestOf(plan).dataset === requestedDataset) || plans[0]
-  const [operation, setOperation] = useState(String(initialPlan?.id || (source.datasets.includes(requestedDataset) ? requestedDataset : source.datasets[0])))
+  const explicitDataset = source.datasets.includes(requestedDataset) ? requestedDataset : ''
+  const initialPlan = explicitDataset ? plans.find(plan => requestOf(plan).dataset === explicitDataset) : plans[0]
+  const preferredDataset = source.datasets.find(dataset => source.dataset_choices?.[dataset]?.length)
+  const [operation, setOperation] = useState(String(initialPlan?.id || explicitDataset || preferredDataset || source.datasets[0]))
   const plan = plans.find(item => item.id === operation)
   const base = plan ? requestOf(plan) : { source: source.source_name, dataset: operation, params: {} }
-  const [symbol, setSymbol] = useState(search.get('symbol') || String(base.params.symbol || ''))
+  const choices = source.dataset_choices?.[base.dataset] ?? []
+  const requestedSymbol = search.get('symbol') || String(base.params.symbol || '')
+  const [symbol, setSymbol] = useState(choices.length && !choices.some(choice => choice.symbol === requestedSymbol) ? choices[0].symbol : requestedSymbol)
   const [history, setHistory] = useState(false)
   const dates = initialDates()
   const [start, setStart] = useState(String(base.params.start_date || dates.start))
@@ -78,6 +82,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const sync = useMutation({ mutationFn: () => {
     const params = { ...base.params }
     if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes; delete params.actual_equity_contracts }
+    if (choices.length) delete params.series_id
     if (history && timed) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
     return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
   }, onSuccess: result => { setJobId(result.job?.id || result.jobs?.[0]?.id || ''); refresh() }, onError: actionError })
@@ -89,16 +94,23 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     const state = await api.pbcioSources()
     return api.pbcioSchedules(state.schedules.map(item => item.id === id ? { ...item, enabled: !item.enabled } : item))
   }, onSuccess: refresh, onError: actionError })
-  const scope = base.params.symbol ? String(base.params.symbol) : Array.isArray(base.params.symbols) ? base.params.symbols.join('、') : base.params.all_symbols ? '全部已登记标的' : '所选内容的全部资料'
+  const scope = choices.find(choice => choice.symbol === symbol)?.label || symbol.trim() || (Array.isArray(base.params.symbols) ? base.params.symbols.join('、') : base.params.all_symbols ? '全部已登记标的' : base.dataset === 'catalog' ? '该来源的标的名单' : '按所选数据的默认范围同步')
   return <>
     <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">同步数据</h3>
-      <label className="flex flex-col gap-1 text-sm">同步内容<select aria-label="同步内容" className={inputClass} value={operation} onChange={event => {
-        const next = plans.find(item => item.id === event.target.value)
-        const params = next ? requestOf(next).params : {}
-        setOperation(event.target.value); setSymbol(String(params.symbol || '')); setHistory(false)
-      }}>{plans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || item.name || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{source.datasets.filter(dataset => !plans.some(item => requestOf(item).dataset === dataset) && dataset !== 'capabilities').map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
-      <p className="text-xs text-secondary">默认范围：{scope}。</p>
-      <label className="flex flex-col gap-1 text-sm">指定股票、基金或指标代码（可选）<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder="留空使用上面的默认范围" /></label>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="flex min-w-0 flex-col gap-1 text-sm">同步内容<select aria-label="同步内容" className={inputClass} value={operation} onChange={event => {
+          const selected = event.target.value
+          const next = plans.find(item => item.id === selected)
+          const request = next ? requestOf(next) : undefined
+          const options = source.dataset_choices?.[request?.dataset || selected] ?? []
+          setOperation(selected)
+          setSymbol(String(request?.params.symbol || options[0]?.symbol || ''))
+          setHistory(false)
+        }}>{plans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || item.name || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{source.datasets.filter(dataset => !plans.some(item => requestOf(item).dataset === dataset) && dataset !== 'capabilities').map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
+        {choices.length ? <label className="flex min-w-0 flex-col gap-1 text-sm">选择指标<select aria-label="选择指标" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)}>{choices.map(choice => <option key={choice.symbol} value={choice.symbol}>{choice.label}</option>)}</select></label>
+          : !source.dataset_choices && <label className="flex min-w-0 flex-col gap-1 text-sm">指定股票、基金或指标代码（可选）<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder="留空使用默认范围" /></label>}
+      </div>
+      <p className="text-xs text-secondary">同步范围：{scope}。</p>
       {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => setHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
       <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">保存并启用此数据源后，即可同步。</p>}

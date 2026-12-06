@@ -2,7 +2,7 @@
 
 import sys
 
-from tivelo_data.legacy import base as _implementation
+from pbcio_host_core import provider_base as _implementation
 
 # Preserve class identity and existing plugin imports, including monkeypatching.
 sys.modules[__name__] = _implementation

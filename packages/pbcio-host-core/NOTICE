@@ -1,0 +1,17 @@
+Copyright (c) 2026 tick-stock-panel contributors
+
+This compatibility package uses material from the MIT-licensed Tick Stock Panel
+tree 9975dc6a72a614937ca68e3245e8a77385cda067. The original LICENSE is included.
+
+Origin by module:
+- provider_base.py: backend/app/data_providers/base.py
+- normalizer.py: backend/app/data_providers/normalizer.py
+- pacing.py: RequestPacer from backend/app/data_providers/minute_stream.py
+- frame.py: halt rules from backend/app/indicators/pipeline.py
+- position_sizing.py: backend/app/backtest/position_sizing.py
+- market_time.py: backend/app/market_time.py
+- daily_validation.py: daily validation from backend/app/services/data_integrity.py
+- repository_state.py: marker and integrity reads from backend/app/enriched_generation.py
+  and backend/app/services/daily_health.py
+
+The package does not change licensing for any separate Tivelo component.

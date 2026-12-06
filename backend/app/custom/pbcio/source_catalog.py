@@ -30,6 +30,10 @@ SOURCE_TERMS = {
     'eia': ('使用时请注明数据由美国能源信息署发布。', 'https://www.eia.gov/about/copyrights_reuse.php'),
     'sec': ('公开披露接口有访问频率和联系标识要求。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
 }
+SOURCE_SERIES = {
+    'fed_h10': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}],
+    'eia': [{'symbol': 'DCOILWTICO', 'label': 'WTI 库欣现货'}, {'symbol': 'DCOILBRENTEU', 'label': 'Brent 欧洲现货'}],
+}
 
 
 class ResearchSourceCatalog(DataSourceCatalog):
@@ -49,8 +53,10 @@ class ResearchSourceCatalog(DataSourceCatalog):
             elif name in {'hsi', 'shenwan'}:
                 labels['daily'] = '指数日线'
             terms = SOURCE_TERMS.get(name)
+            series = SOURCE_SERIES.get(name)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
                            **({'usage_note': terms[0], 'terms_url': terms[1]} if terms else {}),
+                           **({'dataset_choices': {'series': series}} if series else {}),
                            'dataset_labels': labels, 'routes': state['routes'],
                            'update_plans': [plan for plan in state['schedules'] if plan.get('request', {}).get('source') == name]})
         return tuple(output)

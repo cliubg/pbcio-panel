@@ -2182,6 +2182,7 @@ export interface ManagedDataSourceItem extends DataSourceItem {
   usage_note?: string
   terms_url?: string
   dataset_labels?: Record<string, string>
+  dataset_choices?: Record<string, { symbol: string; label: string }[]>
   enabled: boolean
   configured: boolean
   config_fields: import('./pbcioTypes').ResearchSource['config_fields']

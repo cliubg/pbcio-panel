@@ -9,7 +9,7 @@ from app.extensions import BACKEND_EXTENSION_API_VERSION, DataSourceCatalogConte
 
 logger = logging.getLogger(__name__)
 _NAME = re.compile(r'^[a-z0-9]+(?:[._-][a-z0-9]+)*$')
-_FIELDS = {'name', 'display_name', 'description', 'usage_note', 'terms_url', 'datasets', 'dataset_labels', 'enabled', 'configured',
+_FIELDS = {'name', 'display_name', 'description', 'usage_note', 'terms_url', 'datasets', 'dataset_labels', 'dataset_choices', 'enabled', 'configured',
            'config_fields', 'config', 'credential_storage', 'connection_test', 'health', 'coverage', 'issues', 'update_plans', 'routes'}
 
 

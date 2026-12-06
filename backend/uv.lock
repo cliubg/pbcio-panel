@@ -1024,6 +1024,17 @@ wheels = [
 ]
 
 [[package]]
+name = "pbcio-host-core"
+version = "0.1.0"
+source = { editable = "../packages/pbcio-host-core" }
+dependencies = [
+    { name = "polars" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "polars", specifier = ">=1.44,<1.45" }]
+
+[[package]]
 name = "pillow"
 version = "12.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1862,6 +1873,7 @@ dependencies = [
     { name = "numba", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
     { name = "openai" },
     { name = "packaging" },
+    { name = "pbcio-host-core" },
     { name = "pillow" },
     { name = "platformdirs" },
     { name = "plyer" },
@@ -1915,6 +1927,7 @@ requires-dist = [
     { name = "numba", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'", specifier = ">=0.65.1" },
     { name = "openai", specifier = ">=1.66" },
     { name = "packaging", specifier = ">=24.0" },
+    { name = "pbcio-host-core", editable = "../packages/pbcio-host-core" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "platformdirs", specifier = ">=4.0" },
     { name = "plyer", specifier = ">=2.1" },
@@ -1955,6 +1968,7 @@ source = { editable = "../packages/tivelo-backtest" }
 dependencies = [
     { name = "numpy" },
     { name = "packaging" },
+    { name = "pbcio-host-core" },
     { name = "polars" },
     { name = "tivelo-contracts" },
 ]
@@ -1963,6 +1977,7 @@ dependencies = [
 requires-dist = [
     { name = "numpy", specifier = ">=1.24,<3" },
     { name = "packaging", specifier = ">=24,<27" },
+    { name = "pbcio-host-core", editable = "../packages/pbcio-host-core" },
     { name = "polars", specifier = ">=1.44,<1.45" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
     { name = "tivelo-contracts", editable = "../packages/tivelo-contracts" },
@@ -2004,6 +2019,7 @@ version = "0.1.0a1"
 source = { editable = "../packages/tivelo-data" }
 dependencies = [
     { name = "duckdb" },
+    { name = "pbcio-host-core" },
     { name = "polars" },
     { name = "pyarrow" },
     { name = "tivelo-contracts" },
@@ -2030,6 +2046,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'cn-fuyao'", specifier = ">=0.27,<1" },
     { name = "httpx", marker = "extra == 'cn-http'", specifier = ">=0.27,<1" },
     { name = "httpx", marker = "extra == 'cn-tickflow'", specifier = ">=0.27,<1" },
+    { name = "pbcio-host-core", editable = "../packages/pbcio-host-core" },
     { name = "polars", specifier = ">=1.44,<1.45" },
     { name = "pyarrow", specifier = ">=24,<25" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
@@ -2075,6 +2092,7 @@ version = "0.1.0a1"
 source = { editable = "../packages/tivelo-market-cn" }
 dependencies = [
     { name = "numpy" },
+    { name = "pbcio-host-core" },
     { name = "polars" },
     { name = "tivelo-contracts" },
 ]
@@ -2082,6 +2100,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=1.24,<3" },
+    { name = "pbcio-host-core", editable = "../packages/pbcio-host-core" },
     { name = "polars", specifier = ">=1.44,<1.45" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
     { name = "tivelo-contracts", editable = "../packages/tivelo-contracts" },
