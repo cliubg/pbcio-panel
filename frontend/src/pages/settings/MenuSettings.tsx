@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Eye, EyeOff, ExternalLink, GripVertical, Bell, Trash2, Folder, FolderMinus, LockKeyhole, Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -11,13 +11,13 @@ import { toast } from '@/components/Toast'
 import { QK } from '@/lib/queryKeys'
 import { usePreferences } from '@/lib/useSharedQueries'
 import { getNavigationEntries, type NavigationEntry } from '@/lib/navigation'
-import { pbcioAvailable, pbcioNavigationEntries, pbcioNavLayout } from '@/lib/pbcioNavigation'
-import { canonicalNavId, dissolveNavGroup, moveNavPage, navPageIds, resolveNavLayout, type NavGroup, type NavLayout, type NavNode } from '@/lib/navLayout'
+import { PBCIO_NAV_VERSION, pbcioAvailable, pbcioNavigationEntries, pbcioNavLabel, pbcioNavLayout, pbcioNavTarget } from '@/lib/pbcioNavigation'
+import { canonicalNavId, dissolveNavGroup, mapNavLayout, moveNavNode, navPageIds, navRecords, resolveNavLayout, type NavGroup, type NavLayout, type NavNode } from '@/lib/navLayout'
 import { cn } from '@/lib/cn'
 
-function SortableMenuRow({ node, entry, parentId, groups, hidden, busy, focusNew, onMove, onHide, onRename, onDissolve,
+function SortableMenuRow({ node, entry, parentId, depth, groups, hidden, busy, focusNew, onMove, onHide, onRename, onDissolve,
   badgeEnabled, onToggleBadge, onRemove }: {
-  node: NavNode; entry?: NavigationEntry; parentId: string | null; groups: NavGroup[]; hidden: boolean; busy: boolean; focusNew: boolean
+  node: NavNode; entry?: NavigationEntry; parentId: string | null; depth: number; groups: { id: string; label: string; depth: number }[]; hidden: boolean; busy: boolean; focusNew: boolean
   onMove: (id: string, parent: string | null) => void; onHide: (id: string) => void
   onRename: (id: string, label: string) => void; onDissolve: (id: string) => void
   badgeEnabled: boolean; onToggleBadge: () => void; onRemove: (entry: NavigationEntry) => void
@@ -28,7 +28,8 @@ function SortableMenuRow({ node, entry, parentId, groups, hidden, busy, focusNew
   })
   const label = node.type === 'group' ? node.label : entry?.label ?? node.id
   const Icon = node.type === 'group' ? Folder : entry?.icon ?? ExternalLink
-  return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}
+  const descendants = new Set(node.type === 'group' ? navRecords({ v: 1, items: [node] }).map(x => x.node.id) : [])
+  return <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition, paddingInlineStart: 12 + depth * 20 }}
     className={cn('relative flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-3 last:border-b-0 sm:px-4',
       parentId && 'pl-9 sm:pl-10', isDragging && 'z-10 bg-elevated shadow-lg', isOver && 'bg-accent/10', hidden && 'opacity-60')}
     data-nav-id={node.id}>
@@ -42,18 +43,18 @@ function SortableMenuRow({ node, entry, parentId, groups, hidden, busy, focusNew
         onChange={e => onRename(node.id, e.target.value)} className="h-8 w-full rounded border border-transparent bg-transparent px-0 text-sm font-medium text-foreground hover:border-border focus:border-accent focus:outline-none" />
         : <div className="truncate text-sm font-medium text-foreground">{label}{home && <span className="ml-2 text-xs font-normal text-muted">固定置顶</span>}</div>}
       <div className="truncate text-[11px] text-muted">
-        {node.type === 'group' ? `${node.children.length} 个菜单 · 拖到分类名称上可移入` : !entry ? '页面暂不可用，归属已保留'
+        {node.type === 'group' ? `${navPageIds(node).length} 个页面 · 可选择归属或拖动调整` : !entry ? '页面暂不可用，归属已保留'
           : !entry.visible ? '页面已停用，启用后在原分类恢复' : entry.type === 'builtin' ? '内置页面' : entry.type === 'analysis' ? '自定义分析页面' : '扩展页面'}
       </div>
     </div>
-    {node.type === 'page' && !home && <select aria-label={`移动${label}到`} value={parentId ?? ''} disabled={busy}
+    {!home && <select aria-label={`移动${label}到`} value={parentId ?? ''} disabled={busy}
       onChange={e => onMove(node.id, e.target.value || null)}
       className="h-8 w-32 max-w-full rounded-lg border border-border bg-base px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent/30">
-      <option value="">顶层菜单</option>{groups.map(group => <option key={group.id} value={group.id}>{group.label || '未命名分类'}</option>)}
+      <option value="">顶层菜单</option>{groups.filter(group => !descendants.has(group.id) && (node.type === 'page' || group.depth === 0)).map(group => <option key={group.id} value={group.id}>{group.label || '未命名分类'}</option>)}
     </select>}
     <div className="flex items-center gap-1">
       {node.type === 'group' ? <button type="button" disabled={busy} onClick={() => onDissolve(node.id)} aria-label={`解散${label}`}
-        title="解散分类，子菜单移回顶层" className="rounded p-2 text-muted hover:bg-elevated hover:text-foreground disabled:opacity-40"><FolderMinus className="h-4 w-4" /></button>
+        title="解散分类，保留页面并移回上一级" className="rounded p-2 text-muted hover:bg-elevated hover:text-foreground disabled:opacity-40"><FolderMinus className="h-4 w-4" /></button>
         : <>
           <button type="button" disabled={home || busy} onClick={() => onHide(node.id)} aria-label={`${hidden ? '显示' : '隐藏'}${label}`}
             className="rounded p-2 text-muted hover:bg-elevated hover:text-accent disabled:opacity-30">{hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
@@ -81,21 +82,24 @@ export function SettingsMenuSettingsPanel() {
   const registered = getNavigationEntries(menus.data?.items ?? []).filter(x => !x.extensionId || !removedNs.has(x.extensionId))
   const researchNavigation = pbcioAvailable(registered)
   const entries = pbcioNavigationEntries(registered).map(entry => ({ ...entry,
-    label: researchNavigation && entry.id === '/' ? '总览' : entry.label,
+    label: researchNavigation ? pbcioNavLabel(entry.id, entry.label) : entry.label,
+    to: researchNavigation ? pbcioNavTarget(entry.id, entry.to) : entry.to,
   }))
   const entryMap = new Map(entries.map(x => [x.id, x]))
   const [draft, setDraft] = useState<NavLayout | null>(null)
   const [hiddenDraft, setHiddenDraft] = useState<string[] | null>(null)
   const [newGroupName, setNewGroupName] = useState('')
+  const [newGroupParent, setNewGroupParent] = useState('')
   const [newGroupId, setNewGroupId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const savedLayout = resolveNavLayout(draft ?? prefs?.nav_layout, entries, prefs?.nav_order)
-  const layout = researchNavigation && !draft && prefs?.ui_prefs?.pbcio_nav_v !== '1'
+  const layout = researchNavigation && !draft && prefs?.ui_prefs?.pbcio_nav_v !== PBCIO_NAV_VERSION
     ? pbcioNavLayout(savedLayout, entries.map(entry => entry.id)) : savedLayout
   const hidden = hiddenDraft ?? (prefs?.nav_hidden ?? []).map(canonicalNavId).filter(id => id !== '/' && id !== '/settings')
   const dirty = draft !== null || hiddenDraft !== null
-  const groups = layout.items.filter((x): x is NavGroup => x.type === 'group')
+  const records = navRecords(layout)
+  const groups = records.filter(x => x.node.type === 'group').map(x => ({ id: x.node.id, label: [...x.labels, (x.node as NavGroup).label].join(' / '), depth: x.depth }))
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   const save = useMutation({
@@ -110,7 +114,12 @@ export function SettingsMenuSettingsPanel() {
   })
   const busy = save.isPending || !prefs || menus.isLoading || menus.isError
   const change = (value: NavLayout) => { setDraft(value); setSaved(false); setError('') }
-  const onMove = (id: string, parent: string | null) => change(moveNavPage(layout, id, parent))
+  const move = (id: string, parent: string | null, before?: string) => {
+    const next = moveNavNode(layout, id, parent, before)
+    if (next === layout) { setError('此位置会超过三级导航或造成分类循环，请改放到上一级。'); return }
+    change(next)
+  }
+  const onMove = (id: string, parent: string | null) => move(id, parent)
   const onHide = (id: string) => {
     if (id === '/') return
     setHiddenDraft(hidden.includes(id) ? hidden.filter(x => x !== id) : [...hidden, id]); setSaved(false)
@@ -118,36 +127,31 @@ export function SettingsMenuSettingsPanel() {
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id || active.id === '/' || busy) return
     const id = String(active.id)
-    const root = layout.items.find(x => x.id === id)
-    if (root?.type === 'group') {
-      const target = layout.items.find(x => x.id === over.id || navPageIds(x).includes(String(over.id)))
-      const from = layout.items.findIndex(x => x.id === id)
-      const to = over.id === 'nav:root' ? layout.items.length - 1 : layout.items.findIndex(x => x.id === target?.id)
-      if (to > 0) change({ ...layout, items: arrayMove(layout.items, from, to) })
-      return
-    }
+    const current = records.find(x => x.node.id === id)
+    const target = records.find(x => x.node.id === over.id)
+    if (!current) return
     if (over.id === 'nav:root') return onMove(id, null)
-    const group = groups.find(x => x.id === over.id || x.children.some(page => page.id === over.id))
-    const oldGroup = groups.find(x => x.children.some(page => page.id === id))
-    if (group?.id === oldGroup?.id && over.id !== group?.id) {
-      const siblings = group ? group.children : layout.items
+    if (!target) return
+    const rootGroup = current.node.type === 'group' && current.depth === 0
+    const parent = rootGroup ? null : target.node.type === 'group' ? target.node.id : target.parentId
+    let before = rootGroup ? target.ancestors[0] ?? target.node.id : target.node.type === 'page' ? target.node.id : undefined
+    if (before === id) return
+    if (current.parentId === parent && before) {
+      const group = records.find(x => x.node.id === parent)?.node
+      const siblings = group?.type === 'group' ? group.children : layout.items
       const from = siblings.findIndex(x => x.id === id)
-      const to = siblings.findIndex(x => x.id === over.id)
-      if (from >= 0 && to >= (group ? 0 : 1)) {
-        if (group) change({ ...layout, items: layout.items.map(x => x.id === group.id
-          ? { ...group, children: arrayMove(group.children, from, to) } : x) })
-        else change({ ...layout, items: arrayMove(layout.items, from, to) })
-      }
-      return
+      const to = siblings.findIndex(x => x.id === before)
+      if (from >= 0 && to > from) before = siblings[to + 1]?.id
     }
-    change(moveNavPage(layout, id, group?.id ?? null, group?.id === over.id ? undefined : String(over.id)))
+    move(id, parent, before)
   }
   const addGroup = () => {
     const label = newGroupName.trim()
     if (!label) return
     const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`
     const group: NavGroup = { type: 'group', id: `group:${id}`, label, children: [] }
-    change({ ...layout, items: [layout.items[0], group, ...layout.items.slice(1)] })
+    const next = { ...layout, items: [layout.items[0], group, ...layout.items.slice(1)] }
+    change(newGroupParent ? moveNavNode(next, group.id, newGroupParent) : next)
     setNewGroupId(group.id)
     setNewGroupName('')
   }
@@ -173,9 +177,9 @@ export function SettingsMenuSettingsPanel() {
     if (!ns || !confirm(`删除源码扩展页「${entry.label}」？将先备份再物理删除 frontend/src/custom/${ns}/。`)) return
     if (confirm(`再次确认删除 ${ns}？页面入口将于刷新后移除。`)) deleteExtension.mutate(ns)
   }
-  const row = (node: NavNode, parentId: string | null = null) => <SortableMenuRow key={node.id} node={node} entry={entryMap.get(node.id)}
-    parentId={parentId} groups={groups} hidden={hidden.includes(node.id)} busy={busy || deleteExtension.isPending} focusNew={node.id === newGroupId}
-    onMove={onMove} onHide={onHide} onRename={(id, label) => change({ ...layout, items: layout.items.map(x => x.type === 'group' && x.id === id ? { ...x, label } : x) })}
+  const row = (node: NavNode, parentId: string | null = null, depth = 0) => <SortableMenuRow key={node.id} node={node} entry={entryMap.get(node.id)}
+    parentId={parentId} depth={depth} groups={groups} hidden={hidden.includes(node.id)} busy={busy || deleteExtension.isPending} focusNew={node.id === newGroupId}
+    onMove={onMove} onHide={onHide} onRename={(id, label) => change(mapNavLayout(layout, x => x.type === 'group' && x.id === id ? { ...x, label } : x))}
     onDissolve={id => change(dissolveNavGroup(layout, id))} badgeEnabled={badgeEnabled} onToggleBadge={toggleBadge} onRemove={remove} />
   return <div className="max-w-5xl space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -187,15 +191,16 @@ export function SettingsMenuSettingsPanel() {
       <input aria-label="新分类名称" placeholder="分类名称，例如：研究分析" maxLength={32} value={newGroupName} disabled={busy}
         onChange={e => setNewGroupName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addGroup() }}
         className="h-9 min-w-0 flex-1 basis-48 rounded-lg border border-border bg-base px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-accent/30" />
+      <select aria-label="新分类归属" value={newGroupParent} onChange={e => setNewGroupParent(e.target.value)} className="h-9 max-w-full rounded-lg border border-border bg-base px-2 text-xs">
+        <option value="">顶层分类</option>{groups.filter(group => group.depth === 0).map(group => <option key={group.id} value={group.id}>{group.label}</option>)}
+      </select>
       <button type="button" onClick={addGroup} disabled={busy || !newGroupName.trim()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-foreground hover:bg-elevated disabled:opacity-40"><Plus className="h-4 w-4" />新建分类</button>
     </div>
     {menus.isError && <p role="alert" className="text-sm text-danger">菜单加载失败，请刷新后重试。现有布局保持不变。</p>}
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
       <div className="rounded-xl border border-border bg-surface">
-        <SortableContext items={layout.items.flatMap(node => [node.id, ...(node.type === 'group' ? node.children.map(x => x.id) : [])])} strategy={verticalListSortingStrategy}>
-          {layout.items.map(node => <div key={node.id}>{row(node)}{node.type === 'group' && <div className="bg-elevated/20">
-            {node.children.length ? node.children.map(page => row(page, node.id)) : <p className="px-12 py-3 text-xs text-muted">暂无子菜单，可拖入页面或通过归属选择框移入；保存后分类显示在侧栏。</p>}
-          </div>}</div>)}
+        <SortableContext items={records.map(x => x.node.id)} strategy={verticalListSortingStrategy}>
+          {records.map(record => row(record.node, record.parentId, record.depth))}
         </SortableContext>
         <RootDropTarget disabled={busy} />
       </div>
@@ -203,7 +208,7 @@ export function SettingsMenuSettingsPanel() {
     {error && <p role="alert" className="rounded-lg bg-danger/10 p-3 text-sm text-danger">{error}</p>}
     <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-border bg-base py-3">
       <span role="status" className="mr-auto text-xs text-muted">{!prefs || menus.isLoading ? '正在读取菜单…' : save.isPending ? '正在保存…' : dirty ? '有未保存的修改' : saved ? '布局已保存' : '修改后点击保存，侧栏立即更新'}</span>
-      <button type="button" disabled={busy} onClick={() => change(researchNavigation ? pbcioNavLayout(layout, entries.map(entry => entry.id)) : { v: 1, items: layout.items.flatMap<NavNode>(node => node.type === 'group' ? node.children : [node]) })}
+      <button type="button" disabled={busy} onClick={() => change(researchNavigation ? pbcioNavLayout(layout, entries.map(entry => entry.id)) : { v: 1, items: layout.items.flatMap(navPageIds).map(id => ({ type: 'page', id })) })}
         className="rounded-lg px-3 py-2 text-xs text-secondary hover:bg-elevated disabled:opacity-40">{researchNavigation ? '恢复分层默认' : '恢复平铺'}</button>
       <button type="button" disabled={busy || !dirty} onClick={() => { setDraft(null); setHiddenDraft(null); setError('') }}
         className="rounded-lg border border-border px-3 py-2 text-xs text-secondary hover:bg-elevated disabled:opacity-40">撤销修改</button>

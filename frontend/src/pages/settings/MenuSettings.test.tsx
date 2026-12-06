@@ -58,6 +58,34 @@ async function moveWatchlist(group: string) {
   await act(async () => { select.value = group; select.dispatchEvent(new Event('change', { bubbles: true })) })
 }
 
+it('saves and reloads a third-level page without flattening its parent groups', async () => {
+  await mount()
+  const parent = await createGroup()
+  await fill('新分类名称', '股票')
+  const parentSelect = host.querySelector<HTMLSelectElement>('select[aria-label="新分类归属"]')!
+  await act(async () => { parentSelect.value = parent; parentSelect.dispatchEvent(new Event('change', { bubbles: true })) })
+  await click('新建分类')
+  const child = host.querySelector<HTMLInputElement>('input[aria-label="分类名称：股票"]')!.closest<HTMLElement>('[data-nav-id]')!.dataset.navId!
+  await moveWatchlist(child)
+  await click('保存布局')
+  const [saved, hidden] = vi.mocked(api.saveNavLayout).mock.calls[0]
+  expect(saved?.items.find(node => node.id === parent)).toMatchObject({ children: [
+    { type: 'group', id: child, label: '股票', children: [{ type: 'page', id: '/watchlist' }] },
+  ] })
+  const prefs = { nav_layout: saved, nav_hidden: hidden, nav_order: [] } as unknown as Preferences
+  await act(async () => root.unmount())
+  client.clear()
+  vi.mocked(api.preferences).mockResolvedValue(prefs)
+  client.setQueryData(QK.preferences, prefs)
+  client.setQueryData(QK.analysisMenus, { items: [] })
+  root = createRoot(host)
+  await mount()
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="移动自选到"]')!.value).toBe(child)
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="移动股票到"]')!.value).toBe(parent)
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="解散股票"]')!.click())
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="移动自选到"]')!.value).toBe(parent)
+})
+
 it('pins home and atomically saves a new group, child move, and visibility', async () => {
   await mount()
   expect(host.querySelector<HTMLButtonElement>('button[aria-label="拖动看板"]')?.disabled).toBe(true)

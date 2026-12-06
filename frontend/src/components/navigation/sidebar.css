@@ -250,6 +250,20 @@ html.dark :is(.tsp-sidebar, .tsp-nav-flyout, .tsp-sidebar-trigger) {
   border-inline-start: 1px solid var(--sidebar-line);
 }
 
+.tsp-nav-children .tsp-nav-children {
+  margin-inline-start: 12px;
+  padding-inline-start: 6px;
+}
+
+[data-nav-depth='1'] > .tsp-nav-row {
+  font-weight: 500;
+}
+
+[data-nav-depth='2'] .tsp-nav-row {
+  min-height: var(--sidebar-row-height, 31px);
+  font-size: .78rem;
+}
+
 .tsp-nav-subitem {
   min-height: var(--sidebar-row-height, 30px);
   padding-inline-start: 11px;

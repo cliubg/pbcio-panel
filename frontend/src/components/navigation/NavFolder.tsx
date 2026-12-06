@@ -2,10 +2,11 @@ import { useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 
-export function NavFolder({ label, active, expanded, rail, popupOpen, onToggle, onPopupChange, children, indicators }: {
+export function NavFolder({ label, active, expanded, rail, popupOpen, onToggle, onPopupChange, children, indicators, depth = 0 }: {
   label: string; active: boolean; expanded: boolean; rail: boolean; popupOpen: boolean
   onToggle: () => void; onPopupChange: (open: boolean) => void
   children: ReactNode; indicators?: ReactNode
+  depth?: number
 }) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -47,7 +48,7 @@ export function NavFolder({ label, active, expanded, rail, popupOpen, onToggle, 
   const open = rail ? popupOpen : expanded
   const Icon = open ? FolderOpen : Folder
   return (
-    <div>
+    <div data-nav-depth={depth}>
       <button
         ref={trigger}
         type="button"

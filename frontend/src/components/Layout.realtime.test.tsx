@@ -15,6 +15,7 @@ const layoutMocks = vi.hoisted(() => ({
   desktop: true,
   prefs: {} as Partial<Preferences>,
   latestVersion: null as string | null,
+  extensionNavigation: [] as { path: string; label: string; extensionId: string }[],
 }))
 
 vi.mock('@/lib/api', () => ({ api: {
@@ -36,6 +37,7 @@ vi.mock('@/lib/api', () => ({ api: {
   miningRuns: vi.fn(async () => ({ items: [] })),
   intradayRefresh: vi.fn(async () => ({})),
   updateStockInfoBarLayout: vi.fn(),
+  pbcioRuntime: vi.fn(async () => ({ pbcio_version: '0.1.0-test', pid: 1 })),
 } }))
 vi.mock('@/lib/useSharedQueries', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/useSharedQueries')>(),
@@ -53,7 +55,9 @@ vi.mock('@/lib/updateCheck', () => ({
     : { status: 'latest', info: null },
 }))
 vi.mock('@/lib/useMediaQuery', () => ({ useIsDesktop: () => layoutMocks.desktop }))
-vi.mock('@/extensions/registry', () => ({ getFrontendExtensionNavigation: () => [] }))
+vi.mock('@/extensions/registry', () => ({ getFrontendExtensionNavigation: () => layoutMocks.extensionNavigation.map(item => ({
+  route: { path: item.path }, label: item.label, extensionId: item.extensionId, icon: () => null,
+})) }))
 vi.mock('@/extensions/ExtensionSlot', () => ({ ExtensionSlot: () => null }))
 vi.mock('@/components/Toast', () => ({ ToastContainer: () => null, toast: vi.fn() }))
 vi.mock('@/components/AlertToast', () => ({ AlertToastContainer: () => null }))
@@ -71,6 +75,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   layoutMocks.desktop = true
   layoutMocks.latestVersion = null
+  layoutMocks.extensionNavigation = []
   layoutMocks.prefs = { realtime_data_provider: 'fuyao', realtime_quotes_enabled: false }
   vi.mocked(api.quoteStatus).mockResolvedValue({ enabled: false, running: false, paused: false,
     is_trading_hours: false, mode: 'none', realtime_allowed: false } as Awaited<ReturnType<typeof api.quoteStatus>>)
@@ -98,6 +103,58 @@ async function mountGrouped(path = '/watchlist') {
     <Layout />
   </QueryClientProvider></MemoryRouter>))
 }
+
+const preservedStockMenus = [
+  ['/stock-analysis', '个股分析'], ['/limit-ladder', '连板梯队'], ['/concept-analysis', '概念板块'],
+  ['/industry-analysis', '行业板块'], ['/financials', '财务概况'], ['/regime', '市场环境'], ['/review', '复盘'],
+] as const
+const preservedTrackingMenus = [
+  ['/monitor', '监控中心'], ['/abnormal', '异动监控'], ['/signals', '信号库'], ['/paper', '模拟盘'], ['/lots', '持仓提醒'],
+] as const
+
+it.each(['expanded', 'rail', 'mobile'])('keeps original pages directly reachable in the three-level PBCIO %s menu', async mode => {
+  layoutMocks.desktop = mode !== 'mobile'
+  localStorage.setItem('tf-nav-state', mode === 'rail' ? 'rail' : 'expanded')
+  layoutMocks.extensionNavigation = [
+    ...[...preservedStockMenus, ...preservedTrackingMenus].map(([path, label]) => ({ path, label, extensionId: 'official.' + path.slice(1) })),
+    { path: '/research/stocks', label: '股票', extensionId: 'pbcio.research' },
+    { path: '/research/tracking', label: '跟踪监控', extensionId: 'pbcio.research' },
+    { path: '/research/strategies', label: '策略库', extensionId: 'pbcio.research' },
+  ]
+  layoutMocks.prefs = { ...layoutMocks.prefs, nav_hidden: [], nav_layout: null }
+  await act(async () => root.render(<MemoryRouter initialEntries={['/stock-analysis']}><QueryClientProvider client={client}>
+    <Layout />
+  </QueryClientProvider></MemoryRouter>))
+  if (mode === 'mobile') await act(async () => host.querySelector<HTMLButtonElement>('button[title="打开菜单"]')!.click())
+  if (mode === 'rail') await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="资产研究"]')!.click())
+  const stockScope = mode === 'rail' ? document.querySelector('[aria-label="资产研究子菜单"]')! : host
+  const stockGroup = stockScope.querySelector<HTMLButtonElement>('button[aria-label="股票"]')!
+  expect(stockGroup.getAttribute('aria-expanded')).toBe('true')
+  for (const [path, label] of preservedStockMenus) {
+    const links = stockScope.querySelectorAll<HTMLAnchorElement>(`a[href="${path}"]`)
+    expect(links).toHaveLength(1)
+    expect(links[0].textContent).toContain(label)
+    expect(links[0].querySelector('.tsp-nav-tag')).toBeNull()
+  }
+  expect(stockScope.querySelector('a[href="/indices"]')?.textContent).toContain('指数行情')
+  expect(stockScope.querySelector('a[href="/market-dashboard"]')).not.toBeNull()
+  expect(stockScope.querySelector('a[href="/stock-analysis"]')?.getAttribute('aria-current')).toBe('page')
+
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="策略研究"]')!.click())
+  const trackingScope = mode === 'rail' ? document.querySelector('[aria-label="策略研究子菜单"]')! : host
+  await act(async () => trackingScope.querySelector<HTMLButtonElement>('button[aria-label="跟踪监控"]')!.click())
+  for (const [path, label] of preservedTrackingMenus) {
+    const links = trackingScope.querySelectorAll<HTMLAnchorElement>(`a[href="${path}"]`)
+    expect(links).toHaveLength(1)
+    expect(links[0].textContent).toContain(label)
+  }
+  await act(async () => trackingScope.querySelector<HTMLAnchorElement>('a[href="/monitor"]')!.click())
+  if (mode === 'mobile') await act(async () => host.querySelector<HTMLButtonElement>('button[title="打开菜单"]')!.click())
+  if (mode === 'rail') await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="策略研究"]')!.click())
+  const selectedScope = mode === 'rail' ? document.querySelector('[aria-label="策略研究子菜单"]')! : host
+  expect(selectedScope.querySelector('a[href="/monitor"]')?.getAttribute('aria-current')).toBe('page')
+  expect(selectedScope.querySelector('button[aria-label="跟踪监控"]')?.getAttribute('aria-expanded')).toBe('true')
+})
 
 it('keeps the main content visible before any animation frame runs', async () => {
   await mountGrouped()

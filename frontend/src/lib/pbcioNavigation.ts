@@ -1,53 +1,54 @@
-import type { NavLayout, NavPage } from './navLayout'
+import { navPageIds, type NavLayout, type NavNode } from './navLayout'
+
+export const PBCIO_NAV_VERSION = '2'
+const STOCK_PAGES = ['/market-dashboard', '/regime', '/indices', '/research/indices', '/industry-analysis', '/concept-analysis', '/limit-ladder', '/research/stocks', '/stock-analysis', '/financials', '/watchlist', '/review']
+const TRACKING_PAGES = ['/research/tracking', '/monitor', '/abnormal', '/signals', '/paper', '/lots']
 
 export const PBCIO_GROUPS = [
-  { id: 'group:pbcio-assets', label: '资产研究', pages: ['/research/stocks', '/research/bonds', '/research/fx', '/research/commodities', '/research/funds'] },
-  { id: 'group:pbcio-strategies', label: '策略研究', pages: ['/research/strategies', '/factors', '/backtest', '/research/tracking'] },
-  { id: 'group:pbcio-data', label: '数据管理', pages: ['/research/sources', '/research/coverage', '/research/tasks'] },
+  { id: 'group:pbcio-assets', label: '资产研究', pages: [...STOCK_PAGES, '/research/bonds', '/research/fx', '/research/commodities', '/research/funds'] },
+  { id: 'group:pbcio-strategies', label: '策略研究', pages: ['/research/strategies', '/screener', '/factors', '/backtest', '/research/engines', ...TRACKING_PAGES] },
+  { id: 'group:pbcio-data', label: '数据管理', pages: ['/research/sources', '/research/coverage', '/research/tasks', '/data'] },
 ] as const
 
-const STOCK_PATHS = new Set(['/stock-analysis', '/financials', '/indices', '/concept-analysis', '/industry-analysis', '/limit-ladder', '/regime'])
-const TRACKING_PATHS = new Set(['/monitor', '/abnormal', '/lots', '/paper', '/signals'])
-const LEGACY_PATHS = new Set([
-  '/', '/watchlist', '/settings', ...STOCK_PATHS, ...TRACKING_PATHS,
-  '/screener', '/data', '/review', '/research/engines',
-])
+const LABELS: Record<string, string> = { '/': '总览', '/market-dashboard': '市场看板', '/research/stocks': '跨市场股票研究', '/research/indices': '三地指数研究', '/indices': '指数行情', '/research/strategies': '本机策略库', '/screener': '选股策略', '/factors': '因子研究', '/backtest': '回测验证', '/research/tracking': '本机策略跟踪', '/data': '行情数据同步' }
+export const pbcioNavLabel = (id: string, original: string) => LABELS[id] || original
+export const pbcioNavTarget = (id: string, original: string) => id === '/research/stocks' ? '/research/stocks?tab=stock' : original
 
 export function pbcioAvailable(entries: readonly { id: string }[]): boolean {
   return entries.some(item => item.id === '/research/stocks')
 }
 
 export function pbcioNavigationEntries<T extends { id: string }>(entries: readonly T[]): T[] {
-  if (!pbcioAvailable(entries)) return [...entries]
-  return entries.filter(item => !LEGACY_PATHS.has(item.id) || item.id === '/')
+  return [...entries]
 }
 
 export function pbcioNavPath(pathname: string, search = ''): string {
-  if (STOCK_PATHS.has(pathname)) return '/research/stocks'
-  if (TRACKING_PATHS.has(pathname)) return '/research/tracking'
-  if (pathname === '/screener') return '/research/strategies'
-  if (pathname === '/data') return '/research/coverage'
-  if (pathname === '/review' || pathname === '/research/engines') return '/backtest'
+  if (pathname === '/research/stocks' && ['index', 'sector', 'basis'].includes(new URLSearchParams(search).get('tab') || '')) return '/research/indices'
   if (pathname === '/settings' && new URLSearchParams(search).get('tab') === 'data-sources') return '/research/sources'
-  if (pathname === '/watchlist') return '/'
   return pathname
 }
 
 export function pbcioNavLayout(previous: NavLayout, availableIds: readonly string[]): NavLayout {
   const available = new Set(availableIds)
-  const assigned = new Set<string>(LEGACY_PATHS)
+  const assigned = new Set<string>(['/', '/settings'])
+  const pages = (ids: readonly string[]): NavNode[] => ids.filter(id => available.has(id)).map(id => {
+    assigned.add(id)
+    return { type: 'page', id }
+  })
   const groups = PBCIO_GROUPS.map(group => {
-    const children: NavPage[] = group.pages.filter(path => available.has(path)).map(id => ({ type: 'page' as const, id }))
-    for (const item of children) assigned.add(item.id)
+    let children: NavNode[]
+    if (group.id === 'group:pbcio-assets') {
+      children = [{ type: 'group', id: 'group:pbcio-stocks', label: '股票', children: pages(STOCK_PAGES) },
+        ...pages(group.pages.filter(id => !STOCK_PAGES.includes(id)))]
+    } else if (group.id === 'group:pbcio-strategies') {
+      children = [...pages(group.pages.filter(id => !TRACKING_PAGES.includes(id))),
+        { type: 'group', id: 'group:pbcio-tracking', label: '跟踪监控', children: pages(TRACKING_PAGES) }]
+    } else children = pages(group.pages)
     return { type: 'group' as const, id: group.id, label: group.label, children }
   })
   // Keep installed user research pages reachable, including offline registrations.
-  const userPages: NavPage[] = previous.items.flatMap(node => node.type === 'group' ? node.children : [node])
-    .filter(node => available.has(node.id) && !assigned.has(node.id))
-    .map(node => {
-      assigned.add(node.id)
-      return { type: 'page', id: node.id }
-    })
-  groups[0].children.push(...userPages)
+  const userIds = [...previous.items.flatMap(navPageIds), ...availableIds].filter(id => !assigned.has(id))
+  const userPages = [...new Set(userIds)].map(id => { assigned.add(id); return { type: 'page' as const, id } })
+  if (userPages.length) groups[0].children.push({ type: 'group', id: 'group:pbcio-custom-research', label: '自定义研究', children: userPages })
   return { v: 1, items: [{ type: 'page', id: '/' }, ...groups] }
 }

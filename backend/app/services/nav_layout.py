@@ -1,4 +1,4 @@
-"""导航布局 v1：分类只容纳页面，页面 ID 沿用宿主路由。"""
+"""向后兼容的导航布局：最多两层分类与三级页面，ID沿用宿主路由。"""
 from __future__ import annotations
 
 import json
@@ -18,7 +18,7 @@ def validate_nav_layout(value: dict) -> dict:
 
     def page(raw: object, *, child: bool = False) -> dict:
         if not isinstance(raw, dict) or raw.get("type") != "page":
-            raise ValueError("分类下面只能放页面，不支持嵌套分类")
+            raise ValueError("菜单节点须为页面或分类")
         path = raw.get("id")
         if (
             not isinstance(path, str) or not path.startswith("/") or path.startswith("//")
@@ -33,27 +33,33 @@ def validate_nav_layout(value: dict) -> dict:
         pages.add(path)
         return {"type": "page", "id": path}
 
-    cleaned = []
-    for raw in items:
-        if isinstance(raw, dict) and raw.get("type") == "group":
-            group_id, label, children = raw.get("id"), raw.get("label"), raw.get("children")
-            if not isinstance(group_id, str) or not re.fullmatch(r"group:[a-zA-Z0-9_-]{1,64}", group_id):
-                raise ValueError("分类 ID 无效")
-            if group_id in groups:
-                raise ValueError("分类 ID 不能重复")
-            if not isinstance(label, str) or not label.strip() or len(label.strip()) > 32:
-                raise ValueError("分类名称须为 1~32 个字符")
-            if not isinstance(children, list) or len(children) > 500:
-                raise ValueError("分类 children 须为列表，最多 500 项")
-            groups.add(group_id)
-            cleaned.append({"type": "group", "id": group_id, "label": label.strip(),
-                            "children": [page(child, child=True) for child in children]})
-        else:
-            cleaned.append(page(raw))
+    def clean_nodes(nodes: list, depth: int = 0) -> list[dict]:
+        cleaned = []
+        for raw in nodes:
+            if isinstance(raw, dict) and raw.get("type") == "group":
+                if depth >= 2:
+                    raise ValueError("导航最多三级：两层分类及页面")
+                group_id, label, children = raw.get("id"), raw.get("label"), raw.get("children")
+                if not isinstance(group_id, str) or not re.fullmatch(r"group:[a-zA-Z0-9_-]{1,64}", group_id):
+                    raise ValueError("分类 ID 无效")
+                if group_id in groups:
+                    raise ValueError("分类 ID 不能重复")
+                if not isinstance(label, str) or not label.strip() or len(label.strip()) > 32:
+                    raise ValueError("分类名称须为 1~32 个字符")
+                if not isinstance(children, list) or len(children) > 500:
+                    raise ValueError("分类 children 须为列表，最多 500 项")
+                groups.add(group_id)
+                cleaned.append({"type": "group", "id": group_id, "label": label.strip(), "children": clean_nodes(children, depth + 1)})
+            else:
+                cleaned.append(page(raw, child=depth > 0))
+        return cleaned
+
+    cleaned = clean_nodes(items)
     # 导入旧数据或客户端省略看板时也保留固定入口。
     return {"v": 1, "items": [{"type": "page", "id": "/"}, *[x for x in cleaned if x["id"] != "/"]]}
 
 
 def flat_nav_order(layout: dict) -> list[str]:
-    return [page["id"] for node in layout["items"]
-            for page in (node["children"] if node["type"] == "group" else [node])]
+    def paths(nodes: list[dict]) -> list[str]:
+        return [path for node in nodes for path in (paths(node["children"]) if node["type"] == "group" else [node["id"]])]
+    return paths(layout["items"])

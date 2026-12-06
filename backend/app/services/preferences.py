@@ -1365,8 +1365,8 @@ def set_nav_layout(value: dict | None, hidden: list[str] | None = None) -> dict 
             updates["nav_order"] = flat_nav_order(cleaned)
         if hidden is not None:
             updates["nav_hidden"] = list(dict.fromkeys(x for x in hidden if x != "/"))
-        if cleaned and any(node.get("id", "").startswith("group:pbcio-") for node in cleaned["items"]):
-            updates["ui_prefs"] = {**get_ui_prefs(), "pbcio_nav_v": "1"}
+        if cleaned and ("/research/stocks" in flat_nav_order(cleaned) or any(node.get("id", "").startswith("group:pbcio-") for node in cleaned["items"])):
+            updates["ui_prefs"] = {**get_ui_prefs(), "pbcio_nav_v": "2"}
         save(updates)
     return cleaned
 

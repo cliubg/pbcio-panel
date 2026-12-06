@@ -39,12 +39,21 @@ def test_old_preferences_and_roundtrip():
     assert preferences.get_nav_layout() == layout()
 
 
+def test_third_level_navigation_roundtrip_and_legacy_flat_fallback():
+    value = {"v": 1, "items": [{"type": "page", "id": "/"}, {"type": "group", "id": "group:pbcio-assets", "label": "资产研究", "children": [
+        {"type": "group", "id": "group:pbcio-stocks", "label": "股票", "children": [{"type": "page", "id": "/stock-analysis"}, {"type": "page", "id": "/financials"}]},
+    ]}]}
+    assert preferences.set_nav_layout(value, []) == value
+    assert preferences.get_nav_layout() == value
+    assert preferences.get_nav_order() == ["/", "/stock-analysis", "/financials"]
+
+
 @pytest.mark.parametrize("change", [
     lambda x: x.update(v=2),
     lambda x: x["items"].append({"type": "page", "id": "/settings"}),
     lambda x: x["items"][1].update(label=" "),
     lambda x: x["items"][1]["children"].append({"type": "page", "id": "/"}),
-    lambda x: x["items"][1]["children"].append({"type": "group", "id": "group:nested", "label": "nested", "children": []}),
+    lambda x: x["items"][1]["children"].append({"type": "group", "id": "group:nested", "label": "nested", "children": [{"type": "group", "id": "group:too-deep", "label": "deep", "children": []}]}),
     lambda x: x["items"].append({"type": "page", "id": "https://example.test"}),
     lambda x: x["items"].append({"type": "page", "id": "//example.test"}),
 ])

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dissolveNavGroup, moveNavPage, navPageIds, resolveNavLayout, visibleNavLayout, type NavLayout } from './navLayout'
+import { dissolveNavGroup, moveNavPage, navPageIds, navGroupPath, resolveNavLayout, visibleNavLayout, type NavLayout } from './navLayout'
 
 const entries = ['/', '/watchlist', '/screener', '/analysis/auction'].map(id => ({ id, visible: true }))
 const layout: NavLayout = { v: 1, items: [
@@ -11,6 +11,20 @@ const layout: NavLayout = { v: 1, items: [
 ] }
 
 describe('nav layout', () => {
+  it('preserves third-level pages, finds both active ancestors, and moves a page without losing offline references', () => {
+    const tree: NavLayout = { v: 1, items: [{ type: 'page', id: '/' }, { type: 'group', id: 'group:assets', label: '资产', children: [
+      { type: 'group', id: 'group:stocks', label: '股票', children: [{ type: 'page', id: '/stock-analysis' }, { type: 'page', id: '/offline' }] },
+      { type: 'page', id: '/watchlist' },
+    ] }] }
+    expect(navPageIds(tree.items[1])).toEqual(['/stock-analysis', '/offline', '/watchlist'])
+    expect(navGroupPath(tree, '/stock-analysis')).toEqual(['group:assets', 'group:stocks'])
+    const moved = moveNavPage(tree, '/watchlist', 'group:stocks')
+    expect(moved.items.flatMap(navPageIds)).toEqual(['/', '/stock-analysis', '/offline', '/watchlist'])
+    const visible = visibleNavLayout(moved, [{ id: '/', visible: true }, { id: '/watchlist', visible: true }], [])
+    expect(visible.items.flatMap(navPageIds)).toEqual(['/', '/watchlist'])
+    expect(dissolveNavGroup(moved, 'group:stocks').items.flatMap(navPageIds)).toEqual(moved.items.flatMap(navPageIds))
+    expect(navGroupPath(resolveNavLayout(moved, entries), '/stock-analysis')).toEqual(['group:assets', 'group:stocks'])
+  })
   it('normalizes legacy analysis IDs, deduplicates, and pins home', () => {
     const result = resolveNavLayout(null, entries, ['auction', '/watchlist', 'auction', '/', '/settings'])
     expect(result.items.map(x => x.id)).toEqual(['/', '/analysis/auction', '/watchlist', '/screener'])

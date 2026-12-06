@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -29,9 +29,9 @@ import { useStrategyLibrarySync } from '@/lib/strategyLibrary'
 import { getPageScale } from '@/lib/pageZoom'
 import { setKlineBatchLimits } from '@/lib/klineBatchLimits'
 import { seedHiddenForNewUser } from '@/lib/navOrder'
-import { navPageIds, resolveNavLayout, visibleNavLayout, type NavGroup } from '@/lib/navLayout'
+import { navPageIds, navGroupPath, navRecords, resolveNavLayout, visibleNavLayout, type NavGroup, type NavNode } from '@/lib/navLayout'
 import { getNavigationEntries, type NavigationEntry } from '@/lib/navigation'
-import { pbcioAvailable, pbcioNavigationEntries, pbcioNavLayout, pbcioNavPath } from '@/lib/pbcioNavigation'
+import { PBCIO_NAV_VERSION, pbcioAvailable, pbcioNavigationEntries, pbcioNavLabel, pbcioNavLayout, pbcioNavPath, pbcioNavTarget } from '@/lib/pbcioNavigation'
 import { NavFolder } from './navigation/NavFolder'
 import {
   Activity,
@@ -381,11 +381,12 @@ export function Layout() {
   const runtime = useQuery({ queryKey: ['pbcio', 'runtime'], queryFn: () => api.pbcioRuntime(), enabled: researchNavigation, staleTime: 60000, retry: false })
   const allNav = pbcioNavigationEntries(registeredNav).map(item => ({
     ...item,
-    label: !researchNavigation ? item.label : item.id === '/' ? '总览' : item.id === '/factors' ? '因子研究' : item.id === '/backtest' ? '回测验证' : item.label,
+    label: researchNavigation ? pbcioNavLabel(item.id, item.label) : item.label,
+    to: researchNavigation ? pbcioNavTarget(item.id, item.to) : item.to,
   }))
   const navById = new Map(allNav.map(item => [item.id, item]))
   const savedLayout = resolveNavLayout(prefs?.nav_layout, allNav, prefs?.nav_order)
-  const layout = researchNavigation && prefs?.ui_prefs?.pbcio_nav_v !== '1'
+  const layout = researchNavigation && prefs?.ui_prefs?.pbcio_nav_v !== PBCIO_NAV_VERSION
     ? pbcioNavLayout(savedLayout, allNav.map(item => item.id)) : savedLayout
   const visibleLayout = visibleNavLayout(layout, allNav, prefs?.nav_hidden ?? [])
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>(() => {
@@ -399,13 +400,13 @@ export function Layout() {
   const groupRestored = useRef(false)
   const [railGroupId, setRailGroupId] = useState<string | null>(null)
   const activeNavPath = researchNavigation ? pbcioNavPath(location.pathname, location.search) : location.pathname
-  const activeGroupId = visibleLayout.items.find(node => node.type === 'group' && node.children.some(page =>
-    activeNavPath === page.id || (page.id !== '/' && activeNavPath.startsWith(`${page.id}/`))))?.id
-  const activeNavigationKey = researchNavigation ? location.pathname : location.pathname + location.search
+  const activeGroupIds = navGroupPath(visibleLayout, activeNavPath)
+  const activeGroupKey = activeGroupIds.join('|')
+  const activeNavigationKey = researchNavigation ? location.pathname + '|' + activeNavPath : location.pathname + location.search
   useEffect(() => {
     setRailGroupId(null)
-    if (activeGroupId) setGroupOpen(previous => researchNavigation ? { [activeGroupId]: true } : { ...previous, [activeGroupId]: true })
-  }, [activeNavigationKey, activeGroupId, researchNavigation])
+    if (activeGroupKey) setGroupOpen(previous => ({ ...(researchNavigation ? {} : previous), ...Object.fromEntries(activeGroupKey.split('|').map(id => [id, true])) }))
+  }, [activeNavigationKey, activeGroupKey, researchNavigation])
   const savedGroupOpen = prefs?.ui_prefs?.nav_groups
   useEffect(() => {
     if (groupRestored.current || groupEdited.current || typeof savedGroupOpen !== 'string') return
@@ -418,10 +419,14 @@ export function Layout() {
       }
     } catch { /* 非法展开偏好不影响页面入口 */ }
   }, [savedGroupOpen])
-  const isGroupOpen = (group: NavGroup) => groupOpen[group.id] ?? group.id === activeGroupId
+  const isGroupOpen = (group: NavGroup) => groupOpen[group.id] ?? activeGroupIds.includes(group.id)
   const toggleGroup = (group: NavGroup) => {
     groupEdited.current = true
-    const next = researchNavigation ? { [group.id]: !isGroupOpen(group) } : { ...groupOpen, [group.id]: !isGroupOpen(group) }
+    const record = navRecords(visibleLayout).find(x => x.node.id === group.id)
+    const next = { ...groupOpen }
+    if (researchNavigation && record?.depth === 0) for (const node of visibleLayout.items) if (node.type === 'group') next[node.id] = false
+    next[group.id] = !isGroupOpen(group)
+    for (const ancestor of record?.ancestors ?? []) next[ancestor] = true
     setGroupOpen(next)
     setUiPref('tf-nav-groups', JSON.stringify(next))
   }
@@ -734,7 +739,7 @@ export function Layout() {
                   <>
                     <span className="tsp-nav-label">{label}</span>
                     {to === '/monitor' && <MonitorBadge active={isActive} />}
-                    {arch === 'ext' && entry.extensionId !== 'pbcio.research' && <span className="tsp-nav-tag tsp-sidebar-note font-mono" aria-hidden="true">EXT</span>}
+                    {arch === 'ext' && entry.extensionId !== 'pbcio.research' && !entry.extensionId?.startsWith('official.') && <span className="tsp-nav-tag tsp-sidebar-note" aria-hidden="true">EXT</span>}
                     {badge && <span className="tsp-nav-tag tsp-sidebar-warning">{badge}</span>}
                     {to === '/data' && isDataSyncing && (
                       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" aria-label="数据同步中" />
@@ -781,6 +786,25 @@ export function Layout() {
     )
   }
 
+
+  const renderNavNode = (node: NavNode, depth = 0): ReactNode => {
+    if (node.type === 'page') {
+      const entry = navById.get(node.id)
+      return entry ? renderNavItem(entry, depth > 0) : null
+    }
+    const ids = navPageIds(node)
+    return <NavFolder key={node.id} label={node.label} active={activeGroupIds.includes(node.id)} depth={depth}
+      expanded={isGroupOpen(node)} rail={railMode && depth === 0} popupOpen={railGroupId === node.id}
+      onToggle={() => toggleGroup(node)} onPopupChange={open => setRailGroupId(open ? node.id : null)}
+      indicators={<>
+        <span className="tsp-nav-tag tsp-sidebar-note" title={`${ids.length} 个页面`} aria-hidden="true">{ids.length}</span>
+        {ids.includes('/data') && isDataSyncing && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-label="数据同步中" />}
+        {ids.includes('/monitor') && !isGroupOpen(node) && <MonitorBadge active={location.pathname === '/monitor'} />}
+      </>}>
+      {node.children.length === 0 && <p className="tsp-sidebar-note px-3 py-2 text-xs leading-5">暂无子菜单，请在菜单管理中移入页面。</p>}
+      {node.children.map(child => renderNavNode(child, depth + 1))}
+    </NavFolder>
+  }
 
   return (
     <div
@@ -863,26 +887,7 @@ export function Layout() {
           )}
 
           <nav id="tsp-sidebar-navigation" aria-label="主导航" className="tsp-sidebar-nav">
-            {visibleLayout.items.map(node => {
-              if (node.type === 'page') {
-                const entry = navById.get(node.id)
-                return entry ? renderNavItem(entry) : null
-              }
-              const ids = navPageIds(node)
-              return <NavFolder key={node.id} label={node.label} active={node.id === activeGroupId}
-                expanded={isGroupOpen(node)} rail={railMode} popupOpen={railGroupId === node.id}
-                onToggle={() => toggleGroup(node)} onPopupChange={open => setRailGroupId(open ? node.id : null)}
-                indicators={<>
-                  {ids.includes('/data') && isDataSyncing && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-label="数据同步中" />}
-                  {ids.includes('/monitor') && <MonitorBadge active={location.pathname === '/monitor'} />}
-                </>}>
-                {node.children.length === 0 && <p className="tsp-sidebar-note px-3 py-2 text-xs leading-5">暂无子菜单，请在菜单管理中移入页面。</p>}
-                {node.children.map(page => {
-                  const entry = navById.get(page.id)
-                  return entry ? renderNavItem(entry, true) : null
-                })}
-              </NavFolder>
-            })}
+            {visibleLayout.items.map(node => renderNavNode(node))}
             <ExtensionSlot
               name="layout.navigation.extra"
               context={{ collapsed: railMode, pathname: location.pathname }}
