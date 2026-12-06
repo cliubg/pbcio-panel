@@ -11,6 +11,8 @@ Origin by module:
 - position_sizing.py: backend/app/backtest/position_sizing.py
 - simulation.py: matching types, fees, signal identity, sizing, minute fill rules,
   cross-sectional ranks and statistics from backend/app/backtest/engine.py
+- numba_runtime.py: backend/app/backtest/numba_runtime.py, unchanged from the MIT tree
+- matrix_ops.py: shift, cache keys, division and rolling reduction from backend/app/backtest/matrix.py
 - market_time.py: backend/app/market_time.py
 - price_limits.py: backend/app/price_limits.py, unchanged from the MIT tree
 - daily_validation.py: daily validation from backend/app/services/data_integrity.py

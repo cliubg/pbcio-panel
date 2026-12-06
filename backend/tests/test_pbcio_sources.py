@@ -687,6 +687,31 @@ def test_treasury_yield_ratio_not_percentage_or_price_return():
     assert row["term_years"] == 10
 
 
+def test_treasury_uses_official_monthly_feed_for_one_month_and_keeps_wider_history():
+    xml = """<feed xmlns:m="m" xmlns:d="d"><entry><m:properties>
+    <d:NEW_DATE>2026-12-03T00:00:00</d:NEW_DATE><d:BC_10YEAR>4.50</d:BC_10YEAR>
+    </m:properties></entry></feed>"""
+    requested = []
+
+    def respond(request):
+        requested.append(dict(request.url.params))
+        return httpx.Response(200, text=xml)
+
+    provider = create_provider("treasury", {"min_interval": 0}, client=client(respond))
+    day = provider.fetch("yield_curve", {"symbol": "UST.US", "date": "2026-12-03"}).rows
+    period = provider.fetch("yield_curve", {
+        "symbol": "UST.US", "start_date": "2026-11-26", "end_date": "2026-12-03",
+    }).rows
+    assert requested == [
+        {"data": "daily_treasury_yield_curve", "field_tdr_date_value_month": "202612"},
+        {"data": "daily_treasury_yield_curve", "field_tdr_date_value": "2026"},
+    ]
+    assert len(day) == 1 and day == period
+    assert (day[0]["date"], day[0]["term_years"], day[0]["value"], day[0]["curve_provider"]) == (
+        "2026-12-03", 10, .045, "US Treasury",
+    )
+
+
 def test_curve_request_rejects_wrong_returned_observation_date():
     html = "<table><tr><th>2026-12-04(%)</th><th>3年</th></tr><tr><td>中债国债收益率曲线</td><td>1.1851</td></tr></table>"
     provider = create_provider("chinabond", {"min_interval": 0}, client=client(lambda request: httpx.Response(200, text=html)))

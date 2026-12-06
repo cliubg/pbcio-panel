@@ -204,7 +204,7 @@ def parse_treasury_xml(content: str) -> list[dict[str, Any]]:
                     "name": f"美国财政部国债平价收益率 {tenor}",
                     "term_years": years, "tenor": tenor, "curve": "UST",
                     "unit": "ratio", "frequency": "daily", "currency": "USD",
-                    "market": "US", "yield_type": "par_yield",
+                    "market": "US", "yield_type": "par_yield", "curve_provider": "US Treasury",
                     "source": "treasury",
                     "record_id": f"{TREASURY_CURVE_SYMBOL}|{observation_date}|{years:g}",
                 })
@@ -234,15 +234,19 @@ class TreasuryProvider(ResearchProvider):
             raise SourceError(self.name, "input", "收益率请求日期区间无效")
         rows = []
         url = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
-        for year in range(start.year, end.year + 1):
+        if (start.year, start.month) == (end.year, end.month):
+            windows = [{"field_tdr_date_value_month": start.strftime("%Y%m")}]
+        else:
+            windows = [{"field_tdr_date_value": str(year)} for year in range(start.year, end.year + 1)]
+        for window in windows:
             response = self.request("GET", url, params={
-                "data": "daily_treasury_yield_curve", "field_tdr_date_value": year,
+                "data": "daily_treasury_yield_curve", **window,
             })
             rows.extend(parse_treasury_xml(response.text))
         symbol = params.get("symbol")
         rows = [row for row in rows if start.isoformat() <= row["date"] <= end.isoformat()
                 and (not symbol or row["symbol"] == symbol)]
-        return self.result(rows, yield_type="par_yield", source_url=url)
+        return self.result(rows, yield_type="par_yield", curve_provider="US Treasury", source_url=url)
 
 
 class TableParser(HTMLParser):
