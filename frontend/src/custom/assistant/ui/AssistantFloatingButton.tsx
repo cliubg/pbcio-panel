@@ -49,7 +49,7 @@ function loadPos(): BallPos {
     }
   } catch { /* 存储不可用时用默认位置 */ }
   const z = pageZoom()
-  return { x: window.innerWidth / z - SIZE - 24, y: window.innerHeight / z - SIZE - 152 }
+  return { x: window.innerWidth / z - SIZE - 24, y: window.innerHeight / z - SIZE - 24 }
 }
 
 function savePos(pos: BallPos) {
@@ -67,7 +67,7 @@ export function AssistantFloatingButton() {
 
   // 视口变化后把悬浮球夹回可见区域。
   useEffect(() => {
-    const onResize = () => setPos(prev => clampPos(prev))
+    const onResize = () => setPos(loadPos())
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])

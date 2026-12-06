@@ -44,6 +44,8 @@ def research_analysis(args: dict, ctx) -> dict:
         return service.spread(str(args["credit_symbol"]), str(args["benchmark_symbol"]), float(args.get("term_years", 3)), start, end, float(args["benchmark_term_years"]) if args.get("benchmark_term_years") is not None else None)
     if kind == "futures_basis":
         return service.basis(str(args["contract"]), str(args["spot"]), str(args["expiry_date"]), start, end)
+    if kind == "futures_matrix":
+        return service.futures_matrix(str(args["product"]), str(args["as_of"]))
     if kind == "financial_metrics":
         return service.financial_metrics(str(args["symbol"]), str(args["period_end"]), str(args["currency"]), str(args.get("accession", "")), str(args.get("period_start", "")))
     if kind == "fund_performance":
@@ -217,7 +219,7 @@ def schemas() -> list[dict[str, Any]]:
         ),
         (
             "research_data",
-            "读取当前研究页面同一已发布数据。美股三表用financials/filings，基金细分类必须查fund_classifications，档案/经理/净值用fund_profiles/fund_managers/fund_nav；投资风格不能替代细分类。曲线用yield_curve、金银汇率DXY油价用series，行情用daily。返回实际报告期/日期/单位/来源。先查目录，保留原币与会计期间。",
+            "读取当前研究页面同一已发布数据。美股三表用financials/filings，基金细分类必须查fund_classifications，档案/经理/净值用fund_profiles/fund_managers/fund_nav；投资风格不能替代细分类。曲线用yield_curve并带term_years，金银汇率DXY油价用series，行情用daily。基金持仓fund_holdings按当前报告期带period_end，权重按不同分母分别解释。rows为限量明细；单标的summary反映完整筛选区间，含实际起止、当前值和变化，不把明细limit当历史缺失。返回原币、单位及来源。",
             {**common, "dataset": string, "source": string, "limit": {"type": "integer"},
              **{key: string for key in ("table", "period_end", "period_start", "currency", "accession", "form")},
              "term_years": {"type": "number"}},
@@ -225,8 +227,9 @@ def schemas() -> list[dict[str, Any]]:
         ),
         (
             "research_analysis",
-            "调用页面相同算法做技术价位、指数共同区间比较、信用/等级/期限利差或股指期货贴水。yield输入小数，利差输出bp；期货使用实际合约同日收盘，年化需到期日。",
-            {**common, "kind": {"type": "string", "enum": ["technical", "comparison", "credit_spread", "futures_basis", "financial_metrics", "fund_performance"]},
+            "调用页面相同算法做技术价位、指数比较、信用/等级/期限利差或期指贴水。当前四月份合约比较用futures_matrix，须给product(IF/IH/IC/IM)和as_of(YYYY-MM-DD)；单合约历史用futures_basis。yield输入小数、利差输出bp；期货同日收盘，年化需真实到期日。",
+            {**common, "kind": {"type": "string", "enum": ["technical", "comparison", "credit_spread", "futures_basis", "futures_matrix", "financial_metrics", "fund_performance"]},
+             "product": string, "as_of": string,
              "symbols": {"type": "array", "items": string, "maxItems": 8},
              "credit_symbol": string, "benchmark_symbol": string, "term_years": {"type": "number"}, "benchmark_term_years": {"type": "number"},
              "contract": string, "spot": string, "expiry_date": string,

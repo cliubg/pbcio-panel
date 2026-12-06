@@ -11,8 +11,8 @@ import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { PriceReminderForm } from './Reminders'
 import {
-  AskAI, Button, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader,
-  Tabs, actionError, basisLabel, displayValue, usePageContext, useSelection,
+  AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader,
+  Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, signedNumber, usePageContext, useSelection,
 } from './ui'
 
 const VIEWS = [['overview', '市场概览（A股）'], ['stock', '个股研究'], ['index', '指数'], ['sector', '行业与主题']] as const
@@ -137,7 +137,7 @@ function FinancialStatements({ symbol, name, market }: { symbol: string; name: s
   </section>
 }
 
-function InstrumentChart({ symbol, start, end }: { symbol: string; start: string; end: string }) {
+function InstrumentChart({ symbol, start, end, isIndex = false }: { symbol: string; start: string; end: string; isIndex?: boolean }) {
   const [frequency, setFrequency] = useState('daily')
   const params = { symbol, start_date: start, end_date: end }
   const history = useQuery({ queryKey: QK.pbcioObservations('daily', params), queryFn: () => api.pbcioObservations('daily', params), enabled: !!symbol })
@@ -158,7 +158,11 @@ function InstrumentChart({ symbol, start, end }: { symbol: string; start: string
     return [...groups.values()]
   }, [history.data, frequency])
   return <section className="space-y-4">
-    {!!history.data?.rows.length && <Records rows={[{ first: history.data.summary.start_date, last: history.data.summary.end_date, change: typeof history.data.summary.change_ratio === 'number' ? (history.data.summary.change_ratio * 100).toFixed(2) + '%' : '—', drawdown: typeof history.data.summary.max_drawdown_ratio === 'number' ? (history.data.summary.max_drawdown_ratio * 100).toFixed(2) + '%' : '—' }]} columns={[['first', '区间首日'], ['last', '区间末日'], ['change', '价格区间变化'], ['drawdown', '价格最大回撤']]} />}
+    {!!history.data?.rows.length && <Metrics items={[
+      { label: '区间价格变化', value: signedNumber(typeof history.data.summary.change_ratio === 'number' ? history.data.summary.change_ratio * 100 : null) + '%', note: '所选来源的价格变化' },
+      { label: '价格最大回撤', value: formatNumber(typeof history.data.summary.max_drawdown_ratio === 'number' ? history.data.summary.max_drawdown_ratio * 100 : null) + '%', note: '按有效价格观测计算' },
+      { label: '实际观察区间', value: displayValue(history.data.summary.count) + ' 日', note: String(history.data.summary.start_date || '') + ' 至 ' + String(history.data.summary.end_date || '') },
+    ]} />}
     <Tabs value={frequency} choices={[
       ['daily', '日线技术'], ['week', '周线'], ['month', '月线'],
       ...(/\.(SH|SZ|BJ)$/.test(symbol) ? [['native', '日线与分时'] as const] : []),
@@ -175,7 +179,7 @@ function InstrumentChart({ symbol, start, end }: { symbol: string; start: string
     {technical.data?.summary && <p className="text-sm text-secondary">{technical.data.summary}</p>}
     {!!rows.length && <div className="text-sm text-secondary">
       {rows.length} 个有效周期 · {rows[0].date} 至 {rows.at(-1)?.date} · 来源 {String(history.data?.rows.at(-1)?.source ?? '—')}
-      {' · 价格口径 ' + basisLabel(history.data?.rows.at(-1)?.price_basis)}
+      {' · 价格口径 ' + (isIndex && history.data?.rows.at(-1)?.price_basis === 'raw' ? '原指数点位（收益版本按源披露）' : basisLabel(history.data?.rows.at(-1)?.price_basis))}
       {history.data?.rows.every(row => row.volume == null) && ' · 来源未提供标准化成交量'}
     </div>}
   </section>
@@ -220,7 +224,7 @@ export function Stocks() {
       start_date: start, end_date: end, dataset: params.get('view') === 'members' ? 'index_constituents' : params.get('view') === 'financial' ? 'financials' : 'daily',
       report_period: params.get('period') || '', filters: { tab, category, exchange, security_type: securityType, common_only: !!catalogParams.common_only, statement: params.get('statement') || '', source: String(quote?.source || '') },
     }} />
-    <div className="space-y-5 p-4 md:p-6">
+    <div className="pbcio-body space-y-5">
       <Tabs value={tab === 'basis' ? 'index' : tab} choices={VIEWS} onChange={value => update({ tab: value, symbol: '', q: '', offset: '', view: '', category: '', exchange: '', security_type: '' })} />
       {tab === 'overview' ? <div className="[&>header]:hidden"><Dashboard /></div> : tab === 'basis' ? <FuturesBasis /> : <>
         {tab === 'index' && <Tabs value={scope} choices={[['common', '常看指数'], ['all', '全部指数目录']]} onChange={value => update({ scope: value, offset: '', category: '' })} />}
@@ -239,28 +243,27 @@ export function Stocks() {
           {tab === 'index' && <Button onClick={() => update({ tab: 'basis', symbol: '' })}>股指期货基差</Button>}
           {tab === 'stock' && market === 'CN' && <a className="text-sm text-accent underline" href="/financials">在用财报列表与批量同步 ↗</a>}
         </div>
-        <div className="grid gap-5 xl:grid-cols-[minmax(260px,31%)_minmax(0,1fr)]">
-          <section className="min-w-0 space-y-3">
+        <CatalogLayout selected={symbol} focusDetail={params.get('view') === 'financial'} onClear={() => update({ symbol: '', view: '', period: '', period_start: '', currency: '', accession: '' })} catalog={<section className="min-w-0 space-y-3">
             <div className="text-sm text-secondary">目录 {directory.data?.total ?? 0} 项 · 第 {offset / 40 + 1} 页</div>
-            <Notice error={directory.error} loading={directory.isLoading} />
-            <div className="max-h-[50vh] overflow-y-auto"><Records rows={directory.data?.items ?? []} columns={tab === 'index' || tab === 'sector' ? [['name', '名称'], ['symbol', '原代码'], ['compiler', '编制方'], ['category', '分类'], ['day_change_pct', '较上次值（%）'], ['latest_date', '有效日期']] : [['name', '名称'], ['symbol', '代码'], ['type', '类型']]} onSelect={select} /></div>
+            <Notice error={directory.error} loading={directory.isLoading} empty={!directory.isLoading && !directory.data?.items.length ? '当前筛选没有匹配标的，可调整市场、分类或关键词。' : undefined} />
+            {symbol ? <CatalogEntries rows={directory.data?.items ?? []} symbol={symbol} onSelect={select} /> : <div className="pbcio-directory-full"><Records rows={directory.data?.items ?? []} columns={tab === 'index' || tab === 'sector' ? [['name', '名称'], ['symbol', '原代码'], ['compiler', '编制方'], ['category', '分类'], ['day_change_pct', '较上次值（%）'], ['latest_date', '有效日期']] : [['name', '名称'], ['symbol', '代码'], ['type', '类型']]} onSelect={select} /></div>}
             <div className="flex gap-2"><Button disabled={!offset} onClick={() => update({ offset: String(Math.max(0, offset - 40)) })}>上一页</Button><Button disabled={offset + 40 >= (directory.data?.total ?? 0)} onClick={() => update({ offset: String(offset + 40) })}>下一页</Button></div>
-          </section>
+          </section>}>
           <section className="min-w-0 space-y-4">
             {!symbol ? <Notice empty="从目录选择标的查看历史、财务与来源。" /> : <>
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">{entity?.name || symbol}</h2><div className="text-xs text-secondary">{symbol} · {entity?.currency || ''} · {entity?.source || ''}</div>
-                {quote && <div className="mt-1 text-sm">{quote.quote_state === 'provisional' ? '当日未定日线价格' : '最近有效收盘'} {displayValue(quote.close)} {String(quote.currency || entity?.currency || '')} · {String(quote.date)}</div>}
+                {quote && <div className="mt-1 text-sm">{quote.quote_state === 'provisional' ? '当日未定日线价格' : '最近有效收盘'} {formatNumber(quote.close, typeof quote.close === 'number' && quote.close < 1 ? 4 : 2)} {tab === 'index' || tab === 'sector' ? '点' : String(quote.currency || entity?.currency || '')} · {String(quote.date)}</div>}
               </div>
                 <Button onClick={() => favorites.mutate()}>加入关注</Button>
               </div>
-              <DateRange start={start} end={end} onChange={update} />
+              {params.get('view') !== 'financial' && <DateRange start={start} end={end} onChange={update} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <AskAI label="AI 个股分析" prompt="请研究当前个股，调用同一研究数据和技术计算，结合可取得的发行人财务与原披露，给出走势、价位、基本面和风险的客观分析，引用日期及来源。" />}
               {tab === 'stock' && <Tabs value={params.get('view') || 'price'} choices={[['price', '行情与技术'], ['financial', '财务报表']]} onChange={view => update({ view })} />}
               {(tab === 'index' || tab === 'sector') && <Tabs value={params.get('view') || 'price'} choices={[['price', '行情与技术'], ['members', '成分与权重']]} onChange={view => update({ view })} />}
               {params.get('view') === 'members' ? <><Notice error={members.error} loading={members.isLoading} empty={!members.isLoading && !members.data?.rows.length ? '该观察日以前暂无已发布的成分快照。可在数据源同步官方当前成分。' : undefined} /><Records rows={members.data?.rows ?? []} columns={[['snapshot_date', '真实快照日'], ['constituent_name', '成分'], ['constituent_symbol', '代码'], ['weight', '原披露权重'], ['effective_date', '已核生效日']]} /><p className="text-xs text-secondary">未披露权重及单只证券加入日时保留空值；当前快照不会反推为历史成分。</p></> : params.get('view') === 'financial' ? <FinancialStatements key={'financial:' + symbol} symbol={symbol} name={entity?.name || symbol} market={market} /> :
-                <InstrumentChart symbol={symbol} start={start} end={end} />}
-              {tab === 'stock' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
-              {tab === 'stock' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
+                <InstrumentChart symbol={symbol} start={start} end={end} isIndex={tab === 'index' || tab === 'sector'} />}
+              {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
+              {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
               {(tab === 'index' || tab === 'sector') && <>
                 <Button onClick={() => setCompareSymbols(old => old.includes(symbol) ? old.filter(id => id !== symbol) : [...old.slice(-6), symbol])}>
                   {compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}
@@ -273,7 +276,7 @@ export function Stocks() {
               </>}
             </>}
           </section>
-        </div>
+        </CatalogLayout>
       </>}
     </div>
   </>
@@ -307,11 +310,13 @@ function FuturesBasis() {
     <label className="text-sm">查看当日挂牌合约 <input type="date" className={inputClass} value={asOf} onChange={event => update({ date: event.target.value, end: event.target.value, contract: '', expiry: '' })} /></label>
     <Notice error={matrix.error} loading={matrix.isLoading} />
     <p className="text-xs text-secondary">非交易日显示当时最近的有效收盘日，按该行情日计算剩余天数。期现日期不一致时暂停计算。</p>
-    <Records rows={(matrix.data?.rows ?? items).map(row => ({ ...row, expiry_date: row.expiry_date ?? row.last_trade_date ?? row.delist_date, basis_pct: typeof row.basis_ratio === 'number' ? (row.basis_ratio * 100).toFixed(3) + '%' : '—', annual_pct: typeof row.annualized_ratio === 'number' ? (row.annualized_ratio * 100).toFixed(3) + '%' : '—' }))} columns={[['symbol', '实际合约'], ['date', '行情日'], ['future_close', '期货收盘'], ['settlement', '日结算'], ['spot_close', '现货收盘'], ['basis', '基差点'], ['basis_pct', '基差率'], ['annual_pct', '简单年化'], ['expiry_date', '最后交易日'], ['volume', '成交量（张）'], ['open_interest', '持仓量（张）'], ['status', '校验']]} onSelect={row => update({ contract: String(row.symbol), expiry: String(row.expiry_date) })} />
+    <p className="text-xs text-secondary">简单年化按基差率×365÷剩余自然日折算；不足5天不显示。该指标未纳入预期分红、资金成本和交易费用。</p>
+    <Records rows={(matrix.data?.rows ?? items).map(row => ({ ...row, expiry_date: row.expiry_date ?? row.last_trade_date ?? row.delist_date, basis_pct: typeof row.basis_ratio === 'number' ? (row.basis_ratio * 100).toFixed(3) + '%' : '—', annual_pct: typeof row.annualized_ratio === 'number' ? (row.annualized_ratio * 100).toFixed(3) + '%' : '—' }))} columns={[['symbol', '实际合约'], ['date', '行情日'], ['basis', '基差点'], ['basis_pct', '基差率'], ['annual_pct', '简单年化'], ['expiry_date', '最后交易日'], ['status', '校验']]} onSelect={row => update({ contract: String(row.symbol), expiry: String(row.expiry_date) })} />
+    <details className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium">期现价格、结算与流动性明细</summary><div className="mt-3"><Records rows={matrix.data?.rows ?? []} columns={[['symbol', '实际合约'], ['date', '行情日'], ['future_close', '期货收盘'], ['settlement', '日结算'], ['spot_close', '现货收盘'], ['volume', '成交量（张）'], ['open_interest', '持仓量（张）']]} /></div></details>
     <div className="flex flex-wrap gap-2"><input aria-label="期指合约" className={inputClass} placeholder="合约代码" value={contract} onChange={event => update({ contract: event.target.value })} /><input type="date" aria-label="最后交易日" className={inputClass} value={expiry} onChange={event => update({ expiry: event.target.value })} /></div>
     <Notice error={basis.error ?? contracts.error} loading={basis.isLoading} />
     <DateRange start={start} end={end} onChange={update} />
     <LineChart rows={basis.data?.rows ?? []} field="basis" scope={contract + '-basis'} unit="指数点" />
-    <Records rows={(basis.data?.rows ?? []).slice(-12).reverse()} columns={[['date', '交易日'], ['future_close', '期货收盘'], ['spot_close', '现货收盘'], ['basis', '基差点'], ['basis_ratio', '基差率（小数）'], ['annualized_ratio', '简单年化（小数）']]} />
+    <details className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium">最近基差观测与复算输入</summary><div className="mt-3"><Records rows={(basis.data?.rows ?? []).slice(-12).reverse().map(row => ({ ...row, basis_pct: typeof row.basis_ratio === 'number' ? (row.basis_ratio * 100).toFixed(3) + '%' : '—', annual_pct: typeof row.annualized_ratio === 'number' ? (row.annualized_ratio * 100).toFixed(3) + '%' : '—' }))} columns={[['date', '交易日'], ['future_close', '期货收盘'], ['spot_close', '现货收盘'], ['basis', '基差点'], ['basis_pct', '基差率'], ['annual_pct', '简单年化']]} /></div></details>
   </section>
 }

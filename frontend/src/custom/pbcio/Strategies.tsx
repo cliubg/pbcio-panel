@@ -5,7 +5,8 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { DailyReminders } from './Reminders'
-import { Button, inputClass, LineChart, Notice, Records, ResearchHeader, Tabs, actionError, usePageContext, useSelection } from './ui'
+import { Button, inputClass, LineChart, Metrics, Notice, PagedRecords, Records, ResearchHeader, Tabs, actionError, usePageContext, useSelection } from './ui'
+import { researchLink } from './researchLinks'
 
 const Screener = lazy(() => import('@/pages/Screener').then(module => ({ default: module.Screener })))
 const Monitor = lazy(() => import('@/custom/monitor/Page').then(module => ({ default: module.Monitor })))
@@ -147,7 +148,7 @@ export function Strategies() {
     <ResearchHeader title="策略库" path="策略研究 / 策略库" context={{
       domain: '策略研究', symbol: id, dataset: 'quant_strategy', filters: { strategy_id: id, tab, date, start_date: start, end_date: end, run_id: runId },
     }} />
-    <div className="space-y-5 p-4 md:p-6">
+    <div className="pbcio-body space-y-5">
       <Tabs value={tab} choices={[['local', '本地量化策略'], ['screening', '选股与信号策略']]} onChange={value => update({ tab: value })} />
       {tab === 'screening' ? <Suspense fallback={<Notice loading />}><div className="[&>header]:hidden"><Screener /></div></Suspense> : <>
         <Notice error={query.error} loading={query.isLoading} />
@@ -155,7 +156,7 @@ export function Strategies() {
         {selected && <section className="space-y-4 rounded-lg border border-border p-4">
           <h2 className="font-semibold">{selected.name} · {selected.id}</h2>
           <p className="text-sm text-secondary">{selected.reason || ''}</p>
-          <div className="text-sm text-secondary">当前状态 {selected.status} · 数据 {selected.input_as_of || '—'} · 模型 {selected.model_version || '—'}</div>
+          <Metrics items={[{ label: '运行状态', value: ({ HEALTHY: '输入可用', WATCH: '需关注', HALT: '暂停买卖' } as Record<string, string>)[selected.status] || selected.status }, { label: '实际输入截止', value: selected.input_as_of || '—' }, { label: '有效模型版本', value: <code className="text-sm" title={selected.model_version}>{selected.model_version && selected.model_version.length > 24 ? selected.model_version.slice(0, 14) + '…' + selected.model_version.slice(-6) : selected.model_version || '—'}</code>, note: '完整版本见下方模型记录' }]} />
           <div className="flex flex-wrap gap-3">
             <label className="text-sm">目标日期 <input type="date" className={inputClass} value={date} onChange={event => setDate(event.target.value)} /></label>
             <Button disabled={submit.isPending} onClick={() => submit.mutate('infer')}>按有效输入生成信号</Button>
@@ -167,7 +168,7 @@ export function Strategies() {
             <Button disabled={submit.isPending} onClick={() => submit.mutate('replay')}>历史回放</Button>
           </div>
           {submit.isSuccess && <p role="status" className="text-sm text-secondary">任务已提交，下面显示执行状态与实际结果。</p>}
-          <h3 className="font-medium">最近信号</h3>
+          <h3 className="font-medium">最近信号预览</h3><p className="text-xs text-secondary">此处展示最新信号摘要，完整列表从运行记录进入“完整历史信号、成交与净值查询”。</p>
           <Records rows={Array.isArray(selected.latest_signals) ? selected.latest_signals : []} columns={[['name', '标的'], ['symbol', '代码'], ['score', '评分'], ['weight', '权重'], ['date', '信号日期']]} />
           {selected.paper && <QuantPaperView paper={selected.paper} scope={id} />}
           {id === 'DPM' && <DPMDecision runs={runs.data?.runs ?? []} />}
@@ -189,9 +190,8 @@ export function Strategies() {
             </>}
           </details>
         </section>}
-        <h2 className="font-medium">运行记录</h2>
-        <Records rows={(runs.data?.runs ?? []).filter(row => !id || row.strategy_id === id)} columns={[['id', '任务'], ['strategy_id', '策略'], ['mode', '类型'], ['status', '状态'], ['started_at', '开始'], ['finished_at', '结束'], ['error', '错误']]} onSelect={row => setRunId(String(row.id))} />
         {runId && <QuantRunView id={runId} />}
+        <PagedRecords title="最近运行记录" rows={(runs.data?.runs ?? []).filter(row => !id || row.strategy_id === id)} columns={[['id', '任务'], ['strategy_id', '策略'], ['mode', '类型'], ['status', '状态'], ['started_at', '开始'], ['finished_at', '结束'], ['error', '错误']]} onSelect={row => setRunId(String(row.id))} />
       </>}
     </div>
   </>
@@ -206,13 +206,13 @@ export function Tracking() {
   const [expanded, setExpanded] = useState<ResearchRow | null>(null)
   return <>
     <ResearchHeader title="跟踪监控" path="策略研究 / 跟踪监控" context={{ domain: '策略研究', dataset: 'quant_runs', filters: { tab } }} />
-    <div className="space-y-5 p-4 md:p-6">
+    <div className="pbcio-body space-y-5">
       <Tabs value={tab} choices={[['local', '本地策略运行'], ['monitor', '监控规则'], ['signals', '信号库'], ['paper', '模拟盘'], ['lots', '持仓提醒']]} onChange={value => update({ tab: value })} />
       {tab === 'local' ? <>
         <LegacyAccounts />
         <Notice error={query.error} loading={query.isLoading} />
-        <Records rows={query.data?.runs ?? []} columns={[['id', '任务'], ['strategy_id', '策略'], ['status', '状态'], ['finished_at', '结束时点'], ['error', '说明']]} onSelect={setExpanded} />
         {expanded && <QuantRunView id={String(expanded.id)} />}
+        <PagedRecords title="最近策略运行" rows={query.data?.runs ?? []} columns={[['id', '任务'], ['strategy_id', '策略'], ['status', '状态'], ['finished_at', '结束时点'], ['error', '说明']]} onSelect={setExpanded} />
       </> : Component && <>{tab === 'monitor' && <DailyReminders />}<Suspense fallback={<Notice loading />}><div className="[&>header]:hidden"><Component /></div></Suspense></>}
     </div>
   </>
@@ -238,13 +238,13 @@ export function Overview() {
   ]
   return <>
     <ResearchHeader title="总览" path="总览 / 工作总览" context={{ domain: '总览', dataset: 'overview' }} />
-    <div className="space-y-5 p-4 md:p-6">
+    <div className="pbcio-body space-y-5">
       <Tabs value={tab} choices={[['work', '工作总览'], ['watch', '我的关注']]} onChange={value => update({ tab: value })} />
       <Notice error={coverage.error ?? quant.error} loading={coverage.isLoading} />
       {tab === 'watch' ? <>
         <h2 className="font-medium">跨市场关注</h2>
-        <div className="flex flex-wrap gap-3">{favorites.data?.symbols.map(symbol =>
-          <Link key={symbol} className="text-accent underline" to={'/research/stocks?tab=stock&symbol=' + encodeURIComponent(symbol) + '&market=' + (symbol.endsWith('.US') ? 'US' : 'CN')}>{symbol}</Link>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{favorites.data?.symbols.map(symbol => <FavoriteResearchLink key={symbol} symbol={symbol} />)}</div>
+        {!favorites.isLoading && !favorites.data?.symbols.length && <Notice empty="尚无跨市场关注。可在股票和指数研究页加入关注，再从这里返回同一研究对象。" />}
         <Link className="text-sm text-accent underline" to="/watchlist">在用 A 股自选分组</Link>
       </> : <>
         <h2 className="font-medium">资产研究</h2>
@@ -256,4 +256,11 @@ export function Overview() {
       </>}
     </div>
   </>
+}
+
+function FavoriteResearchLink({ symbol }: { symbol: string }) {
+  const params = { q: symbol, limit: 10 }
+  const query = useQuery({ queryKey: QK.pbcioCatalog(params), queryFn: () => api.pbcioCatalog(params), staleTime: 300000 })
+  const entity = query.data?.items.find(row => row.symbol === symbol)
+  return entity ? <Link className="space-y-2 rounded-lg border border-border bg-surface p-4 hover:bg-overlay" to={researchLink(entity)}><div className="text-sm font-medium">{entity.name}</div><div className="text-xs text-secondary">{symbol} · {entity.market} ↗</div></Link> : <div className="rounded-lg border border-border p-4 text-sm text-secondary">{symbol} · {query.isLoading ? '正在读取档案…' : '登记资料待核'}</div>
 }

@@ -74,6 +74,8 @@ export interface ResearchObservations {
   metadata?: ResearchRow
   reason?: string
   source?: string
+  returned_count?: number
+  summary_scope?: string
 }
 
 export interface QuantStrategy extends ResearchRow {

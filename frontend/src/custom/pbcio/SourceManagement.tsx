@@ -5,7 +5,7 @@ import { SettingsDataSourcesPanel } from '@/pages/settings/DataSources'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow, ResearchSource } from '@/lib/pbcioTypes'
-import { Button, inputClass, initialDates, Notice, Records, ResearchHeader, Tabs, actionError, basisLabel, usePageContext, useSelection } from './ui'
+import { Button, inputClass, initialDates, Notice, PagedRecords, Records, ResearchHeader, Tabs, actionError, basisLabel, usePageContext, useSelection } from './ui'
 
 export const DATASET_LABELS: Record<string, string> = {
   catalog: '证券及序列目录', daily: '历史日线', financials: '结构化财报', filings: '原始披露目录',
@@ -58,7 +58,10 @@ function SourceOverview() {
     const source = sources.find(item => item.name === job.source)
     const coverage = source?.coverage?.find(item => item.dataset === job.dataset)
     const health = source?.health?.[job.dataset]
-    return { ...row, priority: Number(row.priority ?? 1), name: row.label || row.name || row.id, source_name: source?.display_name || job.source, source: job.source, dataset_label: DATASET_LABELS[job.dataset] || job.dataset, interval: intervalLabel(Number(row.interval_minutes || 60)), enabled_label: row.enabled ? '自动更新已启用' : '尚未启用', last_date: coverage?.last_date, result: STATUS_LABELS[String(health?.status)] || health?.status || '尚无真实回执', error: health?.error, dataset: job.dataset }
+    const knownIssue = source?.issues?.find(issue => issue.status === 'open' && (!issue.symbol || issue.symbol === job.params.symbol))
+    const scope = query.data?.plan_coverage?.[String(row.id)]
+    const lastDate = scope ? scope.last_date : coverage?.last_date
+    return { ...row, priority: Number(row.priority ?? 1), name: row.label || row.name || row.id, source_name: source?.display_name || job.source, source: job.source, dataset_label: DATASET_LABELS[job.dataset] || job.dataset, interval: intervalLabel(Number(row.interval_minutes || 60)), enabled_label: row.enabled ? '自动更新已启用' : '尚未启用', last_date: lastDate ? lastDate + (scope?.scope === 'symbol' ? '' : '（来源整体边界）') : '—', result: STATUS_LABELS[String(health?.status)] || health?.status || '尚无真实回执', error: health?.error || knownIssue?.message, dataset: job.dataset }
   }).filter(row => (!sourceFilter || row.source === sourceFilter) && (!search || JSON.stringify(row).toLowerCase().includes(search.toLowerCase()))).sort((a, b) => Number(a.priority ?? 1) - Number(b.priority ?? 1))
   const errors = sources.filter(source => Object.values(source.health || {}).some(row => ['failed', 'partial'].includes(String(row.status))) || source.issues?.some(issue => issue.status === 'open'))
   return <div className="space-y-5">
@@ -67,13 +70,13 @@ function SourceOverview() {
     <div className="flex flex-wrap gap-4 text-sm"><Button onClick={() => update({ source_view: 'market' })}>在用 A 股行情来源与能力路由</Button><Link className="text-accent underline" to="/data">行情日更与原同步计划 ↗</Link><Link className="text-accent underline" to="/research/strategies">六策略输入、日更与训练计划 ↗</Link></div>
     <div className="flex flex-wrap gap-3"><input aria-label="搜索数据更新安排" className={inputClass} placeholder="搜索资产、指标、来源或代码" value={search} onChange={event => { setSearch(event.target.value); setOffset(0) }} /><label className="text-sm">来源 <select className={inputClass} value={sourceFilter} onChange={event => { update({ source_filter: event.target.value }); setOffset(0) }}><option value="">全部</option>{sources.map(source => <option key={source.name} value={source.name}>{source.display_name}</option>)}</select></label><Link to="/research/tasks" className="text-sm text-accent underline">全部更新任务、补数与失败重试 ↗</Link></div>
     <h2 className="font-medium">数据链路与自动更新安排</h2>
-    <p className="text-xs text-secondary">采集计划列出实际来源和频率；页面主源在“主源与切换”查看。美股按读取路由分批的计划会跟随主源及标的例外。最近日期为该来源该数据集的已发布边界。</p>
+    <p className="text-xs text-secondary">单标的计划按自身历史截止显示；范围计划显示来源整体边界，不代表每个标的都完整。来源最近试拉与计划整批执行分别核对，整批结果查看任务回执。</p>
     <Notice empty={!query.isLoading && !rows.length ? '当前筛选没有更新计划。可在来源配置中完成试拉并建立自动计划。' : undefined} />
-    <Records rows={rows.slice(offset, offset + 12)} columns={[["name", "数据与范围"], ["source_name", "采集来源"], ["dataset_label", "内容"], ["interval", "频率"], ["enabled_label", "运行安排"], ["last_date", "最近有效日"], ["result", "真实回执"], ["error", "需处理事项"]]} onSelect={row => update({ plan: String(row.id) })} />
+    <Records rows={rows.slice(offset, offset + 12)} columns={[["name", "数据与范围"], ["source_name", "采集来源"], ["interval", "更新安排"], ["last_date", "数据截止"], ["result", "来源试拉"], ["error", "需处理事项"]]} onSelect={row => update({ plan: String(row.id) })} renderers={{ name: row => <span className="pbcio-cell-text pbcio-cell-prose text-left"><span className="font-medium">{String(row.name)}</span><span className="mt-1 block text-xs text-secondary">{String(row.dataset_label)}</span></span>, interval: row => <span className="pbcio-cell-compact">{String(row.interval)}<span className="mt-1 block text-xs text-secondary">{String(row.enabled_label)}</span></span> }} />
     <div className="flex items-center gap-3 text-xs text-secondary"><Button disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 12))}>上一页</Button><span>{rows.length} 项安排 · 第 {offset / 12 + 1} 页</span><Button disabled={offset + 12 >= rows.length} onClick={() => setOffset(offset + 12)}>下一页</Button></div>
     {selected && request && <section className="space-y-3 rounded-lg border border-border p-4"><h3 className="font-medium">{String(selected.label || selected.name || selected.id)}</h3><div className="text-sm">{request.source} · {DATASET_LABELS[request.dataset] || request.dataset} · {intervalLabel(Number(selected.interval_minutes))} · {selected.enabled ? '自动更新已启用' : '自动更新尚未启用'}</div><div className="flex flex-wrap gap-3"><Button onClick={() => update({ source_view: 'config', source: request.source, dataset: request.dataset, sync_params: JSON.stringify(request.params) })}>配置来源与补历史</Button><Button onClick={() => sync.mutate()} disabled={sync.isPending || !sources.find(row => row.name === request.source)?.enabled}>立即更新此范围</Button><Button onClick={() => toggle.mutate()} disabled={toggle.isPending}>{selected.enabled ? '暂停此自动计划' : '启用此自动计划'}</Button><Link className="text-sm text-accent underline" to={'/research/tasks?plan=' + encodeURIComponent(selectedId)}>修改频率与查看任务 ↗</Link></div><details><summary className="cursor-pointer text-xs text-secondary">查看实际取数参数</summary><pre className="mt-2 overflow-auto text-xs">{JSON.stringify(request.params, null, 2)}</pre></details>{sync.data?.job && <Link className="text-sm text-accent underline" to={'/research/tasks?job=' + sync.data.job.id}>已提交，查看本次实际执行结果 ↗</Link>}</section>}
     <h2 className="font-medium">研究来源与维护方式</h2>
-    <Records rows={sources.map(source => ({ name: source.display_name, id: source.name, method: SOURCE_METHODS[source.name] || '已注册适配器', enabled: source.enabled ? '已启用' : '已停用', history: source.coverage?.length ? '已有发布数据' : '尚无发布数据', issue: Object.values(source.health || {}).find(row => ['failed', 'partial'].includes(String(row.status)))?.error || '' }))} columns={[["name", "来源"], ["method", "接入方式"], ["enabled", "启停"], ["history", "已发布状态"], ["issue", "实际错误"]]} onSelect={row => update({ source_view: 'config', source: String(row.id) })} />
+    <Records rows={sources.map(source => ({ name: source.display_name, id: source.name, method: SOURCE_METHODS[source.name] || '已注册适配器', enabled: source.enabled ? '已启用' : '已停用', history: source.coverage?.length ? '已有发布数据' : '尚无发布数据', issue: Object.values(source.health || {}).find(row => ['failed', 'partial'].includes(String(row.status)))?.error || source.issues?.find(issue => issue.status === 'open')?.message || '' }))} columns={[["name", "来源"], ["method", "接入方式"], ["enabled", "启停"], ["history", "已发布状态"], ["issue", "实际错误"]]} onSelect={row => update({ source_view: 'config', source: String(row.id) })} />
   </div>
 }
 
@@ -83,8 +86,11 @@ export function ResearchSourcesPanel() {
   const selected = sources.data?.sources.find(item => item.name === params.get('source')) || sources.data?.sources[0]
   return <section className="space-y-4">
     <Notice error={sources.error} loading={sources.isLoading} />
-    <div className="flex flex-wrap gap-2">{sources.data?.sources.map(item =>
-      <Button key={item.name} active={selected?.name === item.name} onClick={() => update({ source: item.name })}>{item.display_name || item.name}{item.enabled ? ' · 已启用' : ''}</Button>)}</div>
+    <div className="pbcio-controls"><label>维护的数据来源 <select aria-label="维护的数据来源" className={inputClass} value={selected?.name || ''} onChange={event => {
+      const next = sources.data?.sources.find(item => item.name === event.target.value)
+      const compatible = next?.datasets.includes(params.get('dataset') || '')
+      update(compatible ? { source: event.target.value } : { source: event.target.value, dataset: next?.datasets[0] || '', sync_params: '', symbol: '', route: '' })
+    }}>{sources.data?.sources.map(item => <option key={item.name} value={item.name}>{item.display_name || item.name} · {item.enabled ? '已启用' : '未启用'}</option>)}</select></label><span className="pbcio-button text-xs text-secondary">共 {sources.data?.sources.length || 0} 项登记来源，实际能力状态见下方</span></div>
     {selected && <SourceEditor key={selected.name} source={selected} />}
   </section>
 }
@@ -113,7 +119,7 @@ function SourceRouting() {
   return <section className="space-y-4">
     <h2 className="font-medium">当前页面读取来源</h2>
     <p className="text-sm text-secondary">具体标的优先于美股默认来源。切换前查看目标历史、实际日期与口径；同一标的整段使用一个来源。已验证的自动备源尚未建立时，不自动换源。</p>
-    <div className="max-h-72 overflow-auto"><Records rows={Object.entries(sources.data?.routes ?? {}).map(([key, source]) => ({ key, scope: key === 'daily:US' ? '全市场美股默认' : key.split(':').slice(1).join(':') || '数据集默认', dataset: DATASET_LABELS[key.split(':')[0]] || key.split(':')[0], source, name: sources.data?.sources.find(item => item.name === source)?.display_name || source }))} columns={[["scope", "读取范围"], ["dataset", "数据"], ["name", "当前主源"]]} onSelect={row => { const key = String(row.key); setDataset(key.split(':')[0]); setScope(key === 'daily:US' ? 'us_stocks' : 'symbol'); setSymbol(key === 'daily:US' || !key.includes(':') ? '' : key.slice(key.indexOf(':') + 1)); setProvider(String(row.source)); reset() }} /></div>
+    <PagedRecords title="已保存的读取路由" rows={Object.entries(sources.data?.routes ?? {}).map(([key, source]) => ({ key, scope: key === 'daily:US' ? '全市场美股默认' : key.split(':').slice(1).join(':') || '数据集默认', dataset: DATASET_LABELS[key.split(':')[0]] || key.split(':')[0], source, name: sources.data?.sources.find(item => item.name === source)?.display_name || source }))} columns={[["scope", "读取范围"], ["dataset", "数据"], ["name", "当前主源"]]} onSelect={row => { const key = String(row.key); setDataset(key.split(':')[0]); setScope(key === 'daily:US' ? 'us_stocks' : 'symbol'); setSymbol(key === 'daily:US' || !key.includes(':') ? '' : key.slice(key.indexOf(':') + 1)); setProvider(String(row.source)); reset() }} />
     <div className="space-y-4 rounded-lg border border-border p-4">
       <h3 className="font-medium">预览并切换主源</h3>
       <div className="flex flex-wrap gap-3"><label className="text-sm">范围 <select className={inputClass} value={scope} onChange={event => { setScope(event.target.value); if (event.target.value === 'us_stocks') setDataset('daily'); reset() }}><option value="symbol">具体标的或序列</option><option value="us_stocks">全市场美股默认</option></select></label><label className="text-sm">数据集 <select className={inputClass} value={dataset} onChange={event => { setDataset(event.target.value); setProvider(''); reset() }} disabled={scope === 'us_stocks'}>{choices.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{scope === 'symbol' && <input aria-label="读取路由标的" className={inputClass} value={symbol} placeholder="例如 AAPL.US、000300.SH、DXY" onChange={event => { setSymbol(event.target.value); reset() }} />}</div>
@@ -127,8 +133,7 @@ function SourceRouting() {
       </section>}
       {save.isSuccess && <p role="status" className="text-sm text-secondary">主源已保存，当前路由已回读。切换记录和更新安排可在下方与更新任务查看。</p>}
     </div>
-    <h3 className="font-medium">切换记录与恢复</h3>
-    <Records rows={[...(events.data?.events ?? [])].reverse().map(row => ({ ...row, source: row.source || '跟随默认', status_label: row.status === 'prepared' ? '需核对中断状态' : '已保存' }))} columns={[["changed_at", "变更时点"], ["key", "范围"], ["previous_source", "原来源"], ["source", "新来源"], ["status_label", "状态"]]} onSelect={row => setEventId(String(row.id))} />
+    <PagedRecords title="切换记录与恢复" rows={[...(events.data?.events ?? [])].reverse().map(row => ({ ...row, source: row.source || '跟随默认', status_label: row.status === 'prepared' ? '需核对中断状态' : '已保存' }))} columns={[["changed_at", "变更时点"], ["key", "范围"], ["previous_source", "原来源"], ["source", "新来源"], ["status_label", "状态"]]} onSelect={row => setEventId(String(row.id))} />
     {eventId && <div className="flex flex-wrap items-center gap-3"><span className="text-xs text-secondary">已选变更 {eventId}</span><Button disabled={restore.isPending} onClick={() => restore.mutate()}>恢复这次切换前的读取来源</Button></div>}
     {restore.isSuccess && <p role="status" className="text-sm text-secondary">原读取安排已恢复，该次切换新增的更新计划已暂停。</p>}
     <Notice error={restore.error ?? events.error} />
@@ -166,7 +171,7 @@ function SourceEditor({ source }: { source: ResearchSource }) {
     <h3 className="text-sm font-medium">各项能力的真实试拉状态</h3><p className="text-xs text-secondary">适配能力与实际账户可用分开显示。点击数据集可准备试拉，未试拉的能力保持待验。</p>
     <div className="max-h-80 overflow-auto"><Records rows={source.datasets.map(dataset => { const row = source.health?.[dataset] || {}; return { ...row, dataset_id: dataset, dataset: DATASET_LABELS[dataset] || dataset, status: STATUS_LABELS[String(row.status)] || row.status || '已适配，尚未真实试拉' } })} columns={[['dataset', '数据集／点击试拉'], ['status', '实际结果'], ['rows_received', '接收记录'], ['checked_at', '检查时点'], ['error', '实际错误']]} onSelect={row => { update({ dataset: String(row.dataset_id), sync_params: '', symbol: '', route: '' }); document.getElementById('pbcio-source-sync')?.scrollIntoView?.({ block: 'start' }) }} /></div>
     {Object.entries(source.health || {}).filter(([, row]) => row.job_id).map(([dataset, row]) => <Link className="mr-4 inline-block text-xs text-accent underline" key={dataset} to={'/research/tasks?job=' + String(row.job_id)}>{DATASET_LABELS[dataset] || dataset} 最近试拉回执 ↗</Link>)}
-    <div className="grid gap-4 md:grid-cols-2">{source.config_fields.map(field =>
+    <div className="pbcio-form-grid">{source.config_fields.map(field =>
       <label key={field.name} className="flex min-w-0 flex-col gap-1 text-sm">{field.label || field.name}
         <input type={field.secret ? 'password' : typeof field.default === 'boolean' ? 'checkbox' : typeof field.default === 'number' ? 'number' : 'text'} autoComplete="off" className={inputClass}
           checked={typeof field.default === 'boolean' ? config[field.name] === true || config[field.name] === 'true' : undefined}

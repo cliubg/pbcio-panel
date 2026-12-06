@@ -2864,7 +2864,7 @@ export const api = {
       new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),
   pbcioSources: () => request<{
-    sources: import('./pbcioTypes').ResearchSource[]; routes: Record<string, string>; schedules: Record<string, unknown>[]; generation: number
+    sources: import('./pbcioTypes').ResearchSource[]; routes: Record<string, string>; schedules: Record<string, unknown>[]; generation: number; plan_coverage?: Record<string, { scope: string; last_date: string | null }>
   }>('/api/custom/pbcio/sources'),
   pbcioSaveSource: (name: string, config: Record<string, unknown>, enabled: boolean) =>
     request('/api/custom/pbcio/sources/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ config, enabled }) }),
@@ -2890,7 +2890,7 @@ export const api = {
       '/api/custom/pbcio/compare', { method: 'POST', body: JSON.stringify({ symbols, start_date, end_date, dataset }) },
     ),
   pbcioSpread: (params: Record<string, string | number>) =>
-    request<{ rows: import('./pbcioTypes').ResearchRow[] }>(
+    request<{ rows: import('./pbcioTypes').ResearchRow[]; summary?: import('./pbcioTypes').ResearchRow }>(
       '/api/custom/pbcio/credit-spread?' +
       new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),
@@ -2925,7 +2925,7 @@ export const api = {
       '/api/custom/pbcio/financial-metrics?' + new URLSearchParams({ symbol, period, currency, accession, ...(period_start ? { period_start } : {}) }),
     ),
   pbcioFundPerformance: (symbol: string, benchmark: string, start_date: string, end_date: string) =>
-    request<{ series: { symbol: string; points: { date: string; value: number }[] }[]; reason?: string; basis?: string; missing_adjusted_nav?: number; count?: number; start_date?: string; end_date?: string }>(
+    request<{ series: { symbol: string; points: { date: string; value: number }[] }[]; reason?: string; basis?: string; missing_adjusted_nav?: number; count?: number; start_date?: string; end_date?: string; fund_summary?: import('./pbcioTypes').ResearchRow; benchmark_summary?: import('./pbcioTypes').ResearchRow; benchmark_price_basis?: string; comparison_note?: string }>(
       '/api/custom/pbcio/fund-performance?' + new URLSearchParams({ symbol, benchmark, start_date, end_date }),
     ),
   health: () => request<{ status: string; version: string; mode: string }>('/health'),

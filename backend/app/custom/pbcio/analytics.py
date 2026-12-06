@@ -123,6 +123,64 @@ def price_summary(rows: Sequence[dict], field: str = "close") -> dict:
     }
 
 
+def observation_summary(rows: Sequence[dict], field: str = "value", *, relative: bool = True) -> dict:
+    """Describe an observed window without filling dates or mixing units/tenors."""
+    by_date = {}
+    valid_rows = []
+    for row in rows:
+        value = row.get(field)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and row.get("date"):
+            by_date[str(row["date"])] = row
+            valid_rows.append(row)
+    selected = [by_date[day] for day in sorted(by_date)]
+    if not selected:
+        return {"count": 0}
+    first, last = selected[0], selected[-1]
+    comparable = all(len({row[key] for row in valid_rows if row.get(key) not in (None, "")}) <= 1
+                     for key in ("symbol", "currency", "unit", "price_basis", "term_years"))
+    values = [float(row[field]) for row in selected]
+    multiple = len(values) > 1
+    output = {"count": len(values), "start_date": first["date"], "end_date": last["date"],
+              "first": values[0], "last": values[-1], "comparable": comparable,
+              "unit": last.get("unit"), "currency": last.get("currency"), "price_basis": last.get("price_basis"),
+              "change": None, "previous_change": None, "change_ratio": None, "max_drawdown_ratio": None,
+              "minimum": None, "maximum": None}
+    if not comparable:
+        return {**output, "reason": "所选记录的标的、单位、币种、价基或期限不同，未合并计算区间变化"}
+    output.update(minimum=min(values), maximum=max(values),
+                  change=round(values[-1] - values[0], 12) if multiple else None,
+                  previous_change=round(values[-1] - values[-2], 12) if multiple else None)
+    if relative and multiple and all(value > 0 for value in values):
+        peak, drawdown = values[0], 0.0
+        for value in values:
+            peak = max(peak, value)
+            drawdown = min(drawdown, value / peak - 1)
+        output.update(change_ratio=round(values[-1] / values[0] - 1, 8), max_drawdown_ratio=round(drawdown, 8))
+    return output
+
+
+def holdings_summary(rows: Sequence[dict]) -> dict:
+    """Sum only disclosed rows in one report and one denominator at a time."""
+    if len({row.get("symbol") for row in rows if row.get("symbol")}) > 1:
+        return {"periods": [], "by_period": {}, "reason": "不同基金的持仓权重不能合计"}
+    periods: dict[str, dict] = {}
+    for row in rows:
+        period = str(row.get("period_end") or "")
+        identity = str(row.get("holding_code") or row.get("holding_name") or row.get("record_id") or "")
+        if period and identity:
+            periods.setdefault(period, {})[identity] = row
+    output = {}
+    for period, entries in periods.items():
+        item = {"count": len(entries)}
+        for field, key in (("weight_nav_ratio", "nav_weight_sum"), ("weight_stock_assets_ratio", "stock_assets_weight_sum")):
+            values = [row[field] for row in entries.values() if isinstance(row.get(field), (int, float)) and math.isfinite(row[field])]
+            item[key] = round(sum(values), 10) if values else None
+            item[key + "_count"] = len(values)
+        output[period] = item
+    return {"periods": sorted(output, reverse=True), "by_period": output,
+            "basis": "仅合计该报告期已披露列表，同一分母分别合计，不代表完整组合仓位"}
+
+
 def financial_snapshot(rows: Sequence[dict]) -> list[dict]:
     """Derive figures only from matching statements in the chosen report/currency."""
     tables = {}

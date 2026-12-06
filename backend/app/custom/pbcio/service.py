@@ -18,7 +18,8 @@ from .analytics import (
     financial_comparison,
     financial_snapshot,
     futures_basis,
-    price_summary,
+    holdings_summary,
+    observation_summary,
 )
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
@@ -99,7 +100,22 @@ class ResearchService:
                 "health": read_json(self.store.root / "source_health" / f"{name}.json", {}),
                 "issues": [issue for issue in issues if issue.get("source") == name],
             })
-        return {"sources": items, "routes": config["routes"], "schedules": config["schedules"], "generation": self.store.manifest()["generation"]}
+        manifest = self.store.manifest()
+        plan_coverage = {}
+        for plan in config["schedules"]:
+            if not plan.get("id"):
+                continue
+            request = plan.get("request", {})
+            params = request.get("params", {})
+            source, dataset = request.get("source"), request.get("dataset")
+            symbol = params.get("symbol")
+            if symbol and not params.get("all_symbols"):
+                entry = manifest["datasets"].get(dataset, {}).get(source, {}).get(symbol, {})
+                plan_coverage[plan["id"]] = {"scope": "symbol", "last_date": entry.get("latest_observed_date") or entry.get("last_date")}
+            else:
+                entry = next((row for row in coverage if row["source"] == source and row["dataset"] == dataset), {})
+                plan_coverage[plan["id"]] = {"scope": "source_dataset", "last_date": entry.get("last_date")}
+        return {"sources": items, "routes": config["routes"], "schedules": config["schedules"], "plan_coverage": plan_coverage, "generation": manifest["generation"]}
 
     def set_routes(self, routes: dict[str, str]) -> dict:
         specs = {spec["name"]: set(spec.get("datasets", [])) for spec in self.source_specs()}
@@ -522,7 +538,8 @@ class ResearchService:
         if dataset == "daily":
             market_today = datetime.now(ZoneInfo("America/New_York" if symbol.endswith(".US") or selected_source == "fred" else "Asia/Shanghai")).date().isoformat()
             read_end = min(end, market_today) if end else market_today
-        rows = self.store.rows(dataset, symbol=symbol or None, source=selected_source or None, start=start, end=read_end, limit=1000000 if filtering else limit)
+        has_window_summary = bool(symbol) and dataset in {"daily", "series", "yield_curve", "fund_holdings"}
+        rows = self.store.rows(dataset, symbol=symbol or None, source=selected_source or None, start=start, end=read_end, limit=1000000 if filtering or has_window_summary else limit)
         as_of = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
         if dataset not in {"catalog", "issuer_reference", "futures_contracts"}:
             rows = [
@@ -568,9 +585,13 @@ class ResearchService:
                     **row, "date": str(row["date"]), "source": "tsp", "currency": "CNY", "market": "CN",
                     "price_basis": "price_index" if kind == "index" else "qfq",
                 } for row in frame.to_dicts()]
+        summary = observation_summary(rows, "close" if dataset == "daily" else "value", relative=dataset != "yield_curve" and not any(row.get("unit") in {"ratio", "bp", "percent"} for row in rows)) if dataset in {"daily", "series", "yield_curve"} else {}
+        if dataset == "fund_holdings":
+            summary = holdings_summary(rows)
         rows = rows[-limit:]
         metadata = self.store.manifest()["datasets"].get(dataset, {}).get(selected_source, {}).get(symbol, {}).get("metadata", {})
-        return {"symbol": symbol, "dataset": dataset, "source": selected_source, "rows": rows, "summary": price_summary(rows) if dataset == "daily" else {}, "generation": self.store.manifest()["generation"],
+        return {"symbol": symbol, "dataset": dataset, "source": selected_source, "rows": rows, "summary": summary, "generation": self.store.manifest()["generation"],
+                "returned_count": len(rows), "summary_scope": "filtered_window_before_row_limit" if has_window_summary else "returned_rows",
                 "metadata": metadata,
                 **({"trading_status": status[-1], "isolated_rows": isolated, "reason": "交易所停牌区间内的异常报价已隔离，原始对象保留；该区间没有可用的正常交易行情" if not rows else "停牌区间的异常报价已隔离"} if status and any(state.get("halted") for state in status) else {})}
 
@@ -621,6 +642,9 @@ class ResearchService:
             series.append({"symbol": identifier, "points": [{"date": day, "value": mapping[day][field] / base * 100} for day in dates]})
         return {
             "series": series, "start_date": dates[0], "end_date": dates[-1], "count": len(dates),
+            "fund_summary": observation_summary(series[0]["points"]), "benchmark_summary": observation_summary(series[1]["points"]),
+            "benchmark_price_basis": index[dates[-1]].get("price_basis"),
+            "comparison_note": "基金采用来源复权单位净值；参考指数保留原披露口径。价格指数不含分红，不将两条序列的差值直接称为同口径超额收益。",
             "missing_adjusted_nav": len(nav) - len(fund),
             "basis": "来源复权单位净值及参考指数，首个共同有效日为100，保留各自原币口径",
             "fund_change_ratio": round(fund[dates[-1]]["adj_nav"] / fund[dates[0]]["adj_nav"] - 1, 8),
@@ -693,7 +717,7 @@ class ResearchService:
                     "source": row["source"], "unit": "bp", "term_years": term_years,
                     "benchmark_term_years": benchmark_term,
                 })
-        return {"rows": values, "credit_symbol": credit_symbol, "benchmark_symbol": benchmark_symbol}
+        return {"rows": values, "summary": observation_summary(values, relative=False), "credit_symbol": credit_symbol, "benchmark_symbol": benchmark_symbol}
 
     def futures_matrix(self, product: str, as_of: str) -> dict:
         benchmarks = {"IF": "000300.SH", "IH": "000016.SH", "IC": "000905.SH", "IM": "000852.SH"}

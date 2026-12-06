@@ -36,6 +36,7 @@ beforeEach(() => {
   chartRows.mockClear()
   vi.spyOn(api, 'pbcioCatalog').mockResolvedValue({ items: [], total: 0, categories: ['债券型-中短债'] })
   vi.spyOn(api, 'pbcioObservations').mockResolvedValue({ symbol: '', dataset: '', rows: [], summary: {}, generation: 1 })
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
   vi.spyOn(api, 'pbcioFinancialMetrics').mockResolvedValue({ rows: [{ label: '净利率', value: 25, unit: '%' }] })
 })
 afterEach(async () => {
@@ -47,6 +48,69 @@ async function mount(component: React.ReactNode, path: string) {
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><QueryClientProvider client={client}>{component}</QueryClientProvider></MemoryRouter>))
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
 }
+
+it('opens an index detail from the full directory and returns without losing its filters', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', compiler: '中证指数有限公司', day_change_pct: -1.333547, latest_date: '2026-12-04' }], total: 1 })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })
+  await mount(<Stocks />, '/research/stocks?tab=index&market=CN&category=宽基&q=沪深')
+  expect(host.querySelector('[aria-label="标的详情"]')).toBeNull()
+  expect(host.textContent).not.toContain('从目录选择标的查看历史、财务与来源。')
+  const select = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('沪深300'))!
+  await act(async () => select.click())
+  expect(host.querySelector('[aria-label="标的详情"]')).not.toBeNull()
+  const back = [...host.querySelectorAll('button')].find(button => button.textContent === '返回全目录')!
+  await act(async () => back.click())
+  expect(host.querySelector('[aria-label="标的详情"]')).toBeNull()
+  expect((host.querySelector('[aria-label="搜索股票或指数"]') as HTMLInputElement).value).toBe('沪深')
+  expect(getResearchContext()?.filters?.category).toBe('宽基')
+})
+
+it('resolves the legacy policy-bond code and keeps spread benchmarks in the same compiler', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
+    { symbol: 'CFETS_CDB.CN', name: 'CFETS 国开债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },
+    { symbol: 'CFETS_CGB.CN', name: 'CFETS 国债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },
+    { symbol: 'DGS10', name: '美国十年时序', type: 'yield', source: 'fred', currency: 'USD', market: 'US', asset_type: 'series' },
+  ], total: 3 })
+  vi.spyOn(api, 'pbcioSpread').mockResolvedValue({ rows: [] })
+  await mount(<Assets />, '/research/bonds?tab=spread&symbol=CDB.CN')
+  expect(api.pbcioObservations).toHaveBeenCalledWith('yield_curve', expect.objectContaining({ symbol: 'CFETS_CDB.CN' }))
+  const curve = [...host.querySelectorAll('select')].find(select => select.getAttribute('aria-label') === '研究曲线')!
+  expect([...curve.options].map(option => option.value)).toContain('CFETS_CDB.CN')
+  expect([...curve.options].map(option => option.value)).not.toContain('DGS10')
+  await act(async () => { curve.value = 'CFETS_CDB.CN'; curve.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(api.pbcioSpread).toHaveBeenLastCalledWith(expect.objectContaining({ credit_symbol: 'CFETS_CDB.CN', benchmark_symbol: 'CFETS_CGB.CN' }))
+})
+
+it('shows a single fund holdings report and carries its selected period to the assistant', async () => {
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: '000001.OF', dataset, source: 'eastmoney', generation: 1, summary: dataset === 'fund_holdings' ? { by_period: { '2026-06-30': { count: 2, nav_weight_sum: .35 } } } : {}, rows: dataset === 'fund_holdings' ? [
+    { period_end: '2026-03-31', holding_name: '旧期持仓', holding_code: 'OLD', weight_nav_ratio: .9 },
+    { period_end: '2026-06-30', holding_name: '最新持仓甲', holding_code: 'NEW1', weight_nav_ratio: .2 },
+    { period_end: '2026-06-30', holding_name: '最新持仓乙', holding_code: 'NEW2', weight_nav_ratio: .15 },
+  ] : [] }))
+  await mount(<Funds />, '/research/funds?symbol=000001.OF&view=holdings')
+  expect(host.textContent).toContain('最新持仓甲')
+  expect(host.textContent).not.toContain('旧期持仓')
+  expect(host.textContent).toContain('35.00%')
+  expect(getResearchContext()?.report_period).toBe('2026-06-30')
+  const period = host.querySelector('[aria-label="披露报告期"]') as HTMLSelectElement
+  await act(async () => { period.value = '2026-03-31'; period.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(host.textContent).toContain('旧期持仓')
+  expect(host.textContent).not.toContain('最新持仓甲')
+  expect(getResearchContext()?.report_period).toBe('2026-03-31')
+})
+
+it('shows the registered source issue inside asset research', async () => {
+  vi.mocked(api.pbcioSources).mockResolvedValue({ sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true, issues: [{ symbol: 'DEXCHUS', status: 'open', message: '三日已公布数据尚未同步' }] }], routes: {}, schedules: [], generation: 1 })
+  vi.mocked(api.pbcioObservations).mockResolvedValue({ symbol: 'DEXCHUS', dataset: 'series', source: 'fred', rows: [{ date: '2026-11-23', value: 7, frequency: 'daily', unit: 'CNY/USD' }], summary: {}, generation: 1 })
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS')
+  expect(host.textContent).toContain('三日已公布数据尚未同步')
+})
+
+it('uses the selected bond as the assistant object instead of the default sovereign curve', async () => {
+  await mount(<Assets />, '/research/bonds?tab=bond&bond=SAMPLE.IB')
+  expect(getResearchContext()).toMatchObject({ symbol: 'SAMPLE.IB', asset_type: 'bond', dataset: 'bond_valuation' })
+})
 
 it.each([null, 10])('keeps weekly quantity unknown when an observation has no standardized volume (%s)', async quantity => {
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })
@@ -213,6 +277,21 @@ it('links a submitted source trial to its actual receipt and displays completion
   for (let count = 0; count < 30 && !host.textContent?.includes('本次实际状态'); count++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
   expect(host.textContent).toContain('本次实际状态：完成')
   expect([...host.querySelectorAll('a')].some(link => link.getAttribute('href') === '/research/tasks?job=trial-one')).toBe(true)
+})
+
+it('chooses a supported dataset when switching to a source without the former capability', async () => {
+  const sources = sourceFixture()
+  sources.sources.push({ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true, coverage: [] })
+  vi.mocked(api.pbcioSources).mockResolvedValue(sources)
+  vi.spyOn(api, 'pbcioSync').mockResolvedValue({})
+  await mount(<SourceManager />, '/settings?tab=data-sources&source_view=config&source=yahoo&dataset=daily')
+  const source = host.querySelector('[aria-label="维护的数据来源"]') as HTMLSelectElement
+  await act(async () => { source.value = 'fred'; source.dispatchEvent(new Event('change', { bubbles: true })) })
+  const symbol = host.querySelector('[aria-label="同步标的"]') as HTMLInputElement
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(symbol, 'DEXCHUS'); symbol.dispatchEvent(new Event('input', { bubbles: true })) })
+  const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '提交取数任务')!
+  await act(async () => submit.click())
+  expect(api.pbcioSync).toHaveBeenCalledWith('fred', 'series', expect.objectContaining({ symbol: 'DEXCHUS' }), 0)
 })
 
 it('reads the configured fund holding source and preserves its weight denominator', async () => {
