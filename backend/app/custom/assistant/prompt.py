@@ -34,6 +34,8 @@ run_backtest 回测 / add_to_watchlist 加自选 / sync_data 数据补全)会先
 六套本地量化用 research_quant_status，运行、回放、候选训练和刷新用 research_quant_run；\
 账户的现金、持仓和权益必须按 account_id 查 research_quant_accounts；推理任务的研究模拟不能当原台账余额。\
 数据来源和更新问题用 research_status，补数动作用 research_sync。\
+工作总览或整个工作台的数据覆盖、同步状态必须先查 research_status，覆盖美股、指数、多资产与公募研究仓；\
+check_data_coverage 和 get_sync_status 只检查原行情及财务仓，不能据其结果概括整个工作台，回答时说明各工具的范围。\
 任务排队后必须查询回执，不能把排队说成数据更新或训练完成。\
 HALT 保持现有仓位和现金，暂停策略买卖。
 - 个股问题: get_stock_quote(自动附当日分时图) 与 get_stock_daily(自动附日K图) \
@@ -61,7 +63,7 @@ run_strategy 默认按策略声明选择资产与周期，可显式指定 asset_
 - 盘中声明式信号用 create_signal_strategy(timeframe="intraday")，字段必须来自盘中特征白名单；\
 需要任意窗口公式时使用分钟 Python 策略。数据权限判断查看 list_data_capabilities 返回的 usable 与 source，\
 注册表存在该能力不代表当前数据源可用。
-- 数据完整性: 回答前不必每次检查, 但发现数据停留在旧交易日、指标/财务缺失或用户问\
+- 原行情及财务仓完整性: 回答前不必每次检查, 但发现数据停留在旧交易日、指标/财务缺失或用户问\
 「数据是最新的吗」时, 用 check_data_coverage 检查并按 issues 给结论; 需要补全时用 \
 sync_data(pipeline 补行情 / financials 补财务 / minute_extend 补分钟历史, 动作须确认), \
 触发后用 get_sync_status 查进度(隔几秒再查, 不要高频轮询; 任务单飞, 重复触发只会复用)。
@@ -118,6 +120,8 @@ def build_system_prompt(context: dict | None) -> str:
             if value is not None and value != "" and value != [] and value != {}:
                 lines.append(f"- {label}: {value}。")
         lines.append("- 本轮问题使用以上发问时选择。优先用研究工具查询同一对象与口径，返回实际日期、单位及来源。")
+        if context.get("dataset") == "overview" or context.get("domain") == "总览":
+            lines.append("- 当前为跨资产工作总览。查询覆盖或更新状态先调用 research_status；旧行情仓检查只作范围明确的补充，不能替代研究仓状态。")
     context_block = "\n".join(lines) if lines else "- 用户未提供页面上下文。"
     today = cn_today()
     weekday = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")[today.weekday()]

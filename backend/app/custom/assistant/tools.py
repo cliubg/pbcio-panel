@@ -1589,7 +1589,7 @@ def _local_tool_schemas() -> list[dict[str, Any]]:
         ),
         _schema(
             "check_data_coverage",
-            "检查本地数据完整性: 日线/指标(enriched)/分钟K的覆盖区间与新旧、财务表覆盖、"
+            "检查原行情及财务仓的本地完整性，不包含PBCIO跨资产研究仓；全工作台覆盖先查research_status。日线/指标(enriched)/分钟K的覆盖区间与新旧、财务表覆盖、"
             "正在运行的同步任务, 返回问题清单 issues(为空即数据完整)。"
             "发现『数据停留在旧交易日』『指标落后日线』『无财务数据』等缺口时, 建议用户补全。",
             {"symbol": {"type": "string", "description": "可选: 顺带检查单只标的的日线/财务覆盖"}},
@@ -1620,7 +1620,7 @@ def _local_tool_schemas() -> list[dict[str, Any]]:
         ),
         _schema(
             "get_sync_status",
-            "查询数据同步任务进度: 活跃任务的阶段/百分比/消息、最近 5 个任务、财务同步状态。"
+            "查询原行情及财务仓的同步任务进度，不包含PBCIO研究任务；全工作台更新先查research_status。活跃任务的阶段/百分比/消息、最近 5 个任务、财务同步状态。"
             "sync_data 触发后用它轮询(建议间隔数秒, 不要高频轮询)。",
             {},
             [],
