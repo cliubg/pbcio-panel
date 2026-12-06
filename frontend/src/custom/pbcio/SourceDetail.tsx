@@ -1,19 +1,47 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, type ManagedDataSourceItem } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchJob } from '@/lib/pbcioTypes'
 import { Button, inputClass, initialDates, Notice, Records, actionError, usePageContext } from './ui'
 import { SourceRouting } from './SourceManagement'
 
-const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据' }
+const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据', cancelled: '已取消' }
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
 const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill'])
 const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
 
 function syncInProgress(job: ResearchJob): boolean {
   return job.status === 'queued' || job.status === 'running' || (job.child_progress?.active ?? 0) > 0
+}
+
+const detailPath = (id: string) => '/research/tasks?job=' + encodeURIComponent(id)
+
+function SourceReceipts({ source }: { source: ManagedDataSourceItem }) {
+  const rows = source.datasets.map(dataset => {
+    const health = source.health?.[dataset] ?? {}
+    const symbol = String(health.requested_symbol || '')
+    const label = source.dataset_choices?.[dataset]?.find(choice => choice.symbol === symbol)?.label || symbol
+    const requestedDates = health.requested_date || [health.requested_start_date, health.requested_end_date].filter(Boolean).join(' 至 ')
+    return {
+      dataset: source.dataset_labels?.[dataset] || dataset,
+      scope: [label, requestedDates && '同步区间 ' + requestedDates].filter(Boolean).join(' · '),
+      status: health.status ? STATUS[String(health.status)] || String(health.status) : '尚未同步',
+      rows_received: health.rows_received, checked_at: health.checked_at, error: health.error, job_id: health.job_id,
+    }
+  })
+  return <section className="space-y-3"><h3 className="text-sm font-medium">最近同步结果</h3>
+    <Records rows={rows} columns={[["dataset", "数据内容"], ["status", "结果"], ["rows_received", "接收条数"], ["checked_at", "同步时间"], ["error", "任务详情"]]}
+      renderers={{
+        dataset: row => <><span>{String(row.dataset)}</span>{row.scope ? <span className="block pt-1 text-xs text-secondary">{String(row.scope)}</span> : null}</>,
+        error: row => <div className="space-y-1">
+          {row.error ? <p className="break-words text-danger">{String(row.error)}</p> : null}
+          {row.job_id ? <Link className="whitespace-nowrap text-accent underline" to={detailPath(String(row.job_id))}>查看任务</Link> : null}
+          {!row.job_id && !row.error ? '—' : null}
+        </div>,
+      }} />
+  </section>
 }
 
 export function SourceDetail({ source, refresh }: { source: ManagedDataSourceItem; refresh: () => void }) {
@@ -55,10 +83,7 @@ export function SourceDetail({ source, refresh }: { source: ManagedDataSourceIte
     </section>
     <SourceSyncControls source={source} refresh={update} />
     {showUsage && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label="套用数据源" className="max-h-[85vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-card border border-border bg-base p-5"><div className="flex items-center justify-between"><h2 className="font-medium">套用 {source.display_name}</h2><Button onClick={() => setShowUsage(false)}>关闭</Button></div><SourceRouting fixedSource={source.source_name} datasets={source.datasets} labels={source.dataset_labels} /></section></div>}
-    <section className="space-y-3"><h3 className="text-sm font-medium">最近同步结果</h3>
-      <Records rows={source.datasets.map(dataset => { const health = source.health?.[dataset] ?? {}; return { dataset: source.dataset_labels?.[dataset] || dataset, status: STATUS[String(health.status)] || '尚未同步', rows_received: health.rows_received, checked_at: health.checked_at, error: health.error } })}
-        columns={[["dataset", "数据内容"], ["status", "结果"], ["rows_received", "本次接收"], ["checked_at", "同步时间"], ["error", "需处理的问题"]]} />
-    </section>
+    <SourceReceipts source={source} />
   </section>
 }
 
@@ -95,6 +120,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     refetchInterval: ({ state }) => !state.data || syncInProgress(state.data.job) ? 1500 : false,
   })
   const receipt = job.data?.job
+  const batchCount = sync.data?.jobs?.length ?? 0
   useEffect(() => {
     if (!receipt || syncInProgress(receipt) || refreshedJob.current === receipt.id) return
     // The server records source health before the job becomes terminal.
@@ -126,7 +152,13 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
       <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">保存并启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
-      {receipt && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm"><p>{STATUS[receipt.status] || receipt.status}{receipt.result?.rows_received != null && ' · 接收 ' + receipt.result.rows_received + ' 条'}</p>{receipt.error && <p className="text-danger">{receipt.error}</p>}</div>}
+      {batchCount > 1 ? <div role="status" className="rounded-btn bg-elevated/30 p-3 text-sm">
+        已提交 {batchCount} 批同步任务 <Link className="ml-2 text-accent underline" to="/research/tasks">查看更新任务</Link>
+      </div> : receipt && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm">
+        <p>{receipt.status === 'dispatched' && !syncInProgress(receipt) ? '分批任务已结束' : STATUS[receipt.status] || receipt.status}{receipt.result?.rows_received != null && ' · 接收 ' + receipt.result.rows_received + ' 条'}</p>
+        {receipt.error && <p className="text-danger">{receipt.error}</p>}
+        <Link className="text-accent underline" to={detailPath(receipt.id)}>查看任务</Link>
+      </div>}
     </section>
     {plans.length > 0 && <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">自动更新</h3><p className="text-xs text-secondary">以下开关控制各项已配置的自动计划，范围按计划名称显示。</p><div className="max-h-64 overflow-auto space-y-2">{plans.map(item => <label key={String(item.id)} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!item.enabled} disabled={toggle.isPending || !source.enabled} onChange={() => toggle.mutate(item.id)} /><span>{String(item.label || item.name || item.id)}<span className="ml-2 text-xs text-secondary">{frequency(Number(item.interval_minutes || 60))}</span></span></label>)}</div></section>}
   </>

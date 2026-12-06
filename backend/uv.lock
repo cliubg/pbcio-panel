@@ -1028,11 +1028,15 @@ name = "pbcio-host-core"
 version = "0.1.0"
 source = { editable = "../packages/pbcio-host-core" }
 dependencies = [
+    { name = "numpy" },
     { name = "polars" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "polars", specifier = ">=1.44,<1.45" }]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.24,<3" },
+    { name = "polars", specifier = ">=1.44,<1.45" },
+]
 
 [[package]]
 name = "pillow"

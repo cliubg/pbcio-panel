@@ -50,6 +50,7 @@ it('refreshes the data source receipt after a submitted job finishes', async () 
     name: 'pbcio.research:eia', source_name: 'eia', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
     display_name: '美国能源信息署', datasets: ['series'], dataset_labels: { series: '经济与市场指标' },
     config_fields: [], config: {}, enabled: true, configured: true,
+    dataset_choices: { series: [{ symbol: 'DCOILWTICO', label: 'WTI 库欣现货' }, { symbol: 'DCOILBRENTEU', label: 'Brent 欧洲现货' }] },
   }
   const request = { source: 'eia', dataset: 'series', params: { symbol: 'DCOILWTICO' } }
   const queued: ResearchJob = {
@@ -65,7 +66,10 @@ it('refreshes the data source receipt after a submitted job finishes', async () 
   })
   vi.spyOn(api, 'dataSources').mockImplementation(async () => ({
     builtin: [], plugins: [], custom: [], errors: [], config_dir: '/example', managed: [{
-      ...source, health: published ? { series: { status: 'succeeded', rows_received: 247, checked_at: finished } } : undefined,
+      ...source, health: published ? { series: {
+        status: 'succeeded', rows_received: 247, checked_at: finished, requested_symbol: 'DCOILWTICO', job_id: 'eia-job',
+        requested_start_date: '2025-12-06', requested_end_date: '2026-12-05',
+      } } : undefined,
     }],
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -92,6 +96,15 @@ it('refreshes the data source receipt after a submitted job finishes', async () 
     await flush()
     expect(rec()).toContain('完成247')
     expect(host.querySelector('tbody time')?.getAttribute('datetime')).toBe(finished)
+    const choice = host.querySelector<HTMLSelectElement>('[aria-label="选择指标"]')!
+    await act(async () => {
+      choice.value = 'DCOILBRENTEU'
+      choice.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(rec()).toContain('WTI 库欣现货')
+    expect(rec()).toContain('2025-12-06 至 2026-12-05')
+    expect(rec()).not.toContain('Brent 欧洲现货')
+    expect(host.querySelector('tbody a')?.getAttribute('href')).toBe('/research/tasks?job=eia-job')
   } finally {
     await act(async () => root.unmount())
     client.clear(); host.remove()

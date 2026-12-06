@@ -5,7 +5,7 @@ description = "Shared compatibility primitives from the MIT-licensed TSP host"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
-dependencies = ["polars>=1.44,<1.45"]
+dependencies = ["numpy>=1.24,<3", "polars>=1.44,<1.45"]
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

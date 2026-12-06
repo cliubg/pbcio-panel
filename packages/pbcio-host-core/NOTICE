@@ -10,6 +10,7 @@ Origin by module:
 - frame.py: halt rules from backend/app/indicators/pipeline.py
 - position_sizing.py: backend/app/backtest/position_sizing.py
 - market_time.py: backend/app/market_time.py
+- price_limits.py: backend/app/price_limits.py, unchanged from the MIT tree
 - daily_validation.py: daily validation from backend/app/services/data_integrity.py
 - repository_state.py: marker and integrity reads from backend/app/enriched_generation.py
   and backend/app/services/daily_health.py

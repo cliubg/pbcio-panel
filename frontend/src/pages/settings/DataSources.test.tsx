@@ -42,3 +42,35 @@ it('shows original and contributed sources as the same cards and opens details w
     client.clear(); host.remove()
   }
 })
+
+it('checks for automatic receipts only while a source with an enabled plan is selected', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const sources = vi.spyOn(api, 'dataSources').mockResolvedValue({
+    builtin: [{ name: 'tickflow', display_name: 'TickFlow', datasets: ['daily'] }], plugins: [], custom: [], errors: [], config_dir: '/synthetic/data_sources',
+    managed: [{ name: 'pbcio.research:eia', source_name: 'eia', catalog_id: 'pbcio.research', extension_id: 'pbcio.research',
+      display_name: '美国能源信息署', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true,
+      update_plans: [{ id: 'eia-wti', enabled: true, request: { source: 'eia', dataset: 'series', params: { symbol: 'DCOILWTICO' } } }],
+    }],
+  })
+  vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({ capabilities: [], tickflow_tier: 'free' } as unknown as Awaited<ReturnType<typeof api.capabilityMatrix>>)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider></MemoryRouter>))
+    await tick(16_000)
+    expect(sources).toHaveBeenCalledTimes(1)
+    await act(async () => host.querySelector<HTMLElement>('[aria-label="配置 美国能源信息署"]')!.click())
+    await tick(16_000)
+    expect(sources).toHaveBeenCalledTimes(2)
+    await act(async () => host.querySelector<HTMLElement>('[aria-label="配置 TickFlow"]')!.click())
+    await tick(16_000)
+    expect(sources).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+    vi.useRealTimers()
+  }
+})

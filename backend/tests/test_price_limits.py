@@ -25,6 +25,14 @@ from app.price_limits import (
 from app.strategy import custom_signals
 
 
+def test_desktop_and_standalone_use_the_same_legacy_price_limit_functions():
+    from app import price_limits as desktop
+    from tivelo_market_cn.legacy import price_limits as standalone
+
+    for name in ("price_limit_pct", "is_no_limit_day", "polars_limit_price", "write_numpy_price_limit_matrix"):
+        assert getattr(desktop, name) is getattr(standalone, name)
+
+
 @pytest.fixture(autouse=True)
 def _limit_signal_definitions(monkeypatch):
     """注入涨跌停信号定义 (与 data/user_data/custom_signals 种子同语义),

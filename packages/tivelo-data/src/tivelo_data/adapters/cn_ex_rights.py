@@ -7,8 +7,8 @@ from importlib.metadata import version
 from math import floor
 from typing import NamedTuple
 
+from pbcio_host_core.price_limits import board_limit_pct
 from tivelo_contracts.errors import ErrorCode, TiveloError
-from tivelo_market_cn.legacy.price_limits import board_limit_pct
 
 from ..legacy.frame import halted_daily_values
 from .cn_factor_observation import CNFactorObservation

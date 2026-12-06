@@ -575,13 +575,21 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   const [searchParams, setSearchParams] = useSearchParams()
   const qc = useQueryClient()
   const prefs = usePreferences()
-  const sources = useQuery({ queryKey: QK.dataSources, queryFn: api.dataSources })
   const matrix = useQuery({ queryKey: QK.capabilityMatrix, queryFn: api.capabilityMatrix })
   const requestedSource = searchParams.get('source') || ''
   const [selected, setSelected] = useState<string>(requestedSource || 'tickflow')
   const [search, setSearch] = useState('')
   const detailRef = useRef<HTMLDivElement>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const sources = useQuery({
+    queryKey: QK.dataSources,
+    queryFn: api.dataSources,
+    refetchOnWindowFocus: true,
+    refetchInterval: ({ state }) => {
+      const card = state.data?.managed?.find(item => item.name === selected)
+      return card?.enabled && card.update_plans?.some(plan => plan.enabled === true) ? 15000 : false
+    },
+  })
 
   const builtin: DataSourceItem[] = sources.data?.builtin ?? []
   const pluginList: PluginDataSourceItem[] = sources.data?.plugins ?? []
