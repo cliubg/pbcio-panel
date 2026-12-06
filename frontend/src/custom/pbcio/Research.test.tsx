@@ -9,7 +9,7 @@ import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import { Funds } from './Funds'
 import { Stocks } from './Stocks'
 import { Assets } from './Assets'
-import { Strategies } from './Strategies'
+import { Strategies, Tracking } from './Strategies'
 import { ResearchHeader, usePageContext } from './ui'
 import { SourceManager } from './SourceManagement'
 
@@ -227,6 +227,32 @@ it('enables the saved first-Saturday training clock independently from the daily
   const enable = [...host.querySelectorAll('button')].find(button => button.textContent === '启用月度候选训练')!
   await act(async () => enable.click())
   expect(api.pbcioQuantSchedule).toHaveBeenCalledWith('V3', { enabled: true, hour: 8, minute: 5, day: 1, rule: 'first_saturday' }, true)
+})
+
+it('pages signal previews and keeps missing source dates explicit', async () => {
+  vi.spyOn(api, 'pbcioQuant').mockResolvedValue({ strategies: [{ id: 'V3', name: 'V3', status: 'HEALTHY', latest_signals: Array.from({ length: 25 }, (_, index) => ({ symbol: `DEMO${index}`, weight: .025, score: .123456 })) }] })
+  vi.spyOn(api, 'pbcioQuantRuns').mockResolvedValue({ runs: [] })
+  await mount(<Strategies />, '/research/strategies?strategy=V3')
+  const preview = host.querySelector('[aria-label="最近信号预览"]')!
+  expect(preview.querySelectorAll('tbody tr')).toHaveLength(12)
+  expect(preview.textContent).toContain('DEMO0')
+  expect(preview.textContent).toContain('2.50%')
+  expect(host.textContent).toContain('源未提供逐条信号日')
+  await act(async () => (preview.querySelector('[aria-label="最近信号预览下一页"]') as HTMLButtonElement).click())
+  expect(preview.textContent).toContain('DEMO12')
+  expect(preview.textContent).not.toMatch(/DEMO0\b/)
+})
+
+it('explains original account types while retaining technical metadata separately', async () => {
+  vi.spyOn(api, 'pbcioQuantRuns').mockResolvedValue({ runs: [] })
+  vi.spyOn(api, 'pbcioQuantAccounts').mockResolvedValue({ formal_enabled: false, accounts: [{ id: 'original', name: '原跟踪账', strategies: ['V6', 'T5'], account_kind: 'legacy_engine_exercise', execution_policy: 'observe_only' }] })
+  await mount(<Tracking />, '/research/tracking')
+  const table = host.querySelector('table')!
+  expect(table.textContent).toContain('共享研究演练账')
+  expect(table.textContent).toContain('仅观察，不自动记账')
+  expect(table.textContent).toContain('V6、T5')
+  expect(table.textContent).not.toContain('legacy_engine_exercise')
+  expect(host.querySelector('details')?.textContent).toContain('legacy_engine_exercise')
 })
 
 function sourceFixture() {

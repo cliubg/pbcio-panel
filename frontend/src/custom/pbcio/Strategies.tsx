@@ -5,7 +5,7 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { DailyReminders } from './Reminders'
-import { Button, inputClass, LineChart, Metrics, Notice, PagedRecords, Records, ResearchHeader, Tabs, actionError, usePageContext, useSelection } from './ui'
+import { Button, inputClass, LineChart, Metrics, Notice, PagedRecords, Records, ResearchHeader, Tabs, actionError, formatNumber, usePageContext, useSelection } from './ui'
 import { researchLink } from './researchLinks'
 
 const Screener = lazy(() => import('@/pages/Screener').then(module => ({ default: module.Screener })))
@@ -13,6 +13,9 @@ const Monitor = lazy(() => import('@/custom/monitor/Page').then(module => ({ def
 const Paper = lazy(() => import('@/custom/paper/Page').then(module => ({ default: module.Paper })))
 const Signals = lazy(() => import('@/custom/signals/Page').then(module => ({ default: module.Signals })))
 const Lots = lazy(() => import('@/custom/lots/Page').then(module => ({ default: module.Lots })))
+
+const ACCOUNT_KINDS: Record<string, string> = { legacy_active_tracker: '原在用跟踪账', legacy_engine_exercise: '共享研究演练账', legacy_manual_positions: '原人工头寸账', legacy_research_curve: '原研究曲线', archived_display_cache: '历史页面缓存（非账户）' }
+const EXECUTION_POLICIES: Record<string, string> = { original_topk_drop_simulation: '原十股模拟换仓规则', observe_only: '仅观察，不自动记账', manual_mark_only: '人工头寸估值', legacy_cron_research: '旧定时研究输出', research_only: '仅研究回放', archive_only: '只读归档' }
 
 function DPMDecision({ runs }: { runs: ResearchRow[] }) {
   const query = useQuery({ queryKey: ['pbcio', 'dpmDecisions'], queryFn: api.pbcioQuantAcknowledgements, refetchInterval: 15000 })
@@ -58,7 +61,12 @@ function LegacyAccounts() {
   return <section className="space-y-3 rounded-lg border border-border p-4"><h2 className="font-medium">原在用台账与研究演练账户</h2>
     <p className="text-xs text-secondary">不同来源独立保留，不合并资金。研究曲线、旧页面缓存与实际已记账状态分开标识。正式接管 {query.data?.formal_enabled ? '已启用' : '尚未启用，当前只读验收'}。</p>
     <Notice error={query.error ?? detail.error} loading={query.isLoading} />
-    <Records rows={query.data?.accounts ?? []} columns={[['name', '来源名称'], ['strategies', '策略'], ['account_kind', '台账类型'], ['execution_policy', '原运行口径']]} onSelect={row => setSelected(String(row.id))} />
+    <Records rows={query.data?.accounts ?? []} columns={[['name', '来源名称'], ['strategies', '策略'], ['account_kind', '台账类型'], ['execution_policy', '原运行口径']]} onSelect={row => setSelected(String(row.id))} renderers={{
+      strategies: row => Array.isArray(row.strategies) ? row.strategies.join('、') || '—' : String(row.strategies || '—'),
+      account_kind: row => ACCOUNT_KINDS[String(row.account_kind)] || String(row.account_kind || '—'),
+      execution_policy: row => EXECUTION_POLICIES[String(row.execution_policy)] || String(row.execution_policy || '—'),
+    }} />
+    <details><summary className="cursor-pointer text-xs text-secondary">来源类型与原始运行参数</summary><Records rows={query.data?.accounts ?? []} columns={[['id', '来源编号'], ['account_kind', '原类型'], ['execution_policy', '原执行口径']]} /></details>
     {account && <><h3 className="font-medium">{String(account.name)}</h3>{(Array.isArray(account.assumptions) ? account.assumptions : []).map((text, index) => <p key={index} className="text-xs text-secondary">{String(text)}</p>)}
       {paper && <><Records rows={[paper]} columns={[['as_of', '源截止日'], ['cash', '源现金或推算值'], ['cash_basis', '现金依据'], ['equity', '含现金权益'], ['nav_basis', '原净值定义']]} /><QuantPaperView paper={paper} scope={selected} /></>}
       {Array.isArray(account.history_runs) && account.history_runs.map((row: ResearchRow) => <details key={String(row.run_id)}><summary className="cursor-pointer text-sm">{String(row.label)} · {String(row.rows)} 条原始历史</summary><QuantHistory id={String(row.run_id)} /></details>)}
@@ -143,6 +151,13 @@ export function Strategies() {
     onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioRoot }), onError: actionError,
   })
   const candidates = (Array.isArray(selected?.model_candidates) ? selected.model_candidates : []) as ResearchRow[]
+  const signalRows = (Array.isArray(selected?.latest_signals) ? selected.latest_signals : []).map(row => {
+    const symbol = String(row.symbol ?? row.code ?? row.ts_code ?? '')
+    return { ...row, instrument: row.name ? String(row.name) + (symbol ? ' · ' + symbol : '') : symbol || '未标识',
+      score_display: typeof row.score === 'number' ? formatNumber(row.score, 4) : row.score,
+      weight_pct: typeof row.weight === 'number' ? (row.weight * 100).toFixed(2) + '%' : row.weight,
+      date: row.date ?? row.signal_date }
+  })
   const [runId, setRunId] = useState('')
   return <>
     <ResearchHeader title="策略库" path="策略研究 / 策略库" context={{
@@ -168,8 +183,8 @@ export function Strategies() {
             <Button disabled={submit.isPending} onClick={() => submit.mutate('replay')}>历史回放</Button>
           </div>
           {submit.isSuccess && <p role="status" className="text-sm text-secondary">任务已提交，下面显示执行状态与实际结果。</p>}
-          <h3 className="font-medium">最近信号预览</h3><p className="text-xs text-secondary">此处展示最新信号摘要，完整列表从运行记录进入“完整历史信号、成交与净值查询”。</p>
-          <Records rows={Array.isArray(selected.latest_signals) ? selected.latest_signals : []} columns={[['name', '标的'], ['symbol', '代码'], ['score', '评分'], ['weight', '权重'], ['date', '信号日期']]} />
+          <p className="text-xs text-secondary">此处按页预览最新信号，完整来源记录从运行任务进入“完整历史信号、成交与净值查询”。{signalRows.some(row => !row.date) ? ' 源未提供逐条信号日的记录保留空值，不能把输入截止直接当信号日。' : ''}</p>
+          <PagedRecords key={id} title="最近信号预览" rows={signalRows} columns={[['instrument', '标的及代码'], ['score_display', '评分'], ['weight_pct', '权重'], ['date', '源报信号日']]} />
           {selected.paper && <QuantPaperView paper={selected.paper} scope={id} />}
           {id === 'DPM' && <DPMDecision runs={runs.data?.runs ?? []} />}
           <details className="space-y-3 rounded-md border border-border p-3"><summary className="cursor-pointer text-sm font-medium">持续更新与模型版本</summary>
