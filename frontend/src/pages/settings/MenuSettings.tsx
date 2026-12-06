@@ -11,6 +11,7 @@ import { toast } from '@/components/Toast'
 import { QK } from '@/lib/queryKeys'
 import { usePreferences } from '@/lib/useSharedQueries'
 import { getNavigationEntries, type NavigationEntry } from '@/lib/navigation'
+import { pbcioAvailable, pbcioNavigationEntries, pbcioNavLayout } from '@/lib/pbcioNavigation'
 import { canonicalNavId, dissolveNavGroup, moveNavPage, navPageIds, resolveNavLayout, type NavGroup, type NavLayout, type NavNode } from '@/lib/navLayout'
 import { cn } from '@/lib/cn'
 
@@ -77,7 +78,11 @@ export function SettingsMenuSettingsPanel() {
   const { data: prefs } = usePreferences()
   const menus = useQuery({ queryKey: QK.analysisMenus, queryFn: api.analysisMenus })
   const [removedNs, setRemovedNs] = useState<Set<string>>(new Set())
-  const entries = getNavigationEntries(menus.data?.items ?? []).filter(x => !x.extensionId || !removedNs.has(x.extensionId))
+  const registered = getNavigationEntries(menus.data?.items ?? []).filter(x => !x.extensionId || !removedNs.has(x.extensionId))
+  const researchNavigation = pbcioAvailable(registered)
+  const entries = pbcioNavigationEntries(registered).map(entry => ({ ...entry,
+    label: researchNavigation && entry.id === '/' ? '总览' : entry.label,
+  }))
   const entryMap = new Map(entries.map(x => [x.id, x]))
   const [draft, setDraft] = useState<NavLayout | null>(null)
   const [hiddenDraft, setHiddenDraft] = useState<string[] | null>(null)
@@ -85,7 +90,9 @@ export function SettingsMenuSettingsPanel() {
   const [newGroupId, setNewGroupId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  const layout = resolveNavLayout(draft ?? prefs?.nav_layout, entries, prefs?.nav_order)
+  const savedLayout = resolveNavLayout(draft ?? prefs?.nav_layout, entries, prefs?.nav_order)
+  const layout = researchNavigation && !draft && prefs?.ui_prefs?.pbcio_nav_v !== '1'
+    ? pbcioNavLayout(savedLayout, entries.map(entry => entry.id)) : savedLayout
   const hidden = hiddenDraft ?? (prefs?.nav_hidden ?? []).map(canonicalNavId).filter(id => id !== '/' && id !== '/settings')
   const dirty = draft !== null || hiddenDraft !== null
   const groups = layout.items.filter((x): x is NavGroup => x.type === 'group')
@@ -196,8 +203,8 @@ export function SettingsMenuSettingsPanel() {
     {error && <p role="alert" className="rounded-lg bg-danger/10 p-3 text-sm text-danger">{error}</p>}
     <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-border bg-base py-3">
       <span role="status" className="mr-auto text-xs text-muted">{!prefs || menus.isLoading ? '正在读取菜单…' : save.isPending ? '正在保存…' : dirty ? '有未保存的修改' : saved ? '布局已保存' : '修改后点击保存，侧栏立即更新'}</span>
-      <button type="button" disabled={busy} onClick={() => change({ v: 1, items: layout.items.flatMap<NavNode>(node => node.type === 'group' ? node.children : [node]) })}
-        className="rounded-lg px-3 py-2 text-xs text-secondary hover:bg-elevated disabled:opacity-40">恢复平铺</button>
+      <button type="button" disabled={busy} onClick={() => change(researchNavigation ? pbcioNavLayout(layout, entries.map(entry => entry.id)) : { v: 1, items: layout.items.flatMap<NavNode>(node => node.type === 'group' ? node.children : [node]) })}
+        className="rounded-lg px-3 py-2 text-xs text-secondary hover:bg-elevated disabled:opacity-40">{researchNavigation ? '恢复分层默认' : '恢复平铺'}</button>
       <button type="button" disabled={busy || !dirty} onClick={() => { setDraft(null); setHiddenDraft(null); setError('') }}
         className="rounded-lg border border-border px-3 py-2 text-xs text-secondary hover:bg-elevated disabled:opacity-40">撤销修改</button>
       <button type="button" disabled={busy || !dirty} onClick={() => save.mutate()} className="rounded-lg bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-40">保存布局</button>

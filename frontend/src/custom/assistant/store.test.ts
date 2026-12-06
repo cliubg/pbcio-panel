@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/uiPrefs', () => ({ hydrateUiPrefs: () => Promise.resolve(), setUiPref: vi.fn() }))
 
-let requests: Array<{ messages: Array<Record<string, unknown>> }>
+let requests: Array<{ messages: Array<Record<string, unknown>>; context?: Record<string, unknown> }>
 let replies: Array<Array<Record<string, unknown>>>
 
 beforeEach(() => {
@@ -21,6 +21,21 @@ beforeEach(() => {
   }))
 })
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it('retains the question selection and actual data generation after a page switch', async () => {
+  replies.push([{ type: 'research_snapshot', generation: 7 }, { type: 'delta', content: '完成' }, { type: 'done' }])
+  const store = await import('./store')
+  store.setPageContext({ page: '美股财报', symbol: 'AAPL.US', currency: 'USD', report_period: '2026-09-26', generation: 1 })
+  store.sendMessage('分析这个报告')
+  store.setPageContext({ page: '另一家公司', symbol: 'TSM.US', currency: 'TWD' })
+  await vi.waitFor(() => expect(store.activeSession()?.messages.some(m => m.role === 'assistant' && m.streaming)).toBe(false))
+  expect(requests[0].context).toMatchObject({ symbol: 'AAPL.US', currency: 'USD' })
+  const question = store.activeSession()?.messages.find(message => message.role === 'user')
+  expect(question?.role === 'user' && question.context).toMatchObject({ symbol: 'AAPL.US', currency: 'USD', generation: 7 })
+  replies.push([{ type: 'done' }]); store.retryLast()
+  await vi.waitFor(() => expect(requests).toHaveLength(2))
+  expect(requests[1].context).toMatchObject({ symbol: 'AAPL.US', currency: 'USD', generation: 7 })
+})
 
 it.each(['模型推理', ''])('preserves reasoning across tools, reload, and the next question (%s)', async reasoning => {
   replies.push([

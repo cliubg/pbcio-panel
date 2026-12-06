@@ -610,7 +610,7 @@ export function Data() {
       <div ref={topRef} />
       <PageHeader
         title="数据"
-        subtitle="本地数据画像 · 同步状态 · 历史记录"
+        subtitle="在用 A 股行情数据 · 同步状态 · 历史记录"
         right={
           <div className="flex items-center gap-3">
             <button
@@ -679,7 +679,7 @@ export function Data() {
               </button>
               <div className="w-px h-4 bg-border" />
               <Link
-                to="/settings?tab=data-sources&highlight=data-sources"
+                to="/settings?tab=data-sources&source_view=market&highlight=data-sources"
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-btn text-secondary hover:text-accent hover:bg-accent/8 text-xs transition-colors duration-150"
                 title="切换数据源"
               >
@@ -700,6 +700,7 @@ export function Data() {
       />
 
       <div className="mx-auto px-8 py-6 space-y-6 max-w-6xl">
+        <section className="space-y-2 rounded-card border border-border p-4"><h2 className="font-medium">跨市场研究数据与更新安排</h2><p className="text-sm text-secondary">本页同步在用行情和指标。美股、三地指数、债券、汇率商品及公募研究的来源、主源切换与自动更新，在同一套数据源管理中维护。</p><div className="flex flex-wrap gap-4 text-sm"><Link className="text-accent underline" to="/settings?tab=data-sources&source_view=overview">查看全部数据链路与频率 ↗</Link><Link className="text-accent underline" to="/settings?tab=data-sources&source_view=config">配置来源与试拉 ↗</Link><Link className="text-accent underline" to="/research/tasks">查看研究更新任务与补数 ↗</Link></div></section>
         {/* 无 Key 提示 —— 非阻断: 历史日K走免费通道, 实时等能力取决于所选数据源 */}
         {isNoKey && (
           <div className="flex items-center gap-2 rounded-card border border-border bg-elevated/40 px-3 py-2 text-xs">

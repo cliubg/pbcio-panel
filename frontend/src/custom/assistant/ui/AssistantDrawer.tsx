@@ -10,7 +10,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowDown,
   Bot,
@@ -52,8 +51,8 @@ import {
   useAssistantStore,
 } from '../store'
 import { AssistantMessageView } from './messages'
+import { useResearchContext } from '@/lib/researchContext'
 
-const EASE_SMOOTH: [number, number, number, number] = [0.16, 1, 0.3, 1]
 
 const WIDTH_STORAGE_KEY = 'assistant.width.v1'
 const DEFAULT_WIDTH = 720
@@ -95,12 +94,12 @@ export function AssistantDrawer() {
   const maskEnabled = prefs?.assistant_mask_enabled ?? true
 
   return createPortal(
-    <AnimatePresence>
+    <>
       {open && maskEnabled && <DrawerBackdrop key="assistant-backdrop" />}
       {open && (
         <DrawerPanel key="assistant-drawer" sending={sending} messages={messages} />
       )}
-    </AnimatePresence>,
+    </>,
     // #root (缩放层): 抽屉随界面缩放, 且与 Modal 同层叠上下文保持 z 序设计。
     document.getElementById('root') ?? document.body,
   )
@@ -112,11 +111,7 @@ type DrawerMessages = ReturnType<typeof useAssistantStore>['sessions'][number]['
  *  与抽屉同 portal (随界面缩放), z 序低于抽屉一级 (z-[59] < z-[60])。 */
 function DrawerBackdrop() {
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.26, ease: EASE_SMOOTH }}
+    <div
       onClick={closeAssistant}
       className="fixed inset-0 z-[59] bg-black/40 backdrop-blur-sm"
       aria-hidden="true"
@@ -132,6 +127,7 @@ function DrawerPanel({
   messages: DrawerMessages
 }) {
   const { sessions, activeId } = useAssistantStore()
+  const researchContext = useResearchContext()
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [suggests, setSuggests] = useState<QuickSuggest[]>([])
   const [width, setWidth] = useState(() => clampWidth(loadWidth()))
@@ -172,12 +168,8 @@ function DrawerPanel({
   }
 
   return (
-    <motion.aside
+    <aside
       ref={panelRef}
-      initial={{ x: 32, opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      exit={{ x: 32, opacity: 0 }}
-      transition={{ duration: 0.26, ease: EASE_SMOOTH }}
       style={{ right: 0, width }}
       className={cn(
         'fixed inset-y-0 z-[60] flex min-w-0 flex-col border-l border-border',
@@ -187,6 +179,14 @@ function DrawerPanel({
       aria-label="AI 助手"
     >
       <DrawerHeader status={status} sessions={sessions} activeId={activeId} sending={sending} />
+      {researchContext && <div className="border-b border-border px-5 py-2 text-xs text-secondary" aria-label="助手当前研究上下文">
+        <div>{researchContext.page}</div>
+        <div className="mt-1 break-words">
+          {[researchContext.market, researchContext.symbol, researchContext.report_period, researchContext.currency,
+            researchContext.start_date && researchContext.end_date ? researchContext.start_date + ' 至 ' + researchContext.end_date : '',
+            researchContext.symbols?.join('、')].filter(Boolean).join(' · ')}
+        </div>
+      </div>}
       <MessageList messages={messages} sending={sending} status={status} suggests={suggests} />
       <InputArea sending={sending} blocked={status ? !status.supports_tools : false} />
 
@@ -204,7 +204,7 @@ function DrawerPanel({
       >
         <span className="absolute left-1/2 top-1/2 h-10 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/50 opacity-0 transition-opacity duration-150 ease-smooth group-hover/handle:opacity-100" />
       </div>
-    </motion.aside>
+    </aside>
   )
 }
 
@@ -541,22 +541,18 @@ function MessageList({
           ))
         )}
       </div>
-      <AnimatePresence>
+      <>
         {showJump && (
-          <motion.button
+          <button
             type="button"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 4 }}
-            transition={{ duration: 0.15, ease: EASE_SMOOTH }}
             onClick={jumpToBottom}
             className="absolute bottom-3 left-1/2 flex h-7 w-7 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-elevated text-secondary shadow-md transition-colors duration-150 ease-smooth hover:text-foreground"
             title="回到底部"
           >
             <ArrowDown className="h-3.5 w-3.5" />
-          </motion.button>
+          </button>
         )}
-      </AnimatePresence>
+      </>
     </div>
   )
 }

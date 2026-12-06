@@ -4,6 +4,8 @@
 
 ## 使用工作台
 
+PBCIO 定制分支的分层导航、跨市场研究、数据维护和本机策略接入见 [PBCIO 研究工作台](./pbcio-workbench.md)。定制版本由 `PBCIO_VERSION` 标识，上游基线为 TSP 0.4.3。
+
 | 要完成的任务 | 文档 |
 | :--- | :--- |
 | 首次部署、升级、保留原数据 | [0.4.3 版本说明](./release-v0.4.3.md) · [部署指南](./deployment.md) · [访问密码](./deploy-password.md) · [环境和数据配置](./configuration.md) |

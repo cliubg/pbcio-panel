@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense } from 
 import { createPortal } from 'react-dom'
 import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { motion } from 'framer-motion'
 import { useQuoteStream, useQuoteStreamStatus } from '@/lib/useQuoteStream'
 import { ToastContainer, toast } from '@/components/Toast'
 import { AlertToastContainer } from '@/components/AlertToast'
@@ -32,6 +31,7 @@ import { setKlineBatchLimits } from '@/lib/klineBatchLimits'
 import { seedHiddenForNewUser } from '@/lib/navOrder'
 import { navPageIds, resolveNavLayout, visibleNavLayout, type NavGroup } from '@/lib/navLayout'
 import { getNavigationEntries, type NavigationEntry } from '@/lib/navigation'
+import { pbcioAvailable, pbcioNavigationEntries, pbcioNavLayout, pbcioNavPath } from '@/lib/pbcioNavigation'
 import { NavFolder } from './navigation/NavFolder'
 import {
   Activity,
@@ -243,7 +243,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
       <Link
         ref={linkRef}
         to="/settings?tab=data-sources"
-        aria-label={`数据源能力 ${count}${hasCapabilities ? ' 可用' : ''}，前往数据源配置`}
+        aria-label={`在用 A 股行情能力 ${count}${hasCapabilities ? ' 可用' : ''}，前往统一数据源与同步管理`}
         onMouseEnter={openPop}
         onMouseLeave={closePop}
         onFocus={openPop}
@@ -258,7 +258,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
             {caps.map(c => <span key={c.id} className={`h-1.5 w-1.5 rounded-sm ${capSquareCls(c)}`} />)}
           </span>
         )}
-        <span className={cn('tsp-sidebar-status-value shrink-0', !hasCapabilities && 'ml-auto', countCls)}>{count}</span>
+        <span className={cn('tsp-sidebar-status-value shrink-0', !hasCapabilities && 'ml-auto', countCls)}>行情 {count}</span>
       </Link>
       {preview && popPos && createPortal(
         <div
@@ -272,7 +272,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
             <div className="mb-2 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <DatabaseZap className="h-3.5 w-3.5 text-accent" />
-                数据源能力
+                在用 A 股行情能力
               </span>
               <span className={`text-[11px] font-semibold ${countCls}`}>
                 {hasCapabilities ? `${count} 可用` : count}
@@ -376,9 +376,17 @@ export function Layout() {
   // 自选二级菜单展开状态 — 默认当前在自选页时展开
   const [watchlistNavExpanded, setWatchlistNavExpanded] = useState(location.pathname === '/watchlist')
 
-  const allNav = getNavigationEntries(analysisMenus?.items ?? [])
+  const registeredNav = getNavigationEntries(analysisMenus?.items ?? [])
+  const researchNavigation = pbcioAvailable(registeredNav)
+  const runtime = useQuery({ queryKey: ['pbcio', 'runtime'], queryFn: () => api.pbcioRuntime(), enabled: researchNavigation, staleTime: 60000, retry: false })
+  const allNav = pbcioNavigationEntries(registeredNav).map(item => ({
+    ...item,
+    label: !researchNavigation ? item.label : item.id === '/' ? '总览' : item.id === '/factors' ? '因子研究' : item.id === '/backtest' ? '回测验证' : item.label,
+  }))
   const navById = new Map(allNav.map(item => [item.id, item]))
-  const layout = resolveNavLayout(prefs?.nav_layout, allNav, prefs?.nav_order)
+  const savedLayout = resolveNavLayout(prefs?.nav_layout, allNav, prefs?.nav_order)
+  const layout = researchNavigation && prefs?.ui_prefs?.pbcio_nav_v !== '1'
+    ? pbcioNavLayout(savedLayout, allNav.map(item => item.id)) : savedLayout
   const visibleLayout = visibleNavLayout(layout, allNav, prefs?.nav_hidden ?? [])
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>(() => {
     try {
@@ -390,12 +398,14 @@ export function Layout() {
   const groupEdited = useRef(false)
   const groupRestored = useRef(false)
   const [railGroupId, setRailGroupId] = useState<string | null>(null)
+  const activeNavPath = researchNavigation ? pbcioNavPath(location.pathname, location.search) : location.pathname
   const activeGroupId = visibleLayout.items.find(node => node.type === 'group' && node.children.some(page =>
-    location.pathname === page.id || (page.id !== '/' && location.pathname.startsWith(`${page.id}/`))))?.id
+    activeNavPath === page.id || (page.id !== '/' && activeNavPath.startsWith(`${page.id}/`))))?.id
+  const activeNavigationKey = researchNavigation ? location.pathname : location.pathname + location.search
   useEffect(() => {
     setRailGroupId(null)
-    if (activeGroupId) setGroupOpen(previous => ({ ...previous, [activeGroupId]: true }))
-  }, [location.pathname, location.search, activeGroupId])
+    if (activeGroupId) setGroupOpen(previous => researchNavigation ? { [activeGroupId]: true } : { ...previous, [activeGroupId]: true })
+  }, [activeNavigationKey, activeGroupId, researchNavigation])
   const savedGroupOpen = prefs?.ui_prefs?.nav_groups
   useEffect(() => {
     if (groupRestored.current || groupEdited.current || typeof savedGroupOpen !== 'string') return
@@ -411,7 +421,7 @@ export function Layout() {
   const isGroupOpen = (group: NavGroup) => groupOpen[group.id] ?? group.id === activeGroupId
   const toggleGroup = (group: NavGroup) => {
     groupEdited.current = true
-    const next = { ...groupOpen, [group.id]: !isGroupOpen(group) }
+    const next = researchNavigation ? { [group.id]: !isGroupOpen(group) } : { ...groupOpen, [group.id]: !isGroupOpen(group) }
     setGroupOpen(next)
     setUiPref('tf-nav-groups', JSON.stringify(next))
   }
@@ -711,6 +721,7 @@ export function Layout() {
         ) : (
           <NavLink
             to={to}
+            data-active={researchNavigation ? activeNavPath === entry.id : undefined}
             aria-label={itemRail ? label : undefined}
             title={arch === 'ext' ? `${label}（扩展页面）` : label}
             data-rail={itemRail}
@@ -723,7 +734,7 @@ export function Layout() {
                   <>
                     <span className="tsp-nav-label">{label}</span>
                     {to === '/monitor' && <MonitorBadge active={isActive} />}
-                    {arch === 'ext' && <span className="tsp-nav-tag tsp-sidebar-note font-mono" aria-hidden="true">EXT</span>}
+                    {arch === 'ext' && entry.extensionId !== 'pbcio.research' && <span className="tsp-nav-tag tsp-sidebar-note font-mono" aria-hidden="true">EXT</span>}
                     {badge && <span className="tsp-nav-tag tsp-sidebar-warning">{badge}</span>}
                     {to === '/data' && isDataSyncing && (
                       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" aria-label="数据同步中" />
@@ -809,7 +820,7 @@ export function Layout() {
           <div className="tsp-sidebar-brand">
             <Logo size={24} />
           </div>
-          {!railMode && <span className="tsp-sidebar-name">Tick Stock Panel</span>}
+          {!railMode && <span className="tsp-sidebar-name">PBCIO</span>}
           {isDesktop ? (
             <button
               type="button"
@@ -1002,8 +1013,8 @@ export function Layout() {
                   />
                   {!railMode && <span className="whitespace-nowrap">设置</span>}
                   {!railMode && version && (
-                    <span className="tsp-sidebar-note ml-auto min-w-0 select-none truncate font-mono text-[10px]" title={version}>
-                      {version}
+                    <span className="tsp-sidebar-note ml-auto min-w-0 select-none truncate font-mono text-[10px]" title={researchNavigation ? 'PBCIO ' + (runtime.data?.product_version || '') + ' · TSP 基线 ' + version : version}>
+                      {researchNavigation && runtime.data ? runtime.data.product_version : version}
                     </span>
                   )}
                   {railMode && availableUpdate && (
@@ -1029,10 +1040,7 @@ export function Layout() {
       </aside>
 
 
-      <motion.main
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+      <main
         className="h-full overflow-auto scrollbar-gutter-stable"
         {...(drawerVisible ? { inert: '' } : {})}
       >
@@ -1056,7 +1064,7 @@ export function Layout() {
         >
           <Outlet />
         </Suspense>
-      </motion.main>
+      </main>
       <ToastContainer />
       <AlertToastContainer />
       <AiAnalysisHost />

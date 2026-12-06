@@ -18,14 +18,18 @@ import {
 import { MarkdownRenderer } from '@/components/financials/MarkdownRenderer'
 import { cn } from '@/lib/cn'
 import type { ChatMessage, ToolCallRecord } from '../store'
+import type { AssistantContext } from '../client'
 import { decideAction } from '../store'
 import { DailyChartCard } from './DailyChartCard'
 
-export const UserBubble = memo(function UserBubble({ content }: { content: string }) {
+export const UserBubble = memo(function UserBubble({ content, context }: { content: string; context?: AssistantContext }) {
   return (
     <div className="flex justify-end">
       <div className="max-w-[85%] rounded-card bg-elevated px-3 py-2 text-sm leading-relaxed text-foreground">
         {content}
+        {context?.page && <div className="mt-2 border-t border-border/60 pt-1 text-[10px] text-secondary" aria-label="此问题的研究上下文">
+          {[context.page, context.market, context.symbol, context.report_period, context.currency, context.generation !== undefined ? '数据版本 ' + context.generation : ''].filter(Boolean).join(' · ')}
+        </div>}
       </div>
     </div>
   )
@@ -342,7 +346,7 @@ export const NoticeMessage = memo(function NoticeMessage({
 export function AssistantMessageView({ message, onRetry }: { message: ChatMessage; onRetry?: () => void }) {
   switch (message.role) {
     case 'user':
-      return <UserBubble content={message.content} />
+      return <UserBubble content={message.content} context={message.context} />
     case 'assistant':
       return <AssistantMessage content={message.content} streaming={message.streaming} />
     case 'footprint':

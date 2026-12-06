@@ -18,9 +18,8 @@ const Screener = lazy(() => import('./pages/Screener').then(m => ({ default: m.S
 const Backtest = lazy(() => import('./pages/Backtest').then(m => ({ default: m.Backtest })))
 const Factors = lazy(() => import('./pages/Factors').then(m => ({ default: m.Factors })))
 const Data = lazy(() => import('./pages/Data').then(m => ({ default: m.Data })))
-const Dashboard = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })))
+const Dashboard = lazy(() => import('./custom/pbcio/Strategies').then(m => ({ default: m.Overview })))
 const AnalysisDetail = lazy(() => import('./pages/AnalysisDetail').then(m => ({ default: m.AnalysisDetail })))
-const Indices = lazy(() => import('./pages/Indices').then(m => ({ default: m.Indices })))
 const Branding = lazy(() => import('./pages/Branding').then(m => ({ default: m.Branding })))
 const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })))
 const Dev = lazy(() => import('./pages/Dev').then(m => ({ default: m.Dev })))
@@ -101,6 +100,15 @@ function RouteFallback() {
   )
 }
 
+function ResearchIndexRedirect() {
+  const [params] = useSearchParams()
+  const next = new URLSearchParams(params)
+  next.set('tab', 'index')
+  const symbol = next.get('symbol') || ''
+  if (!next.has('market')) next.set('market', symbol.endsWith('.US') ? 'US' : symbol.endsWith('.HK') ? 'HK' : 'CN')
+  return <Navigate replace to={'/research/stocks?' + next} />
+}
+
 export const router = createBrowserRouter([
   {
     path: '/onboarding',
@@ -136,7 +144,7 @@ export const router = createBrowserRouter([
       { path: 'factors', element: <Factors /> },
       { path: 'mining', element: <MiningRedirect /> },
       { path: 'data', element: <Data /> },
-      { path: 'indices', element: <Indices /> },
+      { path: 'indices', element: <ResearchIndexRedirect /> },
       { path: 'branding', element: <Branding /> },
       { path: 'settings', element: <Settings /> },
       // 隐藏路由：开发者工具（不暴露在菜单，仅供调试）

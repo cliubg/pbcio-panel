@@ -29,6 +29,20 @@ export const EXT_DATA_QUERY_PREFIXES = new Set([
 const screenerCachedPrefix = ['screener-cached'] as const
 
 export const QK = {
+  pbcioRoot: ['pbcio'] as const,
+  pbcioCatalog: (params: Record<string, string | number>) => ['pbcio', 'catalog', params] as const,
+  pbcioObservations: (dataset: string, params: Record<string, string | number>) => ['pbcio', 'observations', dataset, params] as const,
+  pbcioSources: ['pbcio', 'sources'] as const,
+  pbcioCoverage: ['pbcio', 'coverage'] as const,
+  pbcioJobs: ['pbcio', 'jobs'] as const,
+  pbcioJob: (id: string) => ['pbcio', 'job', id] as const,
+  pbcioFavorites: ['pbcio', 'favorites'] as const,
+  pbcioQuant: ['pbcio', 'quant'] as const,
+  pbcioQuantRuns: ['pbcio', 'quant-runs'] as const,
+  pbcioSpread: (params: Record<string, string | number>) => ['pbcio', 'spread', params] as const,
+  pbcioBasis: (params: Record<string, string>) => ['pbcio', 'basis', params] as const,
+  pbcioTechnical: (symbol: string, start: string, end: string) => ['pbcio', 'technical', symbol, start, end] as const,
+  pbcioFinancialMetrics: (symbol: string, period: string, currency: string, accession = '', periodStart = '') => ['pbcio', 'financial-metrics', symbol, period, currency, accession, periodStart] as const,
   engineJobsRoot: ['engine-jobs'] as const,
   engineInputs: ['engine-jobs', 'inputs'] as const,
   enginePriceViews: ['engine-jobs', 'price-views'] as const,

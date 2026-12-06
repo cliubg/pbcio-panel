@@ -41,7 +41,7 @@ export interface ToolCallRecord {
 }
 
 export type ChatMessage =
-  | { id: string; role: 'user'; content: string; ts: number }
+  | { id: string; role: 'user'; content: string; ts: number; context?: AssistantContext }
   | { id: string; role: 'assistant'; content: string; ts: number; streaming: boolean; reasoningContent?: string; reasoningContext?: string }
   | { id: string; role: 'footprint'; calls: ToolCallRecord[]; ts: number }
   | { id: string; role: 'error'; kind: string; message: string; hint?: string; ts: number }
@@ -245,6 +245,7 @@ function buildHistory(messages: ChatMessage[]): ChatHistoryMessage[] {
  * 那个位置), 而不是整回合一张累积卡固定堆在正文上方。
  */
 interface TurnCursor {
+  userId: string
   footprintId: string
   assistantId: string
   /** 发起生成的会话: append 型流事件 (error/notice) 必须钉在它上面, 防止
@@ -255,10 +256,12 @@ interface TurnCursor {
 /** 一轮生成的完整编排: 建占位 → 流事件落库 → 终态收敛。 */
 async function runGeneration() {
   const history = buildHistory(activeMessages())
+  const question = [...activeMessages()].reverse().find((message): message is Extract<ChatMessage, { role: 'user' }> => message.role === 'user')
+  const questionContext = JSON.parse(JSON.stringify(question?.context ?? pageContext)) as AssistantContext
   // 生成的终态 (中断提示/流式收敛) 必须落在发起会话: 中途切换或删除会话时
   // activeId 已变, 若按 activeId 追加会把"已中断"写进无关的新会话。
   const generationSessionId = state.activeId
-  const cursor: TurnCursor = { footprintId: uid(), assistantId: uid(), sessionId: generationSessionId }
+  const cursor: TurnCursor = { footprintId: uid(), assistantId: uid(), sessionId: generationSessionId, userId: question?.id || '' }
   appendMessage({ id: cursor.footprintId, role: 'footprint', calls: [], ts: Date.now() })
   appendMessage({ id: cursor.assistantId, role: 'assistant', content: '', ts: Date.now(), streaming: true })
   setState({ sending: true })
@@ -266,7 +269,7 @@ async function runGeneration() {
   abortController = new AbortController()
   try {
     for await (const event of assistantChatStream(
-      { messages: history, context: pageContext },
+      { messages: history, context: questionContext },
       abortController.signal,
     )) {
       applyEvent(event, cursor)
@@ -320,6 +323,9 @@ function rotateTurn(cursor: TurnCursor) {
 
 function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
   switch (event.type) {
+    case 'research_snapshot':
+      patchSessionById(cursor.sessionId, session => ({ ...session, messages: session.messages.map(message => message.id === cursor.userId && message.role === 'user' ? { ...message, context: { ...message.context, generation: event.generation } } : message) }))
+      break
     case 'assistant_context':
       // Provider state belongs to the completed text segment, before a tool
       // rotates it. It is persisted for follow-ups and never rendered as text.
@@ -450,7 +456,7 @@ export function sendMessage(textRaw: string) {
   if (!session.messages.length) {
     patchActiveSession(s => ({ ...s, title: text.slice(0, 16) }))
   }
-  appendMessage({ id: uid(), role: 'user', content: text, ts: Date.now() })
+  appendMessage({ id: uid(), role: 'user', content: text, ts: Date.now(), context: JSON.parse(JSON.stringify(pageContext)) as AssistantContext })
   void runGeneration()
 }
 

@@ -42,6 +42,7 @@ export type AssistantChart =
     }
 
 export type AssistantEvent =
+  | { type: 'research_snapshot'; generation: number }
   | { type: 'notice'; message: string }
   | { type: 'tool_call'; call_id: string; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; call_id: string; name: string; ok: boolean; summary: string; elapsed_ms: number; charts?: AssistantChart[] }
@@ -63,6 +64,17 @@ export interface ChatHistoryMessage {
 export interface AssistantContext {
   page?: string
   symbol?: string
+  domain?: string
+  market?: string
+  asset_type?: string
+  symbols?: string[]
+  start_date?: string
+  end_date?: string
+  report_period?: string
+  currency?: string
+  dataset?: string
+  filters?: Record<string, string | number | boolean>
+  generation?: number
 }
 
 async function requestJson<T>(path: string): Promise<T> {

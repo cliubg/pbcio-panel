@@ -22,7 +22,7 @@ function Versions() { useDataVersions(); return null }
 async function tick() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) }) }
 
 it('independent windows refresh only changed datasets, including when quote polling is off', async () => {
-  let versions = { daily: 'server:1', minute: 'server:1' }
+  let versions = { daily: 'server:1', minute: 'server:1', research: '1:route-a' }
   vi.mocked(api.dataVersions).mockImplementation(async () => ({ versions }))
   for (let i = 0; i < 2; i++) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -37,6 +37,7 @@ it('independent windows refresh only changed datasets, including when quote poll
     client.setQueryData(['minute-batch'], { data: {} })
     client.setQueryData(['watchlist-enriched', ''], { rows: [] })
     client.setQueryData(['financials'], {})
+    client.setQueryData(['pbcio', 'observations', 'daily'], { rows: [] })
   }
   versions = { ...versions, minute: 'server:2' }
   await act(async () => { await Promise.all(clients.map(client => client.invalidateQueries({ queryKey: QK.dataVersions }))) })
@@ -50,4 +51,8 @@ it('independent windows refresh only changed datasets, including when quote poll
   await act(async () => { await Promise.all(clients.map(client => client.invalidateQueries({ queryKey: QK.dataVersions }))) })
   await tick()
   expect(clients.every(client => client.getQueryState(['watchlist-enriched', ''])?.isInvalidated)).toBe(true)
+  versions = { ...versions, research: '1:route-b' }
+  await act(async () => { await Promise.all(clients.map(client => client.invalidateQueries({ queryKey: QK.dataVersions }))) })
+  await tick()
+  expect(clients.every(client => client.getQueryState(['pbcio', 'observations', 'daily'])?.isInvalidated)).toBe(true)
 })

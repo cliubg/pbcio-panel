@@ -99,6 +99,14 @@ async function mountGrouped(path = '/watchlist') {
   </QueryClientProvider></MemoryRouter>))
 }
 
+it('keeps the main content visible before any animation frame runs', async () => {
+  await mountGrouped()
+  const main = host.querySelector('main')!
+  expect(main).not.toBeNull()
+  expect(main.style.opacity).not.toBe('0')
+  expect(main.style.transform).toBe('')
+})
+
 it.each([false, true])('migrates old information fields and their default layout only if no server layout exists (saved=%s)', async serverSaved => {
   const ext: ColumnConfig = {
     id: 'ext:sector:theme', label: '题材', visible: true, standalone: true,

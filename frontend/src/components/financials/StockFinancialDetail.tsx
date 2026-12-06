@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { setResearchContext } from '@/lib/researchContext'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CalendarDays, TrendingUp, FileText, Wallet, Activity, Sparkles, AlertTriangle, Loader2, ChartPie } from 'lucide-react'
 import {
@@ -173,6 +174,14 @@ export function StockFinancialDetail({ symbol, name }: Props) {
 
   // 头部报告期信息取最新一期(优先用当前 tab,兜底用 metrics)
   const latestPeriod = rows[0]?.period_end ?? metrics.data?.data?.[0]?.period_end ?? null
+  useEffect(() => {
+    setResearchContext({
+      route: window.location.pathname, page: '资产研究 / 股票 / 财务报表',
+      domain: '资产研究', asset_type: 'stock', market: 'CN', symbol,
+      report_period: String(latestPeriod ?? ''), dataset: 'financials', filters: { statement: tab },
+    })
+    return () => setResearchContext(null)
+  }, [symbol, latestPeriod, tab])
   const latestAnnounce = rows[0]?.announce_date ?? metrics.data?.data?.[0]?.announce_date ?? null
 
   return (

@@ -3,6 +3,10 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { api } from '@/lib/api'
+import { getFrontendExtensionNavigation } from '@/extensions/registry'
+import { pbcioAvailable } from '@/lib/pbcioNavigation'
 import { ScrollText, ExternalLink, CheckCircle2, Download, RefreshCw, Sparkles, Scale, Heart, Rocket, X } from 'lucide-react'
 import { useVersion } from '@/lib/useSharedQueries'
 import { useUpdateCheck } from '@/lib/updateCheck'
@@ -12,6 +16,8 @@ import { PROJECT_LICENSE_NAME, PROJECT_REPO_URL } from '@/data/ossLicenses'
 
 export function SettingsAboutPanel() {
   const { data: versionData } = useVersion()
+  const isPBCIO = pbcioAvailable(getFrontendExtensionNavigation())
+  const runtime = useQuery({ queryKey: ['pbcio', 'runtime'], queryFn: api.pbcioRuntime, enabled: isPBCIO, retry: false })
   const [licenseOpen, setLicenseOpen] = useState(false)
   const [qrZoom, setQrZoom] = useState<{ src: string; alt: string; caption: string } | null>(null)
 
@@ -37,6 +43,12 @@ export function SettingsAboutPanel() {
 
   return (
     <div className="pb-8 flex flex-col gap-6">
+      {isPBCIO && <section className="space-y-3 rounded-card border border-border bg-surface p-5">
+        <h3 className="text-sm font-medium">PBCIO {runtime.data?.product_version || '版本读取中'}</h3>
+        <p className="text-xs text-secondary">基于 TSP {runtime.data?.upstream_version || '0.4.3'}。桌面窗口与浏览器连接当前同一后台，共用数据源、自选和策略记录。</p>
+        <a className="text-xs text-accent underline" href={window.location.origin} target="_blank" rel="noreferrer">在浏览器打开同一系统 ↗</a>
+        <p className="text-xs text-muted break-all">构建 {runtime.data?.build_id?.slice(0, 16) || '—'} · 后台 {runtime.data?.pid || '—'}</p>
+      </section>}
       {/* ===== 版权 ===== */}
       <section className="rounded-card border border-border bg-surface p-5">
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -112,8 +124,8 @@ export function SettingsAboutPanel() {
 
         <div className="flex items-center justify-between gap-4 py-2">
           <div className="min-w-0">
-            <div className="text-sm text-foreground">当前版本</div>
-            <div className="text-[11px] text-muted truncate">已安装的应用版本</div>
+            <div className="text-sm text-foreground">{isPBCIO ? 'TSP 基线版本' : '当前版本'}</div>
+            <div className="text-[11px] text-muted truncate">{isPBCIO ? '定制版本见上方 PBCIO 构建记录' : '已安装的应用版本'}</div>
           </div>
           <span className="font-mono text-xs text-secondary shrink-0">
             {versionData?.version ?? '—'}

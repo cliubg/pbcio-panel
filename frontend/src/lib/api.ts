@@ -2854,6 +2854,80 @@ export interface LabReport {
 
 // ===== API surface =====
 export const api = {
+  pbcioCatalog: (params: Record<string, string | number> = {}) =>
+    request<{ items: import('./pbcioTypes').ResearchEntity[]; total: number; categories?: string[]; exchanges?: string[] }>(
+      '/api/custom/pbcio/catalog?' + new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
+    ),
+  pbcioObservations: (dataset: string, params: Record<string, string | number> = {}) =>
+    request<import('./pbcioTypes').ResearchObservations>(
+      '/api/custom/pbcio/observations/' + encodeURIComponent(dataset) + '?' +
+      new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
+    ),
+  pbcioSources: () => request<{
+    sources: import('./pbcioTypes').ResearchSource[]; routes: Record<string, string>; schedules: Record<string, unknown>[]; generation: number
+  }>('/api/custom/pbcio/sources'),
+  pbcioSaveSource: (name: string, config: Record<string, unknown>, enabled: boolean) =>
+    request('/api/custom/pbcio/sources/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ config, enabled }) }),
+  pbcioCoverage: () => request<{ datasets: import('./pbcioTypes').ResearchCoverage[]; generation: number }>('/api/custom/pbcio/coverage'),
+  pbcioRuntime: () => request<{ product_version: string; upstream_version: string; build_id: string; pid: number; data_root_id: string }>('/api/custom/pbcio/runtime', { quiet: true }),
+  pbcioSync: (source: string, dataset: string, params: Record<string, unknown>, priority = 1) =>
+    request<{ job?: import('./pbcioTypes').ResearchJob; jobs?: import('./pbcioTypes').ResearchJob[]; symbols?: number }>(
+      '/api/custom/pbcio/sync', { method: 'POST', body: JSON.stringify({ source, dataset, params, priority }) },
+    ),
+  pbcioJobs: () => request<{ jobs: import('./pbcioTypes').ResearchJob[] }>('/api/custom/pbcio/jobs'),
+  pbcioJob: (id: string) => request<{ job: import('./pbcioTypes').ResearchJob }>('/api/custom/pbcio/jobs/' + encodeURIComponent(id)),
+  pbcioRetry: (id: string) => request<{ job: import('./pbcioTypes').ResearchJob }>('/api/custom/pbcio/jobs/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
+  pbcioSchedules: (schedules: Record<string, unknown>[]) =>
+    request('/api/custom/pbcio/schedules', { method: 'PUT', body: JSON.stringify({ schedules }) }),
+  pbcioRoutes: (routes: Record<string, string>) =>
+    request('/api/custom/pbcio/routes', { method: 'PUT', body: JSON.stringify({ routes }) }),
+  pbcioRoutePreview: (body: Record<string, unknown>) => request<import('./pbcioTypes').RoutePreview>('/api/custom/pbcio/routes/preview', { method: 'POST', body: JSON.stringify(body) }),
+  pbcioRouteApply: (body: Record<string, unknown>) => request<{ saved: boolean; event: import('./pbcioTypes').ResearchRow }>('/api/custom/pbcio/routes/apply', { method: 'POST', body: JSON.stringify(body) }),
+  pbcioRouteEvents: () => request<{ events: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio/routes/events'),
+  pbcioRouteRollback: (event_id: string) => request('/api/custom/pbcio/routes/rollback', { method: 'POST', body: JSON.stringify({ event_id }) }),
+  pbcioCompare: (symbols: string[], start_date: string, end_date: string, dataset: 'daily' | 'series' = 'daily') =>
+    request<{ series: { symbol: string; points: { date: string; value: number }[]; price_basis?: string; currency?: string }[]; reason?: string; warnings?: string[] }>(
+      '/api/custom/pbcio/compare', { method: 'POST', body: JSON.stringify({ symbols, start_date, end_date, dataset }) },
+    ),
+  pbcioSpread: (params: Record<string, string | number>) =>
+    request<{ rows: import('./pbcioTypes').ResearchRow[] }>(
+      '/api/custom/pbcio/credit-spread?' +
+      new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
+    ),
+  pbcioBasis: (params: Record<string, string>) =>
+    request<{ rows: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio/futures-basis?' + new URLSearchParams(params)),
+  pbcioFuturesMatrix: (product: string, as_of: string) => request<{ rows: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio/futures-matrix?' + new URLSearchParams({ product, as_of })),
+  pbcioFavorites: () => request<{ symbols: string[] }>('/api/custom/pbcio/favorites'),
+  pbcioFavorite: (symbol: string, enabled: boolean) =>
+    request('/api/custom/pbcio/favorites', { method: 'POST', body: JSON.stringify({ symbol, enabled }) }),
+  pbcioReminders: () => request<{ reminders: import('./pbcioTypes').ResearchRow[]; events: import('./pbcioTypes').ResearchRow[]; health: import('./pbcioTypes').ResearchRow }>('/api/custom/pbcio/reminders'),
+  pbcioSaveReminder: (body: Record<string, unknown>) => request('/api/custom/pbcio/reminders', { method: 'POST', body: JSON.stringify(body) }),
+  pbcioQuant: () => request<{ strategies: import('./pbcioTypes').QuantStrategy[] }>('/api/custom/pbcio-quant/strategies'),
+  pbcioQuantRuns: () => request<{ runs: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio-quant/runs'),
+  pbcioQuantRun: (body: Record<string, unknown>) =>
+    request('/api/custom/pbcio-quant/runs', { method: 'POST', body: JSON.stringify(body) }),
+  pbcioQuantRunDetail: (id: string) => request<{ run: import('./pbcioTypes').ResearchRow }>('/api/custom/pbcio-quant/runs/' + encodeURIComponent(id)),
+  pbcioQuantHistory: (id: string, params: Record<string, string | number>) => request<{ rows: import('./pbcioTypes').ResearchRow[]; total: number; has_more: boolean; date_field: string; complete_source: unknown; health: string; error: string | null }>('/api/custom/pbcio-quant/runs/' + encodeURIComponent(id) + '/history?' + new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))),
+  pbcioQuantSchedule: (id: string, body: Record<string, unknown>, training = false) =>
+    request('/api/custom/pbcio-quant/strategies/' + encodeURIComponent(id) + (training ? '/training/schedule' : '/schedule'), { method: 'POST', body: JSON.stringify(body) }),
+  pbcioQuantModel: (id: string, operation: 'activate' | 'rollback', run_id?: string) =>
+    request('/api/custom/pbcio-quant/strategies/' + encodeURIComponent(id) + '/models/' + operation, { method: 'POST', body: JSON.stringify(run_id ? { run_id } : {}) }),
+  pbcioQuantAcknowledgements: () => request<{ acknowledgements: import('./pbcioTypes').ResearchRow[]; latest_user_decision: import('./pbcioTypes').ResearchRow | null }>('/api/custom/pbcio-quant/strategies/DPM/acknowledgements'),
+  pbcioQuantAccounts: () => request<{ formal_enabled: boolean; accounts: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio-quant/accounts'),
+  pbcioQuantAccount: (id: string) => request<{ account: import('./pbcioTypes').ResearchRow }>('/api/custom/pbcio-quant/accounts/' + encodeURIComponent(id)),
+  pbcioQuantAcknowledge: (body: Record<string, unknown>) => request('/api/custom/pbcio-quant/strategies/DPM/acknowledgements', { method: 'POST', body: JSON.stringify(body) }),
+  pbcioTechnical: (symbol: string, start_date: string, end_date: string) =>
+    request<{ levels: Record<LevelType, PriceLevel[]>; summary: string; series: LevelSeries; dates: string[] }>(
+      '/api/custom/pbcio/technical?' + new URLSearchParams({ symbol, start_date, end_date }),
+    ),
+  pbcioFinancialMetrics: (symbol: string, period: string, currency: string, accession = '', period_start = '') =>
+    request<{ rows: import('./pbcioTypes').ResearchRow[]; comparison_rows?: import('./pbcioTypes').ResearchRow[]; current_rows?: import('./pbcioTypes').ResearchRow[] }>(
+      '/api/custom/pbcio/financial-metrics?' + new URLSearchParams({ symbol, period, currency, accession, ...(period_start ? { period_start } : {}) }),
+    ),
+  pbcioFundPerformance: (symbol: string, benchmark: string, start_date: string, end_date: string) =>
+    request<{ series: { symbol: string; points: { date: string; value: number }[] }[]; reason?: string; basis?: string; missing_adjusted_nav?: number; count?: number; start_date?: string; end_date?: string }>(
+      '/api/custom/pbcio/fund-performance?' + new URLSearchParams({ symbol, benchmark, start_date, end_date }),
+    ),
   health: () => request<{ status: string; version: string; mode: string }>('/health'),
 
   engineJobSchema: () => request<Record<string, unknown>>('/api/engine-jobs/schema'),

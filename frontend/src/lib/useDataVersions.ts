@@ -28,6 +28,12 @@ export function useDataVersions() {
         })
       }
     }
+    if (versions.research && previous.current?.research !== versions.research) {
+      void client.invalidateQueries({
+        predicate: query => query.queryKey[0] === 'pbcio' && !['quant', 'quantRuns', 'quantRun', 'quantHistory', 'accounts', 'account'].includes(String(query.queryKey[1])),
+        refetchType: visible ? 'active' : 'none',
+      })
+    }
     previous.current = versions
   }, [query.data, client, visible])
 }

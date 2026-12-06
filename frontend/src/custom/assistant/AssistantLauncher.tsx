@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import type { FrontendSlotContextMap } from '@/extensions/types'
 import { closeAssistant, setPageContext, toggleAssistant, useAssistantStore } from './store'
 import { AssistantFloatingButton } from './ui/AssistantFloatingButton'
+import { getResearchContext, subscribeResearchContext } from '@/lib/researchContext'
 
 const AssistantDrawer = lazy(() => import('./ui/AssistantDrawer').then(m => ({ default: m.AssistantDrawer })))
 
@@ -50,7 +51,12 @@ export function AssistantLauncher(props: AnySlotContext) {
   }, [open])
 
   useEffect(() => {
-    setPageContext({ page: PAGE_LABELS[pathname] ?? '' })
+    const updateContext = () => {
+      const selection = getResearchContext()
+      setPageContext(selection?.route === pathname ? selection : { page: PAGE_LABELS[pathname] ?? pathname })
+    }
+    updateContext()
+    return subscribeResearchContext(updateContext)
   }, [pathname])
 
   useEffect(() => {

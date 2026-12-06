@@ -13,6 +13,7 @@
   pyinstaller packaging/tsp.spec                # 产物在 dist/TSP/
 """
 import json
+import hashlib
 import subprocess
 import sys
 from importlib.util import find_spec
@@ -44,6 +45,26 @@ APP_ICON = str((ROOT / "brand" / "icon.icns") if _IS_MACOS else (ROOT / "brand" 
 # ── 收集带原生库的依赖 (.libs/ 目录必须完整, 否则启动崩) ─────────────
 # polars / pyarrow / duckdb / fastexcel 都自带共享库子目录
 datas = []
+if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
+    source_id = hashlib.sha256()
+    source_id.update(pbcio_version_file.read_bytes())
+    for source_file in sorted((ROOT / "backend" / "app").rglob("*.py")):
+        source_id.update(source_file.relative_to(ROOT).as_posix().encode())
+        source_id.update(source_file.read_bytes())
+    for source_file in sorted((ROOT / "frontend" / "dist").rglob("*")):
+        if source_file.is_file():
+            source_id.update(source_file.relative_to(ROOT).as_posix().encode())
+            source_id.update(source_file.read_bytes())
+    commit = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False,
+    ).stdout.strip() or "source-archive"
+    pbcio_marker = Path(CONF["workpath"]) / "pbcio-build.json"
+    pbcio_marker.parent.mkdir(parents=True, exist_ok=True)
+    pbcio_marker.write_text(json.dumps({
+        "product": "PBCIO", "product_version": pbcio_version_file.read_text().strip(),
+        "upstream_version": "0.4.3", "commit": commit, "build_id": source_id.hexdigest(),
+    }), encoding="utf-8")
+    datas.append((str(pbcio_marker), "app"))
 binaries = []
 hiddenimports = []
 
@@ -289,7 +310,7 @@ if _IS_MACOS:
 
     # 版本号从 frontend/package.json 读, 与 Release tag 对齐
     _pkg_json = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
-    APP_VERSION = _pkg_json["version"]
+    APP_VERSION = pbcio_version_file.read_text().strip().split("-", 1)[0] if pbcio_version_file.is_file() else _pkg_json["version"]
 
     app = BUNDLE(
         coll,
@@ -298,8 +319,8 @@ if _IS_MACOS:
         bundle_identifier="com.tickflow.stockpanel",
         version=APP_VERSION,   # → CFBundleShortVersionString / CFBundleVersion
         info_plist={
-            "CFBundleName": "Tick Stock Panel",
-            "CFBundleDisplayName": "TSP",
+            "CFBundleName": "PBCIO" if pbcio_version_file.is_file() else "Tick Stock Panel",
+            "CFBundleDisplayName": "PBCIO" if pbcio_version_file.is_file() else "TSP",
             "CFBundleVersion": APP_VERSION,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "10.13",

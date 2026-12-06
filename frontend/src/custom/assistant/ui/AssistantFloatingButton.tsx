@@ -131,7 +131,7 @@ export function AssistantFloatingButton() {
     <motion.button
       ref={ballRef}
       type="button"
-      initial={{ scale: 0.6, opacity: 0 }}
+      initial={false}
       animate={{ scale: 1, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 400, damping: 26 }}
       whileHover={{ scale: 1.06 }}
