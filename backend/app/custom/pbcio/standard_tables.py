@@ -280,3 +280,24 @@ class YieldCurveTable(_VerifiedArchiveTable):
                                  pl.col("term_years") == term).to_dicts()
 
         return leg_rows(legs[0]), leg_rows(legs[1])
+
+
+class FundHoldingsTable(_VerifiedArchiveTable):
+    _DATASET = "fund_holdings"
+    _DESCRIPTION = "PBCIO 根据已发布基金持仓逐值核验，按报告期和权重分母合计。"
+    _EXTRA_COLUMNS = ("date",)
+    _SELECTION_KEY = ("symbol", "source", "record_id", "date")
+    _SUMMARY_COLUMNS = (*_SELECTION_KEY, "period_end", "holding_code", "holding_name",
+                        "weight_nav_ratio", "weight_stock_assets_ratio", "archive_row_hash")
+
+    def summary_rows(self, manifest: dict, detail_rows: list[dict]) -> list[dict] | None:
+        # The detailed archive query has already applied its source, date and
+        # disclosure filters. Use exactly those rows in the native aggregate.
+        if not detail_rows or any(not row.get(field) for row in detail_rows for field in self._SELECTION_KEY):
+            return None
+        frame = self._read_frame(manifest, self._SUMMARY_COLUMNS)
+        if frame is None:
+            return None
+        requested = pl.DataFrame([{field: row[field] for field in self._SELECTION_KEY} for row in detail_rows])
+        selected = requested.join(frame, on=list(self._SELECTION_KEY), how="inner", maintain_order="left")
+        return selected.to_dicts() if selected.height == len(detail_rows) else None

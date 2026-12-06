@@ -152,6 +152,7 @@ export function ExtDataPullPanel({ config, onSaved }: {
           <button
             type="button"
             role="switch"
+            aria-label={'定时拉取 ' + config.label}
             aria-checked={enabled}
             disabled={toggling}
             onClick={() => handleToggle(!enabled)}

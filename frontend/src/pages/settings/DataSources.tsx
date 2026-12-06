@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ExtensionSlot } from '@/extensions/ExtensionSlot'
+import { ExtDataPullPanel } from '@/components/ext-data/ExtDataPullPanel'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
@@ -34,6 +35,7 @@ import {
   type CapabilityMatrix,
   type CapabilityRoute,
   type DataSourceItem,
+  type ExtDataConfig,
   type PluginDataSourceItem,
   type Preferences,
   type ProviderField,
@@ -1037,6 +1039,34 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 }
 
 /** 插件详情: 介绍 + 适配能力 + Key 配置合并为单一卡片 */
+function NativeSourcePulls({ plugin, refresh }: { plugin: PluginDataSourceItem; refresh: () => void }) {
+  const credentialRef = plugin.api_key_env?.toUpperCase()
+  const usesSourceKey = (config: ExtDataConfig) =>
+    Boolean(credentialRef && config.pull?.auth?.key_ref?.toUpperCase() === credentialRef)
+  const configs = useQuery({
+    queryKey: QK.extData,
+    queryFn: api.extDataList,
+    enabled: Boolean(credentialRef),
+    refetchOnWindowFocus: true,
+    refetchInterval: ({ state }) => state.data?.items.some(config => usesSourceKey(config) && config.pull?.enabled) ? 15000 : false,
+  })
+  if (!credentialRef) return null
+  if (configs.isLoading) return <p role="status" className="mt-4 text-sm text-secondary">正在读取扩展更新计划…</p>
+  if (configs.isError) return <p className="mt-4 text-sm text-danger">暂时无法读取扩展更新计划。</p>
+  const linked = configs.data?.items.filter(usesSourceKey) ?? []
+  if (!linked.length) return null
+  return <section className="mt-5 space-y-3 border-t border-border pt-4" aria-label="本来源的更新计划">
+    <h4 className="text-sm font-medium text-foreground">扩展数据自动更新</h4>
+    <p className="text-xs text-secondary">这些计划共用 {plugin.display_name} 的凭据。连接可用后，已启用的计划会按设置运行。</p>
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
+      {linked.map(config => <div key={config.id} className="min-w-0 space-y-2 rounded-card border border-border/60 p-3">
+        <h5 className="text-xs font-medium">{config.label}</h5>
+        <ExtDataPullPanel config={config} onSaved={refresh} />
+      </div>)}
+    </div>
+  </section>
+}
+
 function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
   refresh: () => void
   plugin: PluginDataSourceItem
@@ -1076,6 +1106,7 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
       </div>
 
       <ExtensionSlot name="settings.data-sources.detail-actions" context={{ plugin, refresh }} />
+      <NativeSourcePulls plugin={plugin} refresh={refresh} />
 
       {/* 主体: 操作 + Key 配置 (左) | 能力适配表 (右), 布局对齐 TickFlow 详情 */}
       <div className="mt-5 pt-5 border-t border-border grid grid-cols-1 lg:grid-cols-[1fr_1.15fr] gap-6 items-start">

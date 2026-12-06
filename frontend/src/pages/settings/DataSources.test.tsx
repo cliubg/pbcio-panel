@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api'
+import { api, type ExtDataConfig } from '@/lib/api'
 import { SettingsDataSourcesPanel } from './DataSources'
 
 vi.mock('./Keys', () => ({ TickFlowKeySection: () => <div>原有连接设置</div>, TierHelpPopover: () => null, useInvalidateTierRelated: () => vi.fn() }))
@@ -68,6 +68,63 @@ it('checks for automatic receipts only while a source with an enabled plan is se
     await act(async () => host.querySelector<HTMLElement>('[aria-label="配置 TickFlow"]')!.click())
     await tick(16_000)
     expect(sources).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+    vi.useRealTimers()
+  }
+})
+
+it('uses the native pull controls for plans that share the selected source credential', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const extension = (id: string, label: string, key: string): ExtDataConfig => ({
+    id, label, mode: 'snapshot', fields: [], created_at: '', updated_at: '',
+    pull: {
+      url: 'https://example.invalid/data', method: 'GET', enabled: true, schedule_minutes: 1440, response_path: 'data',
+      auth: { type: 'header', header: 'X-api-key', key_ref: key },
+    },
+  })
+  let configs = [extension('ext_gn_ths', '扩展概念', 'fuyao_api_key'), extension('ext_hy_ths', '扩展行业', 'fuyao_api_key'),
+    extension('unrelated', '另一来源的计划', 'other_api_key')]
+  vi.spyOn(api, 'dataSources').mockResolvedValue({
+    builtin: [], custom: [], errors: [], config_dir: '/synthetic/data_sources',
+    plugins: [{ name: 'fuyao', display_name: 'Fuyao', datasets: ['financial'], runtime: 'python',
+      available: true, status: 'ok', description: '', install_hint: '', api_key_env: 'FUYAO_API_KEY' }],
+  })
+  vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({ capabilities: [] })
+  vi.spyOn(api, 'extDataList').mockImplementation(async () => ({ items: configs }))
+  const save = vi.spyOn(api, 'extDataPullConfig').mockImplementation(async (id, body) => {
+    configs = configs.map(config => config.id === id ? { ...config, pull: { ...config.pull!, enabled: Boolean(body.enabled) } } : config)
+    return { status: 'ok', pull: configs.find(config => config.id === id)!.pull! }
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const syncSwitch = () => host.querySelector<HTMLButtonElement>('[aria-label="定时拉取 扩展概念"]')
+  const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(30) })
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/settings?source=fuyao']}>
+      <QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider>
+    </MemoryRouter>))
+    await flush()
+    await flush()
+    expect(host.textContent).toContain('扩展概念')
+    expect(host.textContent).toContain('扩展行业')
+    expect(host.textContent).not.toContain('另一来源的计划')
+    expect(syncSwitch()?.getAttribute('aria-checked')).toBe('true')
+    configs = configs.map(config => config.id === 'ext_gn_ths' ? { ...config, pull: { ...config.pull!,
+      last_run: '2026-12-04T02:00:00Z', last_status: 'success', last_message: '收到 25 行',
+    } } : config)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    await flush()
+    expect(host.textContent).toContain('收到 25 行')
+    await act(async () => syncSwitch()!.click())
+    await flush()
+    await flush()
+    expect(save).toHaveBeenCalledExactlyOnceWith('ext_gn_ths', expect.objectContaining({ enabled: false,
+      schedule_minutes: 1440, auth: { type: 'header', header: 'X-api-key', key_ref: 'fuyao_api_key' } }))
+    expect(syncSwitch()?.getAttribute('aria-checked')).toBe('false')
   } finally {
     await act(async () => root.unmount())
     client.clear(); host.remove()

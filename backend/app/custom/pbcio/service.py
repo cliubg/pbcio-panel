@@ -35,7 +35,7 @@ from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
-from .standard_tables import FundManagerTable, YieldCurveTable
+from .standard_tables import FundHoldingsTable, FundManagerTable, YieldCurveTable
 from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
 
 _INDEX_SEEDS = [
@@ -80,6 +80,7 @@ class ResearchService:
         self._catalog_native_refs: tuple = ()
         self.fund_managers = FundManagerTable(self.store)
         self.yield_curves = YieldCurveTable(self.store)
+        self.fund_holdings = FundHoldingsTable(self.store)
         self.jobs = ResearchJobs(self.store.root, self.collect, lambda: self.config()["schedules"], self._maintenance_tick)
 
     def config(self) -> dict:
@@ -649,6 +650,10 @@ class ResearchService:
         return selected_source, []
 
     def observations(self, dataset: str, symbol: str, *, source: str = "", start: str = "", end: str = "", limit: int = 5000, filters: dict | None = None) -> dict:
+        with self.store.read_snapshot(self.store.manifest()):
+            return self._observations(dataset, symbol, source=source, start=start, end=end, limit=limit, filters=filters)
+
+    def _observations(self, dataset: str, symbol: str, *, source: str, start: str, end: str, limit: int, filters: dict | None) -> dict:
         selected_source, available = self._observation_source(dataset, symbol, source)
         if available:
             return {
@@ -710,7 +715,8 @@ class ResearchService:
                 } for row in frame.to_dicts()]
         summary = observation_summary(rows, "close" if dataset == "daily" else "value", relative=dataset != "yield_curve" and not any(row.get("unit") in {"ratio", "bp", "percent"} for row in rows)) if dataset in {"daily", "series", "yield_curve"} else {}
         if dataset == "fund_holdings":
-            summary = holdings_summary(rows)
+            verified = self.fund_holdings.summary_rows(self.store.manifest(), rows)
+            summary = holdings_summary(rows if verified is None else verified)
         rows = rows[-limit:]
         metadata = self.store.manifest()["datasets"].get(dataset, {}).get(selected_source, {}).get(symbol, {}).get("metadata", {})
         return {"symbol": symbol, "dataset": dataset, "source": selected_source, "rows": rows, "summary": summary, "generation": self.store.manifest()["generation"],
@@ -926,6 +932,7 @@ class ResearchService:
         self._reminder_tick()
         self.fund_managers.refresh()
         self.yield_curves.refresh()
+        self.fund_holdings.refresh()
 
     def _reminder_tick(self) -> None:
         from .store import now_iso

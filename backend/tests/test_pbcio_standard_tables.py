@@ -155,3 +155,40 @@ def test_credit_spread_prefers_the_verified_typed_history_and_preserves_archive_
     service.store.publish('yield_curve', 'example', [{**credit, 'value': .025}])
     result = fresh.spread('AAA.CN', 'GOV.CN', 3, '', '')
     assert result['generation'] == 2 and result['rows'][0]['value'] == 70.0
+
+
+def test_fund_holdings_summarizes_the_verified_relation_and_keeps_published_details(tmp_path, monkeypatch):
+    from app.custom.pbcio import service as module
+
+    workbench = ResearchService(tmp_path)
+    day = '2026-03-31'
+    workbench.store.publish('fund_holdings', 'eastmoney', [
+        {'symbol': 'FUND.OF', 'date': day, 'period_end': day, 'record_id': code, 'holding_code': code,
+         'weight_nav_ratio': nav, 'weight_stock_assets_ratio': stock, 'holdings_scope': 'top_10',
+         'original_disclosure_field': code + '-reported'}
+        for code, nav, stock in [('001', .06, .08), ('002', .04, .06)]
+    ])
+    before = workbench.observations('fund_holdings', 'FUND.OF', filters={'period_end': day})
+    assert before['summary']['by_period'][day]['nav_weight_sum'] == .1
+    assert before['summary']['by_period'][day]['stock_assets_weight_sum'] == .14
+
+    table = tmp_path / 'ext_data' / 'pbcio_standard_fund_holdings'
+    assert workbench.jobs.start()
+    try:
+        deadline = time.monotonic() + 2
+        while not (table / 'archive.json').is_file() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert (table / 'archive.json').is_file(), '基金持仓应自动核对并发布到原生标准表'
+    finally:
+        workbench.jobs.close()
+    summary = module.holdings_summary
+    verified_reads = []
+
+    def observed_summary(rows):
+        verified_reads.append(len([row for row in rows if row.get('archive_row_hash')]))
+        return summary(rows)
+
+    monkeypatch.setattr(module, 'holdings_summary', observed_summary)
+    after = ResearchService(tmp_path).observations('fund_holdings', 'FUND.OF', filters={'period_end': day})
+    assert before == after and verified_reads == [2]
+    assert [row['original_disclosure_field'] for row in after['rows']] == ['001-reported', '002-reported']
