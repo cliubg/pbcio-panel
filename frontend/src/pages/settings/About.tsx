@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import { getFrontendExtensionNavigation } from '@/extensions/registry'
+import { getNavigationEntries } from '@/lib/navigation'
 import { pbcioAvailable } from '@/lib/pbcioNavigation'
 import { ScrollText, ExternalLink, CheckCircle2, Download, RefreshCw, Sparkles, Scale, Heart, Rocket, X } from 'lucide-react'
 import { useVersion } from '@/lib/useSharedQueries'
@@ -16,7 +16,7 @@ import { PROJECT_LICENSE_NAME, PROJECT_REPO_URL } from '@/data/ossLicenses'
 
 export function SettingsAboutPanel() {
   const { data: versionData } = useVersion()
-  const isPBCIO = pbcioAvailable(getFrontendExtensionNavigation())
+  const isPBCIO = pbcioAvailable(getNavigationEntries())
   const runtime = useQuery({ queryKey: ['pbcio', 'runtime'], queryFn: api.pbcioRuntime, enabled: isPBCIO, retry: false })
   const [licenseOpen, setLicenseOpen] = useState(false)
   const [qrZoom, setQrZoom] = useState<{ src: string; alt: string; caption: string } | null>(null)
