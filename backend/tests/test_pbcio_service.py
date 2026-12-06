@@ -6,6 +6,49 @@ from app.custom.pbcio import assistant_tools
 from app.custom.pbcio.service import ResearchService
 
 
+def test_catalog_reuses_native_frames_and_rebuilds_after_published_or_native_changes(tmp_path, monkeypatch):
+    import polars as pl
+
+    frames = [pl.DataFrame([{'symbol': 'NATIVE.SH', 'name': 'Native old'}])]
+    empty = pl.DataFrame()
+    repo = SimpleNamespace(get_instruments=lambda: frames[0], get_index_instruments=lambda: empty, get_etf_instruments=lambda: empty)
+    service = ResearchService(tmp_path, repo)
+    original = pl.DataFrame.to_dicts
+    conversions = []
+
+    def convert(frame):
+        if frame is frames[0]:
+            conversions.append(1)
+        return original(frame)
+
+    monkeypatch.setattr(pl.DataFrame, 'to_dicts', convert)
+    first = service.catalog(q='NATIVE.SH', asset_type='stock')['items'][0]
+    first['name'] = 'Consumer mutation'
+    assert service.catalog(q='NATIVE.SH', asset_type='stock')['items'][0]['name'] == 'Native old'
+    assert len(conversions) == 1
+    frames[0] = frames[0].with_columns(pl.lit('Native new').alias('name'))
+    assert service.catalog(q='NATIVE.SH', asset_type='stock')['items'][0]['name'] == 'Native new'
+    service.store.publish('catalog', 'sample', [{'symbol': 'PUBLISHED.US', 'name': 'New member', 'market': 'US', 'asset_type': 'stock'}])
+    assert service.catalog(q='PUBLISHED.US')['items'][0]['name'] == 'New member'
+
+
+def test_catalog_filters_keep_facets_identity_priority_and_future_fund_exclusion(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish('catalog', 'sample', [
+        {'symbol': 'INDEX.SH', 'name': 'Native index', 'market': 'CN', 'asset_type': 'index', 'category': '行业指数'},
+        {'symbol': 'ONE.US', 'native_symbol': 'ONE', 'name': 'Issuer', 'market': 'US', 'asset_type': 'stock', 'exchange': 'NYSE', 'type': 'common'},
+        {'symbol': 'FIRST.OF', 'name': 'ONE referenced fund', 'market': 'CN', 'asset_type': 'fund', 'date': '2020-01-01', 'category': 'QDII-股票', 'fund_type': '股票型', 'invest_type': '被动指数型'},
+        {'symbol': 'FUTURE.OF', 'name': 'Future', 'market': 'CN', 'asset_type': 'fund', 'date': '2099-01-01', 'invest_type': '增强指数型'},
+    ])
+    assert service.catalog(q='one', limit=1)['items'][0]['symbol'] == 'ONE.US'
+    funds = service.catalog(asset_type='fund', investment='QDII', invest_type='被动指数型')
+    assert [row['symbol'] for row in funds['items']] == ['FIRST.OF']
+    assert funds['investment_types'] == ['被动指数型']
+    assert '股票型' in funds['categories']
+    assert service.catalog(asset_type='stock', market='US')['exchanges'] == ['NYSE']
+    assert not service.catalog(investment='unsupported')['items']
+
+
 def test_catalog_finds_native_codes_and_prioritizes_exact_identity(tmp_path):
     service = ResearchService(tmp_path)
     service.store.publish("catalog", "sample", [

@@ -169,8 +169,9 @@ def sync(request: Request, body: SyncRequest):
 
 
 @router.get("/jobs")
-def jobs(request: Request, limit: int = Query(100, ge=1, le=10000)):
-    return {"jobs": _service(request).jobs.list(limit)}
+def jobs(request: Request, limit: int = Query(100, ge=1, le=10000), summary: bool = False):
+    worker = _service(request).jobs
+    return {"jobs": worker.list_summaries(limit) if summary else worker.list(limit)}
 
 
 @router.get("/jobs/{job_id}")

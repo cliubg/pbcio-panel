@@ -2874,7 +2874,7 @@ export const api = {
     request<{ job?: import('./pbcioTypes').ResearchJob; jobs?: import('./pbcioTypes').ResearchJob[]; symbols?: number }>(
       '/api/custom/pbcio/sync', { method: 'POST', body: JSON.stringify({ source, dataset, params, priority }) },
     ),
-  pbcioJobs: () => request<{ jobs: import('./pbcioTypes').ResearchJob[] }>('/api/custom/pbcio/jobs'),
+  pbcioJobs: () => request<{ jobs: import('./pbcioTypes').ResearchJob[] }>('/api/custom/pbcio/jobs?summary=true'),
   pbcioJob: (id: string) => request<{ job: import('./pbcioTypes').ResearchJob }>('/api/custom/pbcio/jobs/' + encodeURIComponent(id)),
   pbcioRetry: (id: string) => request<{ job: import('./pbcioTypes').ResearchJob }>('/api/custom/pbcio/jobs/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),
   pbcioSchedules: (schedules: Record<string, unknown>[]) =>

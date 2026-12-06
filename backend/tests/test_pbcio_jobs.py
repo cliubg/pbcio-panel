@@ -1,6 +1,20 @@
 from app.custom.pbcio.jobs import ResearchJobs
 
 
+def test_list_summaries_keep_scope_and_status_while_full_receipts_remain_available(tmp_path):
+    worker = ResearchJobs(tmp_path, lambda _: {'rows_received': 3, 'metadata': {'partial': True, 'raw_details': 'x' * 50000}}, lambda: [])
+    job = worker.submit({'source': 'sample', 'dataset': 'daily', 'params': {'symbols': ['ONE.US', 'TWO.US'], 'start_date': '2026-01-01'}})
+    finished = worker.run_one(job['id'])
+    summary = worker.list_summaries(10)[0]
+    assert summary['id'] == job['id']
+    assert summary['status'] == finished['status']
+    assert summary['request']['params']['symbols_count'] == 2
+    assert summary['request']['params']['start_date'] == '2026-01-01'
+    assert summary['result']['rows_received'] == 3
+    assert 'raw_details' not in summary['result'].get('metadata', {})
+    assert worker.get(job['id'])['result']['metadata']['raw_details'] == 'x' * 50000
+
+
 def test_duplicate_pending_request_reuses_job_and_success_is_persisted(tmp_path):
     executed = []
 

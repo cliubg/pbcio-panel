@@ -22,6 +22,7 @@ from .analytics import (
     observation_summary,
 )
 from .catalog_metadata import fund_operations, issuer_attributes
+from .catalog_query import CatalogQuery
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
 from .store import ResearchStore, read_json, write_json
@@ -64,6 +65,9 @@ class ResearchService:
         self._lock = threading.RLock()
         self._catalog_key = None
         self._catalog_rows: list[dict] = []
+        self._catalog_view_key = None
+        self._catalog_view: CatalogQuery | None = None
+        self._catalog_native_refs: tuple = ()
         self.jobs = ResearchJobs(self.store.root, self.collect, lambda: self.config()["schedules"], self._reminder_tick)
 
     def config(self) -> dict:
@@ -423,21 +427,24 @@ class ResearchService:
             health[dataset] = {**result, "checked_at": now_iso()}
             write_json(path, health, private=True)
 
-    def _local_catalog(self) -> list[dict]:
+    def _native_catalog_frames(self) -> tuple:
+        if self.repository is None:
+            return ()
+        return tuple((asset_type, getattr(self.repository, method)()) for asset_type, method in (
+            ("stock", "get_instruments"), ("index", "get_index_instruments"), ("fund", "get_etf_instruments"),
+        ))
+
+    def _local_catalog(self, frames: tuple | None = None) -> list[dict]:
         output = []
-        if self.repository is not None:
-            for asset_type, method in (
-                ("stock", "get_instruments"), ("index", "get_index_instruments"), ("fund", "get_etf_instruments"),
-            ):
-                frame = getattr(self.repository, method)()
-                if frame.is_empty():
-                    continue
-                for row in frame.to_dicts():
-                    if row.get("symbol"):
-                        output.append({
-                            **row, "asset_type": asset_type, "market": "CN", "currency": "CNY",
-                            "source": "tsp", "category": row.get("category") or ("宽基" if row["symbol"] in _BROAD_CN else "待分类" if asset_type == "index" else ""),
-                        })
+        for asset_type, frame in self._native_catalog_frames() if frames is None else frames:
+            if frame.is_empty():
+                continue
+            for row in frame.to_dicts():
+                if row.get("symbol"):
+                    output.append({
+                        **row, "asset_type": asset_type, "market": "CN", "currency": "CNY",
+                        "source": "tsp", "category": row.get("category") or ("宽基" if row["symbol"] in _BROAD_CN else "待分类" if asset_type == "index" else ""),
+                    })
         output.extend({
             "symbol": symbol, "name": name, "market": market, "native_symbol": native,
             "asset_type": "index", "category": category, "currency": "USD" if market == "US" else "HKD",
@@ -449,7 +456,9 @@ class ResearchService:
         datasets = self.store.manifest()["datasets"]
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
         keys = ("catalog", "fund_profiles", "fund_classifications", "fund_managers", "company_profiles")
-        identity = (today, repr({key: datasets.get(key, {}) for key in keys}))
+        identity = (today, tuple((key, source, entity, entry.get("sha256") or entry.get("path"))
+                                 for key in keys for source, entries in sorted(datasets.get(key, {}).items())
+                                 for entity, entry in sorted(entries.items())))
         with self._lock:
             if identity == self._catalog_key:
                 return self._catalog_rows
@@ -492,34 +501,28 @@ class ResearchService:
             return output
 
     def catalog(self, *, q: str = "", market: str = "", asset_type: str = "", category: str = "", operation: str = "", investment: str = "", invest_type: str = "", exchange: str = "", security_type: str = "", common_only: bool = False, offset: int = 0, limit: int = 50) -> dict:
-        rows = self._local_catalog() + self._published_catalog()
-        merged = {row["symbol"]: dict(row) for row in rows}
-        seed_names = {symbol: name for symbol, name, _, _, _ in _INDEX_SEEDS}
-        for row in merged.values():
-            if row.get("asset_type") == "index":
-                if row["symbol"] in seed_names:
-                    row["source_name"] = row.get("name")
-                    row["name"] = seed_names[row["symbol"]]
-                native_category = str(row.get("category") or row.get("type") or "")
-                row["source_category"] = native_category
-                row["category"] = _INDEX_CATEGORIES.get(native_category, native_category or "待分类")
-        keyword = q.casefold()
-        selected = [
-            row for row in merged.values()
-            if (not keyword or keyword in f"{row.get('symbol', '')} {row.get('native_symbol', '')} {row.get('name', '')} {row.get('source_name', '')} {row.get('manager', '')} {row.get('management', '')}".casefold())
-            and (not market or row.get("market") == market)
-            and (not asset_type or row.get("asset_type") == asset_type)
-            and (not category or row.get("category") == category or row.get("fund_type") == category)
-            and (not operation or row.get("operation_type") == operation or (operation == "QDII" and str(row.get("category", "")).startswith("QDII")))
-            and (not investment or (investment == "QDII" and str(row.get("category", "")).startswith("QDII")))
-            and (not invest_type or row.get("invest_type") == invest_type)
-            and (not exchange or row.get("exchange") == exchange)
-            and (not security_type or row.get("type") == security_type or (security_type == "reit" and row.get("issuer_type") == "reit"))
-            and (not common_only or row["symbol"] in _COMMON_INDICES)
-            and (row.get("asset_type") != "fund" or not row.get("date") or row["date"] <= datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())
-        ]
-        selected.sort(key=lambda row: (0 if keyword and keyword in {str(row.get("symbol", "")).casefold(), str(row.get("native_symbol", "")).casefold()} else 1, row.get("market", ""), row["symbol"]))
-        page = selected[offset:offset + limit]
+        frames = self._native_catalog_frames()
+        with self._lock:
+            published = self._published_catalog()
+            key = (self._catalog_key, tuple((asset, id(frame) if not frame.is_empty() else 0) for asset, frame in frames))
+            if self._catalog_view is None or key != self._catalog_view_key:
+                merged = {row["symbol"]: dict(row) for row in self._local_catalog(frames) + published}
+                seed_names = {symbol: name for symbol, name, _, _, _ in _INDEX_SEEDS}
+                for row in merged.values():
+                    if row.get("asset_type") == "index":
+                        if row["symbol"] in seed_names:
+                            row["source_name"] = row.get("name")
+                            row["name"] = seed_names[row["symbol"]]
+                        native_category = str(row.get("category") or row.get("type") or "")
+                        row["source_category"] = native_category
+                        row["category"] = _INDEX_CATEGORIES.get(native_category, native_category or "待分类")
+                self._catalog_view = CatalogQuery(list(merged.values()), today=self._catalog_key[0], common_symbols=_COMMON_INDICES)
+                self._catalog_view_key, self._catalog_native_refs = key, frames
+            view = self._catalog_view
+        result = view.query(q=q, market=market, asset_type=asset_type, category=category, operation=operation,
+                            investment=investment, invest_type=invest_type, exchange=exchange,
+                            security_type=security_type, common_only=common_only, offset=offset, limit=limit)
+        page = result["items"]
         if asset_type == "index" and limit <= 100:
             prices = self.store.manifest()["datasets"].get("daily", {})
             routes = self.config()["routes"]
@@ -528,20 +531,12 @@ class ResearchService:
                 chosen = routes.get("daily:" + item["symbol"]) or (item.get("source") if item.get("source") in available else available[-1] if available else None)
                 item["compiler"] = item.get("publisher") or item.get("compiler") or item.get("index_provider")
                 if chosen:
-                    latest = self.store.rows("daily", source=chosen, symbol=item["symbol"], end=datetime.now(ZoneInfo("America/New_York" if item.get("market") == "US" else "Asia/Shanghai")).date().isoformat(), limit=2)
+                    latest = self.store.latest_daily(source=chosen, symbol=item["symbol"], end=datetime.now(ZoneInfo("America/New_York" if item.get("market") == "US" else "Asia/Shanghai")).date().isoformat(), limit=2)
                     if latest:
                         item["latest_date"] = latest[-1]["date"]
                         item["price_basis"] = latest[-1].get("price_basis")
                         item["day_change_pct"] = (latest[-1]["close"] / latest[-2]["close"] - 1) * 100 if len(latest) > 1 and latest[-2].get("close") else None
-        category_fields = ("category", "fund_type") if asset_type == "fund" else ("category",)
-        categories = sorted({str(row.get(key) or "") for row in merged.values() if not asset_type or row.get("asset_type") == asset_type for key in category_fields} - {""})
-        exchanges = sorted({str(row.get("exchange") or "") for row in merged.values() if (not asset_type or row.get("asset_type") == asset_type) and (not market or row.get("market") == market)} - {""})
-        investment_types = sorted({str(row["invest_type"]) for row in merged.values() if row.get("asset_type") == "fund" and row.get("invest_type") and (not row.get("date") or row["date"] <= datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())})
-        stock_universe = [row for row in merged.values() if row.get("asset_type") == "stock" and row.get("market") == "US"]
-        issuer_classification = {"total": len(stock_universe), "profiles_available": sum(bool(row.get("issuer_profile_verified")) for row in stock_universe),
-                                 "classification_available": sum(bool(row.get("issuer_profile_verified") and row.get("issuer_industry")) for row in stock_universe),
-                                 "sec_reits": sum(row.get("issuer_type") == "reit" for row in stock_universe), "name_reit_labels": sum(row.get("type") == "reit" for row in stock_universe)}
-        return {"items": page, "total": len(selected), "categories": categories, "exchanges": exchanges, "investment_types": investment_types, "issuer_classification": issuer_classification}
+        return result
 
     def observations(self, dataset: str, symbol: str, *, source: str = "", start: str = "", end: str = "", limit: int = 5000, filters: dict | None = None) -> dict:
         routes = self.config()["routes"]

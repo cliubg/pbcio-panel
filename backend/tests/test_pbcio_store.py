@@ -1,6 +1,68 @@
+import polars as pl
 import pytest
 
 from app.custom.pbcio.store import ResearchStore
+
+
+def test_coverage_reuses_one_published_view_without_rescanning_more_than_sixteen_tables(tmp_path, monkeypatch):
+    store = ResearchStore(tmp_path)
+    for index in range(20):
+        store.publish('catalog', 'sample', [{'symbol': f'INDEX{index}.SH'}], {'scope': str(index)})
+    scans = []
+    scan = pl.scan_parquet
+
+    def read(*args, **kwargs):
+        scans.append(args[0])
+        return scan(*args, **kwargs)
+
+    monkeypatch.setattr(pl, 'scan_parquet', read)
+    first = store.coverage()
+    before = len(scans)
+    assert store.coverage() == first
+    assert len(scans) == before
+    assert first[0]['symbols'] == 20
+    store.publish('catalog', 'sample', [{'symbol': 'NEW.SH'}], {'scope': '20'})
+    assert store.coverage()[0]['symbols'] == 21
+
+
+def test_coverage_preserves_pinned_snapshot_and_does_not_expose_mutable_cache(tmp_path):
+    store = ResearchStore(tmp_path)
+    store.publish('catalog', 'sample', [{'symbol': 'ONE.SH'}])
+    previous = store.manifest()
+    first = store.coverage()
+    first[0]['symbols'] = 999
+    assert store.coverage()[0]['symbols'] == 1
+    store.publish('catalog', 'sample', [{'symbol': 'TWO.SH'}, {'symbol': 'THREE.SH'}])
+    assert store.coverage()[0]['symbols'] == 2
+    with store.read_snapshot(previous):
+        assert store.rows('catalog')[0]['symbol'] == 'ONE.SH'
+        assert store.coverage()[0]['symbols'] == 1
+    assert {row['symbol'] for row in store.rows('catalog')} == {'TWO.SH', 'THREE.SH'}
+
+
+def test_published_coverage_remains_readable_while_a_writer_is_staging(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    store = ResearchStore(tmp_path)
+    store.publish('catalog', 'sample', [{'symbol': 'ONE.SH'}])
+    first = store.coverage()
+    locked, release = Event(), Event()
+
+    def writer():
+        with store._publish_guard():
+            locked.set()
+            release.wait(3)
+
+    with ThreadPoolExecutor(2) as pool:
+        writing = pool.submit(writer)
+        assert locked.wait(1)
+        reading = pool.submit(store.coverage)
+        try:
+            assert reading.result(timeout=.5) == first
+        finally:
+            release.set()
+            writing.result(timeout=1)
 
 
 def test_revision_identity_preserves_two_filings_and_retries_do_not_duplicate(tmp_path):
@@ -11,6 +73,37 @@ def test_revision_identity_preserves_two_filings_and_retries_do_not_duplicate(tm
     store.publish("financials", "sec", [{**base, "accession": "amended", "revenue": 110}])
     assert {row["revenue"] for row in store.rows("financials", symbol="AAPL.US")} == {100, 110}
     assert len(store.rows("financials", symbol="AAPL.US")) == 2
+
+
+def test_latest_daily_pushes_the_preview_limit_before_json_decoding(tmp_path, monkeypatch):
+    from datetime import date, timedelta
+
+    import app.custom.pbcio.store as module
+
+    store = ResearchStore(tmp_path)
+    rows = [{'symbol': 'ONE.US', 'date': (date(2025, 1, 1) + timedelta(days=index)).isoformat(), 'close': index + 1} for index in range(100)]
+    store.publish('daily', 'sample', list(reversed(rows)))
+    expected = store.rows('daily', source='sample', symbol='ONE.US', end='2025-02-10', limit=2)
+    loads = module.json.loads
+    decoded = []
+
+    def decode(value, *args, **kwargs):
+        decoded.append(1)
+        return loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(module.json, 'loads', decode)
+    assert store.latest_daily(source='sample', symbol='ONE.US', end='2025-02-10', limit=2) == expected
+    assert len(decoded) == 2
+
+
+def test_latest_daily_keeps_the_selected_published_snapshot(tmp_path):
+    store = ResearchStore(tmp_path)
+    store.publish('daily', 'sample', [{'symbol': 'ONE.US', 'date': '2025-01-01', 'close': 1}])
+    before = store.manifest()
+    store.publish('daily', 'sample', [{'symbol': 'ONE.US', 'date': '2025-01-02', 'close': 2}])
+    assert store.latest_daily(source='sample', symbol='ONE.US', limit=1)[0]['close'] == 2
+    with store.read_snapshot(before):
+        assert store.latest_daily(source='sample', symbol='ONE.US', limit=1)[0]['close'] == 1
 
 
 def test_empty_or_invalid_publish_preserves_last_generation(tmp_path):

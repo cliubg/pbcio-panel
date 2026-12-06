@@ -61,6 +61,27 @@ class ResearchJobs:
         items = [read_json(path, {}) for path in self.root.glob("*.json")]
         return sorted(items, key=lambda row: row["created_at"], reverse=True)[:limit]
 
+    def list_summaries(self, limit: int = 100) -> list[dict]:
+        output = []
+        for job in self.list(limit):
+            request = job.get("request") or {}
+            params = dict(request.get("params") or {})
+            symbols = params.pop("symbols", None)
+            if isinstance(symbols, list):
+                params["symbols_count"] = len(symbols)
+            original = job.get("result") or {}
+            result = {key: original[key] for key in ("rows_received", "entities", "generation", "queued_jobs", "symbols") if key in original}
+            metadata = original.get("metadata") or {}
+            result["metadata"] = {key: metadata[key] for key in ("partial", "skipped", "reason") if key in metadata}
+            if "child_job_ids" in original:
+                result["child_job_count"] = len(original["child_job_ids"])
+            summary = {key: job.get(key) for key in (
+                "id", "priority", "status", "created_at", "started_at", "finished_at", "attempts", "error", "error_category", "retry_at",
+            )}
+            summary.update(request={"source": request.get("source"), "dataset": request.get("dataset"), "params": params}, result=result if job.get("result") is not None else None)
+            output.append(summary)
+        return output
+
     def submit(self, request: dict, *, priority: int = 1) -> dict:
         request = json.loads(json.dumps(request, allow_nan=False))
         identity = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()

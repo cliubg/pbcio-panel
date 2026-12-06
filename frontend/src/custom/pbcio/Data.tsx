@@ -45,7 +45,7 @@ export function Tasks() {
       <PagedRecords title="最近更新任务" rows={(query.data?.jobs ?? []).map(row => ({
         ...row, source: row.request.source, source_name: sources.data?.sources.find(source => source.name === row.request.source)?.display_name || row.request.source, dataset: DATASET_LABELS[row.request.dataset] || row.request.dataset,
         symbols: row.request.params.symbol ?? (Array.isArray(row.request.params.symbols) ? row.request.params.symbols.join('、') : ''),
-        status: STATUS_LABELS[row.status] || row.status, label: (DATASET_LABELS[row.request.dataset] || row.request.dataset) + (row.request.params.symbol ? ' · ' + row.request.params.symbol : ' · 范围任务'),
+        status: STATUS_LABELS[row.status] || row.status, label: (DATASET_LABELS[row.request.dataset] || row.request.dataset) + (row.request.params.symbol ? ' · ' + row.request.params.symbol : row.request.params.symbols_count ? ' · ' + row.request.params.symbols_count + ' 个标的' : ' · 范围任务'),
       }))} columns={[['label', '任务与范围'], ['source_name', '来源'], ['status', '状态'], ['finished_at', '结束时点'], ['error', '实际错误']]}
         onSelect={row => update({ job: String(row.id) })} />
       <PagedRecords title="自动更新计划" rows={(sources.data?.schedules ?? []).map(row => {

@@ -77,6 +77,8 @@ class ResearchStore:
         self._manifest_cache: dict | None = None
         self._manifest_stat: tuple | None = None
         self._bulk_symbol_cache: dict[str, set[str]] = {}
+        self._coverage_lock = threading.RLock()
+        self._coverage_view: tuple[dict, str, list[dict]] | None = None
 
     @contextmanager
     def _publish_guard(self):
@@ -99,6 +101,16 @@ class ResearchStore:
         snapshot = _READ_SNAPSHOT.get()
         if snapshot is not None and snapshot[0] == str(self.root.resolve()):
             return snapshot[1]
+        try:
+            stat = self.manifest_path.stat()
+            identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        except FileNotFoundError:
+            return {"schema": 1, "generation": 0, "datasets": {}}
+        # The published object is immutable. Readers may retain it while a
+        # writer stages the next version, as with TSP's generation-bound views.
+        cached = self._manifest_cache
+        if cached is not None and identity == self._manifest_stat:
+            return cached
         with self._mutex:
             try:
                 stat = self.manifest_path.stat()
@@ -195,9 +207,12 @@ class ResearchStore:
             manifest["generation"] += 1
             manifest["published_at"] = now_iso()
             write_json(self.manifest_path, manifest)
+            stat = self.manifest_path.stat()
+            self._manifest_cache = manifest
+            self._manifest_stat = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
             return {"rows_received": written, "entities": len(grouped), "generation": manifest["generation"]}
 
-    def _read_object(self, entry: dict, *, symbol: str | None = None, start: str = "", end: str = "") -> list[dict]:
+    def _read_object(self, entry: dict, *, symbol: str | None = None, start: str = "", end: str = "", tail: int | None = None) -> list[dict]:
         relative = Path(entry["path"])
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("发布索引包含无效路径")
@@ -208,7 +223,21 @@ class ResearchStore:
             frame = frame.filter(pl.col("date") >= start)
         if end:
             frame = frame.filter(pl.col("date") <= end)
-        return [json.loads(value) for value in frame.select("payload").collect()["payload"]]
+        frame = frame.select("payload")
+        if tail is not None:
+            # Publication sorts by date, symbol and record identity. Filter the
+            # committed object first, then decode only the requested preview.
+            frame = frame.tail(tail)
+        return [json.loads(value) for value in frame.collect()["payload"]]
+
+    def latest_daily(self, *, source: str, symbol: str, end: str = "", limit: int = 2) -> list[dict]:
+        _valid_name(source)
+        entries = self.manifest()["datasets"].get("daily", {}).get(source, {})
+        entry = entries.get(symbol)
+        count = max(1, min(limit, 1000000))
+        if entry and entry.get("symbols") == 1 and not any(key.startswith("__all__") for key in entries):
+            return self._read_object(entry, symbol=symbol, end=end, tail=count)
+        return self.rows("daily", source=source, symbol=symbol, end=end, limit=count)
 
     def rows(
         self, dataset: str, *, symbol: str | None = None, source: str | None = None,
@@ -237,8 +266,22 @@ class ResearchStore:
         return records[-max(1, min(limit, 1000000)):]
 
     def coverage(self) -> list[dict]:
+        manifest = self.manifest()
+        today = datetime.now(UTC).date().isoformat()
+        cached = self._coverage_view
+        if cached is not None and cached[0] is manifest and cached[1] == today:
+            return copy.deepcopy(cached[2])
+        # Statistics refresh is separate from the publication lock; concurrent
+        # requests share one complete view and never see a partially built one.
+        with self._coverage_lock:
+            cached = self._coverage_view
+            if cached is None or cached[0] is not manifest or cached[1] != today:
+                self._coverage_view = (manifest, today, self._coverage_from_manifest(manifest))
+            return copy.deepcopy(self._coverage_view[2])
+
+    def _coverage_from_manifest(self, manifest: dict) -> list[dict]:
         output = []
-        for dataset, sources in self.manifest()["datasets"].items():
+        for dataset, sources in manifest["datasets"].items():
             for source, entities in sources.items():
                 entries = list(entities.values())
                 symbols = {key for key in entities if not key.startswith("__all__")}
@@ -249,12 +292,11 @@ class ResearchStore:
                     if relative.is_absolute() or ".." in relative.parts:
                         raise ValueError("发布索引包含无效路径")
                     cache_key = str(relative)
-                    with self._mutex:
-                        if cache_key not in self._bulk_symbol_cache:
-                            if len(self._bulk_symbol_cache) >= 16:
-                                self._bulk_symbol_cache.pop(next(iter(self._bulk_symbol_cache)))
-                            self._bulk_symbol_cache[cache_key] = set(pl.scan_parquet(self.root / relative).select("symbol").unique().collect()["symbol"])
-                        symbols.update(self._bulk_symbol_cache[cache_key])
+                    if cache_key not in self._bulk_symbol_cache:
+                        if len(self._bulk_symbol_cache) >= 16:
+                            self._bulk_symbol_cache.pop(next(iter(self._bulk_symbol_cache)))
+                        self._bulk_symbol_cache[cache_key] = set(pl.scan_parquet(self.root / relative).select("symbol").unique().collect()["symbol"])
+                    symbols.update(self._bulk_symbol_cache[cache_key])
                 first = [row["first_date"] for row in entries if row.get("first_date")]
                 last = [row.get("latest_observed_date", row.get("last_date")) for row in entries]
                 today = datetime.now(UTC).date().isoformat()
