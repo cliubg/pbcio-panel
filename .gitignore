@@ -98,6 +98,8 @@ docs/zhihu/
 
 # ===== 用户自定义策略(私有,不开源) =====
 data/strategies/custom/
+backend/mlruns/
+backend/mlartifacts/
 
 # ===== 临时 / 调试产物 =====
 backend._recheck*.py
