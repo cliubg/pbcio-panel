@@ -10,7 +10,7 @@ import { Funds } from './Funds'
 import { Stocks } from './Stocks'
 import { Assets } from './Assets'
 import { Strategies, Tracking } from './Strategies'
-import { ResearchHeader, usePageContext } from './ui'
+import { CatalogLayout, ResearchHeader, usePageContext } from './ui'
 import { SourceManager } from './SourceManagement'
 
 const chartRows = vi.hoisted(() => vi.fn())
@@ -41,13 +41,32 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount())
-  client.clear(); host.remove(); setResearchContext(null); vi.restoreAllMocks()
+  client.clear(); host.remove(); setResearchContext(null); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
 async function mount(component: React.ReactNode, path: string) {
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><QueryClientProvider client={client}>{component}</QueryClientProvider></MemoryRouter>))
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
 }
+
+it('keeps catalog resizing responsive and ignores callbacks queued before a page unmounts', async () => {
+  let resize = () => {}
+  const disconnect = vi.fn()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) { resize = () => callback([], this as unknown as ResizeObserver) }
+    observe() {}
+    disconnect = disconnect
+  })
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1024)
+  await mount(<CatalogLayout selected="ONE.US" catalog="目录" onClear={() => {}}>详情</CatalogLayout>, '/research/stocks')
+  expect(host.querySelector('[aria-label="标的目录"]')).not.toBeNull()
+  width.mockReturnValue(640)
+  await act(async () => resize())
+  expect(host.querySelector('[aria-label="标的目录"]')).toBeNull()
+  await act(async () => root.render(<div>其他页面</div>))
+  expect(disconnect).toHaveBeenCalledOnce()
+  expect(() => resize()).not.toThrow()
+})
 
 it('opens an index detail from the full directory and returns without losing its filters', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', compiler: '中证指数有限公司', day_change_pct: -1.333547, latest_date: '2026-12-04' }], total: 1 })

@@ -156,7 +156,9 @@ export function CatalogLayout({ selected, catalog, children, onClear, focusDetai
   const [mobileOpen, setMobileOpen] = useState(false)
   useEffect(() => {
     if (!element.current) return
-    const measure = () => setWide(element.current!.clientWidth >= 864)
+    const measure = () => {
+      if (element.current) setWide(element.current.clientWidth >= 864)
+    }
     measure()
     if (typeof ResizeObserver === 'undefined') { window.addEventListener('resize', measure); return () => window.removeEventListener('resize', measure) }
     const observer = new ResizeObserver(measure)
