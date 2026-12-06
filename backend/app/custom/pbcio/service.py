@@ -12,6 +12,15 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 
+from app import secrets_store
+from app.services.fs_utils import atomic_write_text
+from app.services.source_credentials import (
+    MissingSourceCredentialError,
+    credential_view,
+    prepare_credentials,
+    resolve_credentials,
+)
+
 from .analytics import (
     credit_spread,
     derive_quarter_cashflows,
@@ -43,7 +52,6 @@ _INDEX_SEEDS = [
     ("HSCEI.HK", "恒生中国企业指数", "HK", "^HSCE", "宽基"),
     ("HSTECH.HK", "恒生科技指数", "HK", "HSTECH.HK", "主题"),
 ]
-_SECRET_NAMES = {"token", "api_key", "secret_key", "password", "secret"}
 _BROAD_CN = {
     "000001.SH", "000010.SH", "000016.SH", "000300.SH", "000905.SH", "000852.SH",
     "000680.SH", "000688.SH", "000510.SH", "932000.CSI", "399001.SZ", "399006.SZ", "899050.BJ",
@@ -86,20 +94,16 @@ class ResearchService:
         config = self.config()
         coverage = self.store.coverage()
         issues = read_json(self.store.root / "source_issues.json", [])
+        stored = secrets_store.load(data_dir=self.data_dir)
         items = []
         for spec in self.source_specs():
             name = spec["name"]
             saved = config["sources"].get(name, {})
             values = saved.get("config", {})
-            private_fields = _SECRET_NAMES | {
-                field["name"] for field in spec.get("config_fields", []) if field.get("secret")
-            }
-            redacted = {
-                key: "********" if key in private_fields and value else value
-                for key, value in values.items()
-            }
+            redacted, storage = credential_view(spec, saved, stored)
             items.append({
                 **spec, "enabled": saved.get("enabled", False), "config": redacted,
+                "credential_storage": storage,
                 "configured": bool(values) or not any(f.get("required") for f in spec.get("config_fields", [])),
                 "coverage": [row for row in coverage if row["source"] == name],
                 "health": read_json(self.store.root / "source_health" / f"{name}.json", {}),
@@ -140,9 +144,10 @@ class ResearchService:
             raise ValueError("未注册的数据源")
         with self._lock:
             config = self.config()
-            previous = config["sources"].get(name, {}).get("config", {})
-            updates = {key: value for key, value in values.items() if value != "********"}
-            config["sources"][name] = {"enabled": enabled, "config": {**previous, **updates}}
+            saved, additions = prepare_credentials(specs[name], config["sources"].get(name, {}), values)
+            if additions:
+                secrets_store.save(additions, data_dir=self.data_dir)
+            config["sources"][name] = {**saved, "enabled": enabled}
             if not enabled:
                 for plan in config["schedules"]:
                     request = plan.get("request", {})
@@ -151,6 +156,30 @@ class ResearchService:
                         plan["paused_with_source"] = True
             write_json(self.config_path, config, private=True)
         return {"saved": True, "source": name}
+
+    def migrate_source_credentials(self, *, dry_run: bool = True) -> dict:
+        with self._lock:
+            config = self.config()
+            updates, affected = {}, []
+            for spec in self.source_specs():
+                saved = config["sources"].get(spec["name"], {})
+                prepared, additions = prepare_credentials(spec, saved, {})
+                if not additions:
+                    continue
+                fields = [field for field, ref in prepared["credential_refs"].items() if ref in additions]
+                affected.append({"source": spec["name"], "fields": sorted(fields)})
+                updates.update(additions)
+                config["sources"][spec["name"]] = prepared
+            result = {"dry_run": dry_run, "sources": affected, "migrated_fields": len(updates), "backup_id": None}
+            if dry_run or not updates:
+                return result
+            backup_id = uuid.uuid4().hex
+            backup = self.config_path.parent / "credential_migrations" / f"{backup_id}.json"
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(backup, self.config_path.read_text(encoding="utf-8"), mode=0o600, durable=True)
+            secrets_store.save(updates, data_dir=self.data_dir)
+            write_json(self.config_path, config, private=True)
+            return {**result, "backup_id": backup_id}
 
     def set_schedules(self, schedules: list[dict]) -> dict:
         known = {spec["name"]: set(spec.get("datasets", [])) for spec in self.source_specs()}
@@ -211,9 +240,12 @@ class ResearchService:
         return result
 
     def _collect(self, request: dict) -> dict:
-        from app.data_providers.pbcio import create_provider
+        from app.data_providers.pbcio import SourceError, create_provider
 
         source = request["source"]
+        spec = next((item for item in self.source_specs() if item["name"] == source), None)
+        if spec is None:
+            raise SourceError(source, "unknown_source", "未知研究数据源")
         saved = self.config()["sources"].get(source, {})
         params = dict(request.get("params", {}))
         if params.get("all_symbols") and params.get("follow_routes"):
@@ -284,29 +316,34 @@ class ResearchService:
                         first = min(first, today - timedelta(days=366))
             params["start_date"] = first.isoformat()
             params["end_date"] = today.isoformat()
-        provider_config = dict(saved.get("config", {}))
-        if source == "sec" and request["dataset"] in {"company_profiles", "financials", "filings"}:
-            wanted = {str(value).removesuffix(".US").replace("-", ".").upper()
-                      for value in params.get("symbols") or [params.get("symbol") or ""]}
-            provider_config["cik_hints"] = {
-                str(row.get("native_symbol") or row["symbol"].removesuffix(".US")).replace("-", ".").upper(): str(row["cik"])
-                for row in self.store.rows("issuer_reference", source="sec", limit=1000000)
-                if row.get("cik") and str(row.get("native_symbol") or row["symbol"].removesuffix(".US")).replace("-", ".").upper() in wanted
-            }
-        provider = create_provider(source, provider_config)
         try:
+            connection_config = resolve_credentials(spec, saved, self.data_dir)
+            provider_config = dict(connection_config)
+            if source == "sec" and request["dataset"] in {"company_profiles", "financials", "filings"}:
+                wanted = {str(value).removesuffix(".US").replace("-", ".").upper()
+                          for value in params.get("symbols") or [params.get("symbol") or ""]}
+                provider_config["cik_hints"] = {
+                    str(row.get("native_symbol") or row["symbol"].removesuffix(".US")).replace("-", ".").upper(): str(row["cik"])
+                    for row in self.store.rows("issuer_reference", source="sec", limit=1000000)
+                    if row.get("cik") and str(row.get("native_symbol") or row["symbol"].removesuffix(".US")).replace("-", ".").upper() in wanted
+                }
+            provider = create_provider(source, provider_config)
             result = provider.fetch(request["dataset"], params)
         except Exception as exc:
-            from app.data_providers.pbcio import SourceError
-
+            error = SourceError(source, "configuration", str(exc)) if isinstance(exc, MissingSourceCredentialError) else exc
             self._source_health(source, request["dataset"], {
-                "status": "failed", "error_category": exc.category if isinstance(exc, SourceError) else type(exc).__name__,
-                "error": str(exc)[:300] if isinstance(exc, SourceError) else "取数未成功，保留上次发布",
+                "status": "failed", "error_category": error.category if isinstance(error, SourceError) else type(error).__name__,
+                "error": str(error)[:300] if isinstance(error, SourceError) else "取数未成功，保留上次发布",
             })
+            if error is not exc:
+                raise error from None
             raise
-        if self.config()["sources"].get(source, {}) != saved:
-            from app.data_providers.pbcio import SourceError
-
+        current = self.config()["sources"].get(source, {})
+        try:
+            same_credentials = resolve_credentials(spec, current, self.data_dir) == connection_config
+        except MissingSourceCredentialError:
+            same_credentials = False
+        if current != saved or not same_credentials:
             raise SourceError(source, "configuration_changed", "来源配置在取数期间改变，本次未发布，保留上次有效数据；请按当前配置重试")
         if request["dataset"] == "futures_daily" and params.get("actual_equity_contracts"):
             result.rows = [row for row in result.rows if re.fullmatch(r"(?:IF|IH|IC|IM)\d{4}\.CFX", str(row.get("symbol", "")))]

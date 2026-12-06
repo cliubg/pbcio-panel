@@ -28,6 +28,39 @@ def test_file_path_points_to_user_data_secrets(data_dir: Path) -> None:
     assert secrets_store.file_path() == data_dir / "user_data" / "secrets.json"
 
 
+def test_explicit_data_roots_keep_credentials_and_cache_separate(tmp_path: Path) -> None:
+    one, two = tmp_path / 'one', tmp_path / 'two'
+    secrets_store.save({'source_key': 'synthetic-one'}, data_dir=one)
+    secrets_store.save({'source_key': 'synthetic-two'}, data_dir=two)
+    assert secrets_store.load(data_dir=one)['source_key'] == 'synthetic-one'
+    assert secrets_store.load(data_dir=two)['source_key'] == 'synthetic-two'
+    secrets_store.clear('source_key', data_dir=one)
+    assert secrets_store.load(data_dir=one) == {}
+    assert secrets_store.load(data_dir=two)['source_key'] == 'synthetic-two'
+
+
+def test_concurrent_native_and_extension_updates_preserve_all_fields(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda number: secrets_store.save({f'connection_{number}': str(number)}, data_dir=tmp_path), range(24)))
+    assert secrets_store.load(data_dir=tmp_path) == {f'connection_{number}': str(number) for number in range(24)}
+
+
+def test_atomic_editor_replacement_with_matching_size_and_mtime_reloads(tmp_path: Path) -> None:
+    import os
+
+    secrets_store.save({'source_key': 'synthetic-one'}, data_dir=tmp_path)
+    path = secrets_store.file_path(data_dir=tmp_path)
+    before = path.stat()
+    replacement = path.with_suffix('.replacement')
+    replacement.write_text(path.read_text().replace('synthetic-one', 'synthetic-two'))
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert replacement.stat().st_size == before.st_size
+    replacement.replace(path)
+    assert secrets_store.load(data_dir=tmp_path)['source_key'] == 'synthetic-two'
+
+
 def test_external_edit_is_picked_up_without_restart(data_dir: Path) -> None:
     secrets_store.save({"ai_model": "old-model", "ai_base_url": "https://old.example/v1"})
     assert secrets_store.get_ai_config("ai_model") == "old-model"

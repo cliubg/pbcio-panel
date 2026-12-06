@@ -68,6 +68,27 @@ it('keeps catalog resizing responsive and ignores callbacks queued before a page
   expect(() => resize()).not.toThrow()
 })
 
+it('moves legacy source credentials through the shared manager and shows the new native storage state', async () => {
+  let migrated = false
+  vi.mocked(api.pbcioSources).mockImplementation(async () => ({
+    sources: [{ name: 'tushare', display_name: 'Tushare', datasets: ['fund_profiles'],
+      config_fields: [{ name: 'token', label: 'API Token', secret: true }], config: { token: '********' }, enabled: true, configured: true,
+      credential_storage: { token: migrated ? 'tsp' : 'legacy_config' } }], routes: {}, schedules: [], generation: 1,
+  }))
+  const move = vi.spyOn(api, 'pbcioMigrateCredentials').mockImplementation(async () => {
+    migrated = true
+    return { dry_run: false, migrated_fields: 1, backup_id: 'synthetic-backup-id', sources: [{ source: 'tushare', fields: ['token'] }] }
+  })
+  await mount(<SourceManager />, '/settings?source_view=config&source=tushare')
+  expect(host.textContent).toContain('旧研究配置（待迁移）')
+  const migrate = [...host.querySelectorAll('button')].find(button => button.textContent === '迁移旧配置凭据')!
+  await act(async () => migrate.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(move).toHaveBeenCalledExactlyOnceWith(false)
+  expect(host.textContent).toContain('TSP 统一凭据文件')
+  expect(host.textContent).toContain('synthetic-backup-id')
+})
+
 it('opens an index detail from the full directory and returns without losing its filters', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', compiler: '中证指数有限公司', day_change_pct: -1.333547, latest_date: '2026-12-04' }], total: 1 })
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })

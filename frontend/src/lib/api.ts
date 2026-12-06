@@ -2868,6 +2868,10 @@ export const api = {
   }>('/api/custom/pbcio/sources'),
   pbcioSaveSource: (name: string, config: Record<string, unknown>, enabled: boolean) =>
     request('/api/custom/pbcio/sources/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ config, enabled }) }),
+  pbcioMigrateCredentials: (dryRun = true) =>
+    request<{ dry_run: boolean; migrated_fields: number; backup_id: string | null; sources: { source: string; fields: string[] }[] }>(
+      '/api/custom/pbcio/sources/credentials/migrate', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) },
+    ),
   pbcioCoverage: () => request<{ datasets: import('./pbcioTypes').ResearchCoverage[]; generation: number }>('/api/custom/pbcio/coverage'),
   pbcioRuntime: () => request<{ product_version: string; upstream_version: string; build_id: string; pid: number; data_root_id: string }>('/api/custom/pbcio/runtime', { quiet: true }),
   pbcioSync: (source: string, dataset: string, params: Record<string, unknown>, priority = 1) =>

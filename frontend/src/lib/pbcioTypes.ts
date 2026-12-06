@@ -20,6 +20,7 @@ export interface ResearchSource {
   config: Record<string, unknown>
   enabled: boolean
   configured: boolean
+  credential_storage?: Record<string, 'tsp' | 'legacy_config' | 'environment' | 'keychain' | 'missing' | 'unset'>
   health?: Record<string, ResearchRow>
   coverage?: ResearchCoverage[]
   issues?: ResearchRow[]

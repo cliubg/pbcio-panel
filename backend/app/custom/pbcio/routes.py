@@ -64,6 +64,10 @@ class SourceConfig(BaseModel):
     enabled: bool = False
 
 
+class CredentialMigrationRequest(BaseModel):
+    dry_run: bool = True
+
+
 class SyncRequest(BaseModel):
     source: str = Field(min_length=1, max_length=64)
     dataset: str = Field(min_length=1, max_length=64)
@@ -127,6 +131,14 @@ def catalog(
 @router.get("/sources")
 def sources(request: Request):
     return _service(request).sources()
+
+
+@router.post("/sources/credentials/migrate", dependencies=_MANAGE)
+def migrate_credentials(request: Request, body: CredentialMigrationRequest):
+    try:
+        return _service(request).migrate_source_credentials(dry_run=body.dry_run)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.put("/sources/{name}", dependencies=_MANAGE)

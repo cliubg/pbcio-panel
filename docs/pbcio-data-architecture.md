@@ -48,10 +48,47 @@ additional time series and reference facts. Source adapters own vendor
 requests, pagination and explicit field conversion. Host services own
 credentials, scheduling, publication, validation and queries.
 
-Credentials belong in the existing `secrets_store`, with explicit references
-to existing environment or Keychain credentials retained where configured.
-Configuration migration must preserve the active connection and allow rollback;
-it must not copy a secret into a public export, task receipt or data manifest.
+Research credentials now use the existing `secrets_store`, under the same
+data root as the host. New saves keep `credential_refs` in the source entry
+and place values in `user_data/secrets.json` with mode 0600. Existing environment
+and Keychain references retain their fallback order. The native store isolates
+its cache by path and file identity and serializes in-process merged writes.
+
+Legacy source configuration remains readable. The management-only migration
+endpoint defaults to a read-only preview; an explicit apply saves the original
+configuration under `user_data/pbcio/credential_migrations` before switching its
+references. The settings panel exposes storage states and performs that same
+migration. Only field names, counts and a backup ID appear in the receipt.
+
+Each credential edit stages a new immutable reference, so a failed configuration
+write leaves the active reference usable. Old references are retained for
+recovery. Missing references fail explicitly; changed configuration or referenced
+values during a fetch prevent publication. Restoring the private configuration
+backup restores its previous references or legacy literals. Backups, secrets
+and source configuration stay local; a public export, task receipt or data
+manifest must not contain their secret values.
+
+This unifies credential persistence. Native source registration and typed-table
+migration remain separate integration work.
+
+The existing management API now has these credential behaviors:
+
+- `GET /api/custom/pbcio/sources` returns redacted configuration and per-field
+  `credential_storage`: `tsp`, `legacy_config`, `environment`, `keychain`,
+  `missing` or `unset`. Storage state is separate from successful authentication
+  and dataset entitlement.
+- `PUT /api/custom/pbcio/sources/{name}` preserves a secret when the input is
+  `********`. An empty value removes its active local reference while retaining
+  explicitly configured environment and Keychain fallbacks.
+- `POST /api/custom/pbcio/sources/credentials/migrate` defaults to
+  `{"dry_run": true}`. Applying `{"dry_run": false}` returns the original
+  configuration's private backup ID. The native management-session guard
+  applies to preview and apply.
+
+For configuration rollback, stop the related update plans, restore the selected
+private backup as `user_data/pbcio/research.json`, verify the source and then
+resume its plans. The staged credential values remain available for referenced
+snapshots; replacing a source configuration does not delete them.
 
 Dataset definitions must expose the following through data management:
 

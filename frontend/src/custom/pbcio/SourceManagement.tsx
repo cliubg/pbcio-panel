@@ -37,6 +37,7 @@ export function SourceManager({ highlight: _highlight }: { highlight?: string } 
 }
 
 const SOURCE_METHODS: Record<string, string> = { tushare: '官方 API', sec: '官方 API；可选低频原件补充', alpaca: '官方 API', fred: '官方 API / 公开序列', treasury: '官方 XML', nasdaq: '官方目录 / RSS / 公开报价', chinamoney: '官方公开接口', chinabond: '官方公开曲线', shenwan: '官方公开资料', hsi: '官方公开资料', yahoo: '公开行情接口', eastmoney: '公开资料解析', tickflow_free: '公开历史接口', sina: '公开报价接口', choice: '已有授权 SDK', ifind: '已有授权 MCP', csi: '官方成分文件' }
+const CREDENTIAL_STORAGE: Record<string, string> = { tsp: 'TSP 统一凭据文件', legacy_config: '旧研究配置（待迁移）', environment: '环境变量引用', keychain: '系统钥匙串引用', missing: '引用缺失，请重新保存', unset: '未配置' }
 const intervalLabel = (minutes: number) => minutes % 1440 === 0 ? `每 ${minutes / 1440} 天` : minutes % 60 === 0 ? `每 ${minutes / 60} 小时` : `每 ${minutes} 分钟`
 
 function SourceOverview() {
@@ -84,8 +85,17 @@ export function ResearchSourcesPanel() {
   const { params, update } = useSelection()
   const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, refetchInterval: 15000 })
   const selected = sources.data?.sources.find(item => item.name === params.get('source')) || sources.data?.sources[0]
+  const qc = useQueryClient()
+  const legacyCount = (sources.data?.sources ?? []).reduce((count, source) => count + Object.values(source.credential_storage ?? {}).filter(storage => storage === 'legacy_config').length, 0)
+  const migration = useMutation({ mutationFn: () => api.pbcioMigrateCredentials(false), onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioSources }), onError: actionError })
   return <section className="space-y-4">
-    <Notice error={sources.error} loading={sources.isLoading} />
+    <Notice error={sources.error ?? migration.error} loading={sources.isLoading} />
+    <section className="space-y-3 rounded-lg border border-border p-4" aria-label="本机凭据管理">
+      <h2 className="font-medium">本机凭据管理</h2>
+      <p className="text-sm text-secondary">新保存的密钥进入 TSP 统一凭据文件，来源配置保留引用。环境变量与钥匙串引用继续使用；连接和数据权益按真实试拉结果显示。</p>
+      <div className="flex flex-wrap items-center gap-3"><span className="text-sm">旧配置中待迁移凭据 {legacyCount} 项</span><Button onClick={() => migration.mutate()} disabled={migration.isPending || !legacyCount}>迁移旧配置凭据</Button></div>
+      {migration.data?.backup_id && <p role="status" className="text-sm text-secondary">已迁移 {migration.data.migrated_fields} 项，原配置恢复副本编号 {migration.data.backup_id}</p>}
+    </section>
     <div className="pbcio-controls"><label>维护的数据来源 <select aria-label="维护的数据来源" className={inputClass} value={selected?.name || ''} onChange={event => {
       const next = sources.data?.sources.find(item => item.name === event.target.value)
       const compatible = next?.datasets.includes(params.get('dataset') || '')
@@ -168,6 +178,7 @@ function SourceEditor({ source }: { source: ResearchSource }) {
     <div><h2 className="font-medium">{source.display_name}</h2><p className="mt-1 text-sm text-secondary">{source.description}</p></div>
     {source.issues?.filter(issue => issue.status === 'open').map(issue => <section key={String(issue.id)} className="space-y-2 rounded-lg border border-border p-3"><h3 className="text-sm font-medium">已知数据问题：{String(issue.symbol || issue.dataset)}</h3><p className="text-sm">{String(issue.message)}</p><div className="text-xs text-secondary">已核源端截止 {String(issue.source_latest_date || '—')} · 已发布待同步日期 {Array.isArray(issue.missing_dates) ? issue.missing_dates.join('、') : '—'} · 核验 {String(issue.detected_at || '—')}</div><p className="text-xs text-secondary">{String(issue.handling || '')}</p></section>)}
     <div className="text-sm text-secondary">数据集 {source.datasets.map(dataset => DATASET_LABELS[dataset] || dataset).join('、')}</div>
+    {Object.values(source.credential_storage ?? {}).some(storage => storage !== 'unset') && <section className="space-y-2"><h3 className="text-sm font-medium">凭据保存位置</h3><Records rows={Object.entries(source.credential_storage ?? {}).filter(([, storage]) => storage !== 'unset').map(([field, storage]) => ({ field: source.config_fields.find(item => item.name === field)?.label || field, storage: CREDENTIAL_STORAGE[storage] || storage }))} columns={[["field", "凭据字段"], ["storage", "保存位置或引用状态"]]} /></section>}
     <h3 className="text-sm font-medium">各项能力的真实试拉状态</h3><p className="text-xs text-secondary">适配能力与实际账户可用分开显示。点击数据集可准备试拉，未试拉的能力保持待验。</p>
     <div className="max-h-80 overflow-auto"><Records rows={source.datasets.map(dataset => { const row = source.health?.[dataset] || {}; return { ...row, dataset_id: dataset, dataset: DATASET_LABELS[dataset] || dataset, status: STATUS_LABELS[String(row.status)] || row.status || '已适配，尚未真实试拉' } })} columns={[['dataset', '数据集／点击试拉'], ['status', '实际结果'], ['rows_received', '接收记录'], ['checked_at', '检查时点'], ['error', '实际错误']]} onSelect={row => { update({ dataset: String(row.dataset_id), sync_params: '', symbol: '', route: '' }); document.getElementById('pbcio-source-sync')?.scrollIntoView?.({ block: 'start' }) }} /></div>
     {Object.entries(source.health || {}).filter(([, row]) => row.job_id).map(([dataset, row]) => <Link className="mr-4 inline-block text-xs text-accent underline" key={dataset} to={'/research/tasks?job=' + String(row.job_id)}>{DATASET_LABELS[dataset] || dataset} 最近试拉回执 ↗</Link>)}

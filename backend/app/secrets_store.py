@@ -11,41 +11,50 @@ import copy
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 from app.services.fs_utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
-# (mtime_ns, size) 签名缓存 — 与 preferences.load 同模式。
+# (path, inode, mtime_ns, size) 签名缓存，隔离不同实例并识别原子替换。
 # 实时行情每轮的 webhook/邮件判定会多次读 secrets, 避免每次全文件读+JSON 解析。
 _cache: dict | None = None
-_cache_sig: tuple[int, int] | None = None
+_cache_sig: tuple[str, int, int, int] | None = None
+_lock = threading.RLock()
 
 
-def _path() -> Path:
-    from app.config import settings
-    p = settings.data_dir / "user_data" / "secrets.json"
+def _path(data_dir: Path | None = None) -> Path:
+    if data_dir is None:
+        from app.config import settings
+        data_dir = settings.data_dir
+    p = Path(data_dir) / "user_data" / "secrets.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
 
-def file_path() -> Path:
+def file_path(*, data_dir: Path | None = None) -> Path:
     """secrets.json 绝对路径 (设置页展示用)。
 
     该文件是 AI 与数据源 Key 的统一配置源, 支持用户用编辑器直接修改;
     load() 按 mtime 签名缓存失效, 外部保存后下一次请求即读取最新内容,
     无需重启。
     """
-    return _path()
+    return _path() if data_dir is None else _path(data_dir)
 
 
-def load() -> dict:
+def load(*, data_dir: Path | None = None) -> dict:
     """读取 secrets.json (带 mtime 签名缓存)。返回深拷贝, 调用方可自由修改。"""
+    with _lock:
+        return _load(_path() if data_dir is None else _path(data_dir))
+
+
+def _load(p: Path) -> dict:
     global _cache, _cache_sig
-    p = _path()
     try:
-        sig = (p.stat().st_mtime_ns, p.stat().st_size)
+        stat = p.stat()
+        sig = (str(p.resolve()), stat.st_ino, stat.st_mtime_ns, stat.st_size)
     except OSError:
         return {}
     if _cache is not None and sig == _cache_sig:
@@ -62,32 +71,34 @@ def load() -> dict:
     return copy.deepcopy(_cache)
 
 
-def save(updates: dict) -> dict:
+def save(updates: dict, *, data_dir: Path | None = None) -> dict:
     """合并写入(不会清掉未提及的字段)。返回新内容。"""
-    current = load()
-    current.update({k: v for k, v in updates.items() if v is not None})
-    p = _path()
-    atomic_write_text(
-        p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600,
-    )
-    return current
+    with _lock:
+        current = load() if data_dir is None else load(data_dir=data_dir)
+        current.update({k: v for k, v in updates.items() if v is not None})
+        p = _path() if data_dir is None else _path(data_dir)
+        atomic_write_text(
+            p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600,
+        )
+        return current
 
 
-def clear(*keys: str) -> dict:
+def clear(*keys: str, data_dir: Path | None = None) -> dict:
     """清掉指定字段(留空清全部)。"""
-    p = _path()
-    if not p.exists():
-        return {}
-    if not keys:
-        p.unlink()
-        return {}
-    current = load()
-    for k in keys:
-        current.pop(k, None)
-    atomic_write_text(
-        p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600,
-    )
-    return current
+    with _lock:
+        p = _path() if data_dir is None else _path(data_dir)
+        if not p.exists():
+            return {}
+        if not keys:
+            p.unlink()
+            return {}
+        current = load() if data_dir is None else load(data_dir=data_dir)
+        for k in keys:
+            current.pop(k, None)
+        atomic_write_text(
+            p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600,
+        )
+        return current
 
 
 def get_tickflow_key() -> str:
