@@ -10,6 +10,8 @@ import { SourceRouting } from './SourceManagement'
 const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据' }
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
 const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'mcp_config_path', 'user_agent'])
+const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
+
 
 export function SourceDetail({ source, refresh }: { source: ManagedDataSourceItem; refresh: () => void }) {
   const qc = useQueryClient()
@@ -72,8 +74,8 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const timed = ['daily', 'series', 'yield_curve', 'fund_nav', 'fund_dividends', 'futures_daily', 'adj_factor'].includes(base.dataset)
   const sync = useMutation({ mutationFn: () => {
     const params = { ...base.params }
-    if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes }
-    if (history && timed) { delete params.rolling_days; delete params.date; params.start_date = start; params.end_date = end }
+    if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes; delete params.actual_equity_contracts }
+    if (history && timed) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
     return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
   }, onSuccess: result => { setJobId(result.job?.id || result.jobs?.[0]?.id || ''); refresh() }, onError: actionError })
   const job = useQuery({ queryKey: ['source-sync-job', jobId], queryFn: () => api.pbcioJob(jobId), enabled: !!jobId, refetchInterval: query => {
@@ -91,7 +93,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
         const next = plans.find(item => item.id === event.target.value)
         const params = next ? requestOf(next).params : {}
         setOperation(event.target.value); setSymbol(String(params.symbol || '')); setHistory(false)
-      }}>{plans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{source.datasets.filter(dataset => !plans.some(item => requestOf(item).dataset === dataset) && dataset !== 'capabilities').map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
+      }}>{plans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || item.name || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{source.datasets.filter(dataset => !plans.some(item => requestOf(item).dataset === dataset) && dataset !== 'capabilities').map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
       <p className="text-xs text-secondary">默认范围：{scope}。</p>
       <label className="flex flex-col gap-1 text-sm">指定股票、基金或指标代码（可选）<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder="留空使用上面的默认范围" /></label>
       {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => setHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
@@ -100,6 +102,6 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
       <Notice error={sync.error ?? job.error ?? toggle.error} />
       {job.data?.job && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm"><p>{STATUS[job.data.job.status] || job.data.job.status}{job.data.job.result?.rows_received != null && ' · 接收 ' + job.data.job.result.rows_received + ' 条'}</p>{job.data.job.error && <p className="text-danger">{job.data.job.error}</p>}</div>}
     </section>
-    {plans.length > 0 && <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">自动更新</h3><p className="text-xs text-secondary">以下开关控制各项已配置的自动计划，范围按计划名称显示。</p><div className="max-h-64 overflow-auto space-y-2">{plans.map(item => <label key={String(item.id)} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!item.enabled} disabled={toggle.isPending || !source.enabled} onChange={() => toggle.mutate(item.id)} /><span>{String(item.label || item.id)}<span className="ml-2 text-xs text-secondary">每 {Number(item.interval_minutes || 60)} 分钟</span></span></label>)}</div></section>}
+    {plans.length > 0 && <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">自动更新</h3><p className="text-xs text-secondary">以下开关控制各项已配置的自动计划，范围按计划名称显示。</p><div className="max-h-64 overflow-auto space-y-2">{plans.map(item => <label key={String(item.id)} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!item.enabled} disabled={toggle.isPending || !source.enabled} onChange={() => toggle.mutate(item.id)} /><span>{String(item.label || item.name || item.id)}<span className="ml-2 text-xs text-secondary">{frequency(Number(item.interval_minutes || 60))}</span></span></label>)}</div></section>}
   </>
 }

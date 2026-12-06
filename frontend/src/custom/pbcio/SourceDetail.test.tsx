@@ -13,10 +13,34 @@ vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssist
 
 afterEach(() => vi.restoreAllMocks())
 
+it('honors a specified contract and history window instead of the saved whole-market rolling scope', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = { name: 'pbcio.research:tushare', source_name: 'tushare', extension_id: 'pbcio.research', catalog_id: 'pbcio.research', display_name: 'Tushare',
+    datasets: ['futures_daily'], config_fields: [], config: {}, enabled: true, configured: true,
+    update_plans: [{ id: 'futures', name: '股指期货行情', request: { source: 'tushare', dataset: 'futures_daily', params: {
+      all_symbols: true, follow_routes: true, actual_equity_contracts: true, latest_business_days: 3, start_date: '2026-12-04', end_date: '2026-12-04',
+    } } }] }
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({})
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/settings?symbol=IF2612.CFX']}><QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    const history = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('补齐指定历史区间'))!.querySelector('input')!
+    await act(async () => history.click())
+    const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '立即同步')!
+    await act(async () => submit.click())
+    expect(sync).toHaveBeenCalledExactlyOnceWith('tushare', 'futures_daily', { symbol: 'IF2612.CFX', start_date: '2026-12-04', end_date: '2026-12-04' }, 1)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
+
 it('configures, tests and synchronizes a selected source without exposing JSON in the main workflow', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const request = { source: 'tushare', dataset: 'fund_nav', params: { symbol: '000001.OF', start_date: '2026-12-03', end_date: '2026-12-04' } }
-  const plan = { id: 'fund-nav', label: '基金净值', request, priority: 0, enabled: false, interval_minutes: 1440 }
+  const plan = { id: 'fund-nav', name: '场外基金净值更新', request, priority: 0, enabled: false, interval_minutes: 1440 }
   const source: ManagedDataSourceItem = { name: 'pbcio.research:tushare', source_name: 'tushare', extension_id: 'pbcio.research', catalog_id: 'pbcio.research', display_name: 'Tushare',
     datasets: ['fund_nav'], dataset_labels: { fund_nav: '基金净值' }, config_fields: [{ name: 'token', label: 'API Token', secret: true }, { name: 'timeout', label: '超时', default: 20 }],
     config: { token: '********', timeout: 20 }, enabled: true, configured: true, update_plans: [plan] }
@@ -42,6 +66,7 @@ it('configures, tests and synchronizes a selected source without exposing JSON i
     expect(host.querySelector('[aria-label="超时"]')?.closest('details')).not.toBeNull()
     expect(host.textContent).not.toContain('附加同步参数')
     expect(host.textContent).not.toContain('在用 A 股行情能力')
+    expect(host.querySelector('[aria-label="同步内容"]')?.textContent).toContain('场外基金净值更新')
     await click('保存配置')
     expect(save).toHaveBeenCalledExactlyOnceWith('tushare', { token: '********', timeout: 20 }, true)
     await click('测试连接')
@@ -50,7 +75,7 @@ it('configures, tests and synchronizes a selected source without exposing JSON i
     await click('立即同步')
     expect(sync).toHaveBeenCalledExactlyOnceWith('tushare', 'fund_nav', request.params, 0)
     expect(host.textContent).toContain('接收 2 条')
-    const auto = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('每 1440 分钟'))!.querySelector('input')!
+    const auto = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('每天'))!.querySelector('input')!
     await act(async () => auto.click())
     await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
     expect(schedules).toHaveBeenCalledWith([{ ...plan, enabled: true }, untouched])
