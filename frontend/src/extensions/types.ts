@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import type { PluginDataSourceItem } from '@/lib/api'
+import type { ManagedDataSourceItem, PluginDataSourceItem } from '@/lib/api'
 import type { BrandIconProps } from '@/components/BrandIcons'
 import type { NavItem } from '@/lib/listNav'
 
@@ -13,6 +13,10 @@ export interface FrontendSlotContextMap {
   }
   'settings.data-sources.detail-actions': {
     plugin: PluginDataSourceItem
+    refresh: () => void
+  }
+  'settings.data-sources.detail': {
+    source: ManagedDataSourceItem
     refresh: () => void
   }
   'layout.navigation.extra': {

@@ -11,7 +11,7 @@ import { Stocks } from './Stocks'
 import { Assets } from './Assets'
 import { Strategies, Tracking } from './Strategies'
 import { CatalogLayout, ResearchHeader, usePageContext } from './ui'
-import { SourceManager } from './SourceManagement'
+import { SourceManager, SourceRouting, SyncForm } from './SourceManagement'
 
 const chartRows = vi.hoisted(() => vi.fn())
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => <div>真实图表组件占位</div> }))
@@ -68,25 +68,11 @@ it('keeps catalog resizing responsive and ignores callbacks queued before a page
   expect(() => resize()).not.toThrow()
 })
 
-it('moves legacy source credentials through the shared manager and shows the new native storage state', async () => {
-  let migrated = false
-  vi.mocked(api.pbcioSources).mockImplementation(async () => ({
-    sources: [{ name: 'tushare', display_name: 'Tushare', datasets: ['fund_profiles'],
-      config_fields: [{ name: 'token', label: 'API Token', secret: true }], config: { token: '********' }, enabled: true, configured: true,
-      credential_storage: { token: migrated ? 'tsp' : 'legacy_config' } }], routes: {}, schedules: [], generation: 1,
-  }))
-  const move = vi.spyOn(api, 'pbcioMigrateCredentials').mockImplementation(async () => {
-    migrated = true
-    return { dry_run: false, migrated_fields: 1, backup_id: 'synthetic-backup-id', sources: [{ source: 'tushare', fields: ['token'] }] }
-  })
+it('keeps the existing settings entry instead of wrapping it in a second source manager', async () => {
   await mount(<SourceManager />, '/settings?source_view=config&source=tushare')
-  expect(host.textContent).toContain('旧研究配置（待迁移）')
-  const migrate = [...host.querySelectorAll('button')].find(button => button.textContent === '迁移旧配置凭据')!
-  await act(async () => migrate.click())
-  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
-  expect(move).toHaveBeenCalledExactlyOnceWith(false)
-  expect(host.textContent).toContain('TSP 统一凭据文件')
-  expect(host.textContent).toContain('synthetic-backup-id')
+  expect(host.textContent).toContain('在用行情配置')
+  expect(host.textContent).not.toContain('数据链路与更新')
+  expect(host.textContent).not.toContain('在用 A 股行情能力')
 })
 
 it('opens an index detail from the full directory and returns without losing its filters', async () => {
@@ -352,29 +338,17 @@ function sourceFixture() {
   ], routes: { 'daily:US': 'yahoo' }, schedules: [{ id: 'us-daily', name: '美股日线每日更新', enabled: false, interval_minutes: 1440, request: { source: 'yahoo', dataset: 'daily', params: { all_symbols: true, follow_routes: true, market: 'US', asset_type: 'stock' } } }], generation: 1 }
 }
 
-it('shows the actual source plans and all management controls inside the existing settings entry', async () => {
-  vi.spyOn(api, 'pbcioSources').mockResolvedValue(sourceFixture())
-  await mount(<SourceManager />, '/settings?tab=data-sources')
-  expect(host.textContent).toContain('美股日线每日更新')
-  expect(host.textContent).toContain('尚未启用')
-  for (const label of ['数据链路与更新', '来源配置与试拉', '主源与切换', '在用 A 股行情能力']) expect([...host.querySelectorAll('button')].some(button => button.textContent === label)).toBe(true)
-  const config = [...host.querySelectorAll('button')].find(button => button.textContent === '来源配置与试拉')!
-  await act(async () => config.click())
-  expect(host.textContent).toContain('保存配置')
-  expect(host.textContent).toContain('提交取数任务')
-})
-
 it('keeps source preview read only and requires explicit acknowledgement before applying a changed basis', async () => {
   vi.spyOn(api, 'pbcioSources').mockResolvedValue(sourceFixture())
   vi.spyOn(api, 'pbcioRouteEvents').mockResolvedValue({ events: [] })
   vi.spyOn(api, 'pbcioRoutePreview').mockResolvedValue({ key: 'daily:AAPL.US', previous_source: 'yahoo', target_source: 'sina', affected_entities: 1, target_entities_with_history: 1, first_date: '2025-12-01', last_date: '2026-12-04', warnings: ['价基变化'], changes: { price_basis: { before: 'split_adjusted', after: 'raw' } }, requires_acknowledgement: true, can_apply: true, preview_token: 'a'.repeat(64) })
   vi.spyOn(api, 'pbcioRouteApply').mockResolvedValue({ saved: true, event: { id: 'b'.repeat(32) } })
-  await mount(<SourceManager />, '/settings?tab=data-sources&source_view=routing&source=sina&symbol=AAPL.US')
-  const preview = [...host.querySelectorAll('button')].find(button => button.textContent === '预览历史与切换影响')!
+  await mount(<SourceRouting />, '/settings?tab=data-sources&source=sina&symbol=AAPL.US')
+  const preview = [...host.querySelectorAll('button')].find(button => button.textContent === '检查可用数据')!
   await act(async () => preview.click())
-  for (let count = 0; count < 30 && ![...host.querySelectorAll('button')].some(button => button.textContent === '确认保存主源与更新安排'); count++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
+  for (let count = 0; count < 30 && ![...host.querySelectorAll('button')].some(button => button.textContent === '确认套用'); count++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
   expect(api.pbcioRouteApply).not.toHaveBeenCalled()
-  const save = [...host.querySelectorAll('button')].find(button => button.textContent === '确认保存主源与更新安排')!
+  const save = [...host.querySelectorAll('button')].find(button => button.textContent === '确认套用')!
   expect(save.disabled).toBe(true)
   const acknowledgement = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('我已了解上述'))!.querySelector('input')!
   await act(async () => acknowledgement.click())
@@ -387,27 +361,12 @@ it('links a submitted source trial to its actual receipt and displays completion
   vi.spyOn(api, 'pbcioSources').mockResolvedValue(sourceFixture())
   vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job: { id: 'trial-one', status: 'queued', request: { source: 'yahoo', dataset: 'daily', params: {} }, created_at: '', started_at: null, finished_at: null, attempts: 0, result: null, error: null } })
   vi.spyOn(api, 'pbcioJob').mockResolvedValue({ job: { id: 'trial-one', status: 'succeeded', request: { source: 'yahoo', dataset: 'daily', params: {} }, created_at: '', started_at: '', finished_at: '', attempts: 1, result: { rows_received: 2 }, error: null } })
-  await mount(<SourceManager />, '/settings?tab=data-sources&source_view=config&source=yahoo&dataset=daily')
+  await mount(<SyncForm fixedSource="yahoo" />, '/research/tasks?dataset=daily')
   const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '提交取数任务')!
   await act(async () => submit.click())
   for (let count = 0; count < 30 && !host.textContent?.includes('本次实际状态'); count++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
   expect(host.textContent).toContain('本次实际状态：完成')
   expect([...host.querySelectorAll('a')].some(link => link.getAttribute('href') === '/research/tasks?job=trial-one')).toBe(true)
-})
-
-it('chooses a supported dataset when switching to a source without the former capability', async () => {
-  const sources = sourceFixture()
-  sources.sources.push({ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true, coverage: [] })
-  vi.mocked(api.pbcioSources).mockResolvedValue(sources)
-  vi.spyOn(api, 'pbcioSync').mockResolvedValue({})
-  await mount(<SourceManager />, '/settings?tab=data-sources&source_view=config&source=yahoo&dataset=daily')
-  const source = host.querySelector('[aria-label="维护的数据来源"]') as HTMLSelectElement
-  await act(async () => { source.value = 'fred'; source.dispatchEvent(new Event('change', { bubbles: true })) })
-  const symbol = host.querySelector('[aria-label="同步标的"]') as HTMLInputElement
-  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(symbol, 'DEXCHUS'); symbol.dispatchEvent(new Event('input', { bubbles: true })) })
-  const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '提交取数任务')!
-  await act(async () => submit.click())
-  expect(api.pbcioSync).toHaveBeenCalledWith('fred', 'series', expect.objectContaining({ symbol: 'DEXCHUS' }), 0)
 })
 
 it('reads the configured fund holding source and preserves its weight denominator', async () => {

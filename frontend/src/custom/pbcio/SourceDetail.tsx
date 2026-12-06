@@ -1,0 +1,105 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
+import { api, type ManagedDataSourceItem } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
+import type { ResearchRow } from '@/lib/pbcioTypes'
+import { Button, inputClass, initialDates, Notice, Records, actionError, usePageContext } from './ui'
+import { SourceRouting } from './SourceManagement'
+
+const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据' }
+const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
+const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'mcp_config_path', 'user_agent'])
+
+export function SourceDetail({ source, refresh }: { source: ManagedDataSourceItem; refresh: () => void }) {
+  const qc = useQueryClient()
+  const [params] = useSearchParams()
+  const [config, setConfig] = useState<Record<string, unknown>>(() => ({ ...Object.fromEntries(source.config_fields.map(field => [field.name, field.default ?? ''])), ...source.config }))
+  const [enabled, setEnabled] = useState(source.enabled)
+  const [showUsage, setShowUsage] = useState(params.get('source_view') === 'routing' || params.get('use_source') === '1')
+  const update = () => { refresh(); qc.invalidateQueries({ queryKey: QK.pbcioSources }) }
+  usePageContext({ page: '数据源设置', domain: '数据管理', dataset: 'sources', filters: { source: source.source_name } }, true, source.datasets.length)
+  const save = useMutation({ mutationFn: () => {
+    const values = { ...config }
+    for (const field of source.config_fields) if (field.default && typeof field.default === 'object' && typeof values[field.name] === 'string') values[field.name] = JSON.parse(values[field.name] as string)
+    return api.pbcioSaveSource(source.source_name, values, enabled)
+  }, onSuccess: () => { setConfig(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key, source.config_fields.some(field => field.name === key && field.secret) && value ? '********' : value]))); update() }, onError: actionError })
+  const test = useMutation({ mutationFn: () => api.pbcioTestSource(source.source_name), onSuccess: update, onError: actionError })
+  const connection = test.data ?? source.connection_test
+  const renderField = (field: ManagedDataSourceItem['config_fields'][number]) => <label key={field.name} className="flex min-w-0 flex-col gap-1 text-sm">{field.label || field.name}
+    <input aria-label={field.label || field.name} type={field.secret ? 'password' : typeof field.default === 'boolean' ? 'checkbox' : typeof field.default === 'number' ? 'number' : 'text'} autoComplete="off" className={inputClass}
+      checked={typeof field.default === 'boolean' ? config[field.name] === true || config[field.name] === 'true' : undefined}
+      value={typeof config[field.name] === 'object' ? JSON.stringify(config[field.name]) : String(config[field.name] ?? '')}
+      onChange={event => setConfig(previous => ({ ...previous, [field.name]: typeof field.default === 'boolean' ? event.target.checked : event.target.value }))} />
+    {field.secret && source.credential_storage?.[field.name] && <span className="text-xs text-secondary">{STORAGE[source.credential_storage[field.name]]}</span>}
+  </label>
+  return <section className="space-y-5 rounded-card border border-border bg-surface p-5" aria-label={source.display_name + '设置'}>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-medium">{source.display_name}</h2><p className="mt-2 text-sm text-secondary">{source.description}</p></div><Button onClick={() => setShowUsage(true)}>套用</Button></div>
+    <section className="space-y-3"><h3 className="text-sm font-medium">连接设置</h3>
+      <div className="pbcio-form-grid">{source.config_fields.filter(field => PRIMARY.has(field.name)).map(renderField)}</div>
+      {!source.config_fields.some(field => PRIMARY.has(field.name)) && <p className="text-sm text-secondary">无需填写密钥，可直接测试连接和同步数据。</p>}
+      <details className="rounded-btn border border-border/60 p-3"><summary className="cursor-pointer text-sm text-secondary">高级设置</summary><div className="mt-3 pbcio-form-grid">{source.config_fields.filter(field => !PRIMARY.has(field.name)).map(renderField)}</div></details>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用这个数据源</label>
+      <div className="flex flex-wrap items-center gap-3"><Button onClick={() => save.mutate()} disabled={save.isPending}>保存配置</Button><Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending}>测试连接</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
+      <Notice error={save.error ?? test.error} />
+      {connection && <p role="status" className={'text-sm ' + (connection.status === 'failed' ? 'text-danger' : 'text-secondary')}>{String(connection.message || '')}</p>}
+      <p className="text-xs text-secondary">测试连接只检查接口，不会写入行情或研究数据。</p>
+    </section>
+    <SourceSyncControls source={source} refresh={update} />
+    {showUsage && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label="套用数据源" className="max-h-[85vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-card border border-border bg-base p-5"><div className="flex items-center justify-between"><h2 className="font-medium">套用 {source.display_name}</h2><Button onClick={() => setShowUsage(false)}>关闭</Button></div><SourceRouting fixedSource={source.source_name} datasets={source.datasets} labels={source.dataset_labels} /></section></div>}
+    <section className="space-y-3"><h3 className="text-sm font-medium">最近同步结果</h3>
+      <Records rows={source.datasets.map(dataset => { const health = source.health?.[dataset] ?? {}; return { dataset: source.dataset_labels?.[dataset] || dataset, status: STATUS[String(health.status)] || '尚未同步', rows_received: health.rows_received, checked_at: health.checked_at, error: health.error } })}
+        columns={[["dataset", "数据内容"], ["status", "结果"], ["rows_received", "本次接收"], ["checked_at", "同步时间"], ["error", "需处理的问题"]]} />
+    </section>
+  </section>
+}
+
+function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem; refresh: () => void }) {
+  const [search] = useSearchParams()
+  const plans = source.update_plans ?? []
+  const requestOf = (plan: Record<string, unknown>) => plan.request as { source: string; dataset: string; params: Record<string, unknown> }
+  const requestedDataset = search.get('dataset') || ''
+  const initialPlan = plans.find(plan => requestedDataset && requestOf(plan).dataset === requestedDataset) || plans[0]
+  const [operation, setOperation] = useState(String(initialPlan?.id || (source.datasets.includes(requestedDataset) ? requestedDataset : source.datasets[0])))
+  const plan = plans.find(item => item.id === operation)
+  const base = plan ? requestOf(plan) : { source: source.source_name, dataset: operation, params: {} }
+  const [symbol, setSymbol] = useState(search.get('symbol') || String(base.params.symbol || ''))
+  const [history, setHistory] = useState(false)
+  const dates = initialDates()
+  const [start, setStart] = useState(String(base.params.start_date || dates.start))
+  const [end, setEnd] = useState(String(base.params.end_date || dates.end))
+  const [jobId, setJobId] = useState('')
+  const timed = ['daily', 'series', 'yield_curve', 'fund_nav', 'fund_dividends', 'futures_daily', 'adj_factor'].includes(base.dataset)
+  const sync = useMutation({ mutationFn: () => {
+    const params = { ...base.params }
+    if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes }
+    if (history && timed) { delete params.rolling_days; delete params.date; params.start_date = start; params.end_date = end }
+    return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
+  }, onSuccess: result => { setJobId(result.job?.id || result.jobs?.[0]?.id || ''); refresh() }, onError: actionError })
+  const job = useQuery({ queryKey: ['source-sync-job', jobId], queryFn: () => api.pbcioJob(jobId), enabled: !!jobId, refetchInterval: query => {
+    const row = query.state.data?.job
+    return !row || ['queued', 'running'].includes(row.status) || Number((row.child_progress as ResearchRow | undefined)?.active || 0) ? 1500 : false
+  } })
+  const toggle = useMutation({ mutationFn: async (id: unknown) => {
+    const state = await api.pbcioSources()
+    return api.pbcioSchedules(state.schedules.map(item => item.id === id ? { ...item, enabled: !item.enabled } : item))
+  }, onSuccess: refresh, onError: actionError })
+  const scope = base.params.symbol ? String(base.params.symbol) : Array.isArray(base.params.symbols) ? base.params.symbols.join('、') : base.params.all_symbols ? '全部已登记标的' : '所选内容的全部资料'
+  return <>
+    <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">同步数据</h3>
+      <label className="flex flex-col gap-1 text-sm">同步内容<select aria-label="同步内容" className={inputClass} value={operation} onChange={event => {
+        const next = plans.find(item => item.id === event.target.value)
+        const params = next ? requestOf(next).params : {}
+        setOperation(event.target.value); setSymbol(String(params.symbol || '')); setHistory(false)
+      }}>{plans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{source.datasets.filter(dataset => !plans.some(item => requestOf(item).dataset === dataset) && dataset !== 'capabilities').map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
+      <p className="text-xs text-secondary">默认范围：{scope}。</p>
+      <label className="flex flex-col gap-1 text-sm">指定股票、基金或指标代码（可选）<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder="留空使用上面的默认范围" /></label>
+      {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => setHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
+      <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled}>立即同步</Button>
+      {!source.enabled && <p className="text-xs text-secondary">保存并启用此数据源后，即可同步。</p>}
+      <Notice error={sync.error ?? job.error ?? toggle.error} />
+      {job.data?.job && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm"><p>{STATUS[job.data.job.status] || job.data.job.status}{job.data.job.result?.rows_received != null && ' · 接收 ' + job.data.job.result.rows_received + ' 条'}</p>{job.data.job.error && <p className="text-danger">{job.data.job.error}</p>}</div>}
+    </section>
+    {plans.length > 0 && <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">自动更新</h3><p className="text-xs text-secondary">以下开关控制各项已配置的自动计划，范围按计划名称显示。</p><div className="max-h-64 overflow-auto space-y-2">{plans.map(item => <label key={String(item.id)} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!item.enabled} disabled={toggle.isPending || !source.enabled} onChange={() => toggle.mutate(item.id)} /><span>{String(item.label || item.id)}<span className="ml-2 text-xs text-secondary">每 {Number(item.interval_minutes || 60)} 分钟</span></span></label>)}</div></section>}
+  </>
+}

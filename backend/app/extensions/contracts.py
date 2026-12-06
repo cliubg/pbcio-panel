@@ -48,6 +48,24 @@ class ExtensionContext:
 
 
 @dataclass(frozen=True)
+class DataSourceCatalogContext:
+    api_version: int
+    data_dir: Path
+    repository: RepositoryAccess | None = None
+
+
+class DataSourceCatalog(ABC):
+    """Contribute source settings metadata to the host's existing source list."""
+
+    api_version = BACKEND_EXTENSION_API_VERSION
+
+    @abstractmethod
+    def list_sources(self, context: DataSourceCatalogContext) -> tuple[dict[str, Any], ...]:
+        """Return source descriptions and redacted settings, never secret values."""
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
 class NotificationFormatContext:
     api_version: int
 

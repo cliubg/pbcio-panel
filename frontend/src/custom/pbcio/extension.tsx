@@ -1,6 +1,5 @@
 import { lazy } from 'react'
 import { BarChart3, Landmark, Coins, ArrowLeftRight, Layers, Workflow, Activity, Database, History, Cable } from 'lucide-react'
-import { Link } from 'react-router-dom'
 import type { FrontendExtension } from '@/extensions/types'
 
 const Stocks = lazy(() => import('./Stocks').then(module => ({ default: module.Stocks })))
@@ -11,6 +10,7 @@ const Tracking = lazy(() => import('./Strategies').then(module => ({ default: mo
 const Sources = lazy(() => import('./Data').then(module => ({ default: module.Sources })))
 const Coverage = lazy(() => import('./Data').then(module => ({ default: module.Coverage })))
 const Tasks = lazy(() => import('./Data').then(module => ({ default: module.Tasks })))
+const SourceDetail = lazy(() => import('./SourceDetail').then(module => ({ default: module.SourceDetail })))
 
 const extension: FrontendExtension = {
   id: 'pbcio.research',
@@ -40,8 +40,8 @@ const extension: FrontendExtension = {
     { id: 'tasks', routeId: 'tasks', label: '更新任务', icon: History },
   ],
   slots: [{
-    name: 'settings.data-sources.toolbar', id: 'research-sources', order: 30,
-    component: () => <Link to="/research/sources" className="rounded-md border border-border px-3 py-1.5 text-sm text-accent">研究数据源与持续更新</Link>,
+    name: 'settings.data-sources.detail', id: 'research-source-details', order: 30,
+    component: SourceDetail,
   }],
 }
 

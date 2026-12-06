@@ -243,7 +243,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
       <Link
         ref={linkRef}
         to="/settings?tab=data-sources"
-        aria-label={`在用 A 股行情能力 ${count}${hasCapabilities ? ' 可用' : ''}，前往统一数据源与同步管理`}
+        aria-label="数据源设置"
         onMouseEnter={openPop}
         onMouseLeave={closePop}
         onFocus={openPop}
@@ -258,7 +258,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
             {caps.map(c => <span key={c.id} className={`h-1.5 w-1.5 rounded-sm ${capSquareCls(c)}`} />)}
           </span>
         )}
-        <span className={cn('tsp-sidebar-status-value shrink-0', !hasCapabilities && 'ml-auto', countCls)}>行情 {count}</span>
+        <span className={cn('tsp-sidebar-status-value shrink-0', !hasCapabilities && 'ml-auto', countCls)}>{count}</span>
       </Link>
       {preview && popPos && createPortal(
         <div
@@ -272,7 +272,7 @@ function DataSourceHealthBadge({ matrix, failed, preview }: { matrix: Capability
             <div className="mb-2 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <DatabaseZap className="h-3.5 w-3.5 text-accent" />
-                在用 A 股行情能力
+                数据来源
               </span>
               <span className={`text-[11px] font-semibold ${countCls}`}>
                 {hasCapabilities ? `${count} 可用` : count}

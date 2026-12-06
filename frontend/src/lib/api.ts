@@ -2174,6 +2174,25 @@ export interface DataSourceItem {
   path?: string | null
 }
 
+export interface ManagedDataSourceItem extends DataSourceItem {
+  source_name: string
+  catalog_id: string
+  extension_id: string
+  description?: string
+  dataset_labels?: Record<string, string>
+  enabled: boolean
+  configured: boolean
+  config_fields: import('./pbcioTypes').ResearchSource['config_fields']
+  config: Record<string, unknown>
+  credential_storage?: import('./pbcioTypes').ResearchSource['credential_storage']
+  health?: import('./pbcioTypes').ResearchSource['health']
+  coverage?: import('./pbcioTypes').ResearchSource['coverage']
+  issues?: import('./pbcioTypes').ResearchSource['issues']
+  connection_test?: import('./pbcioTypes').ResearchSource['connection_test']
+  update_plans?: Record<string, unknown>[]
+  routes?: Record<string, string>
+}
+
 /** 内置可选插件数据源 (plugins/ 目录, 需手动装依赖) */
 export interface SourcePackagePreview {
   manifest: { name: string; display_name?: string; version: string; author?: string; description?: string; datasets: string[] }
@@ -2327,6 +2346,7 @@ export interface DataSourcesResponse {
   builtin: DataSourceItem[]
   plugins: PluginDataSourceItem[]
   custom: DataSourceItem[]
+  managed?: ManagedDataSourceItem[]
   errors: DataSourceLoadError[]
   config_dir: string
 }
@@ -2868,6 +2888,7 @@ export const api = {
   }>('/api/custom/pbcio/sources'),
   pbcioSaveSource: (name: string, config: Record<string, unknown>, enabled: boolean) =>
     request('/api/custom/pbcio/sources/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ config, enabled }) }),
+  pbcioTestSource: (name: string) => request<import('./pbcioTypes').ResearchRow>('/api/custom/pbcio/sources/' + encodeURIComponent(name) + '/test', { method: 'POST' }),
   pbcioMigrateCredentials: (dryRun = true) =>
     request<{ dry_run: boolean; migrated_fields: number; backup_id: string | null; sources: { source: string; fields: string[] }[] }>(
       '/api/custom/pbcio/sources/credentials/migrate', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) },

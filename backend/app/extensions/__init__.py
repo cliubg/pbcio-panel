@@ -1,5 +1,7 @@
 from app.extensions.contracts import (
     BACKEND_EXTENSION_API_VERSION,
+    DataSourceCatalog,
+    DataSourceCatalogContext,
     ExtCollector,
     ExtCollectorContext,
     ExtCollectorResult,
@@ -14,6 +16,8 @@ __all__ = [
     "BACKEND_EXTENSION_API_VERSION",
     "BackendExtensionRegistrar",
     "BackendExtensionRegistry",
+    "DataSourceCatalog",
+    "DataSourceCatalogContext",
     "ExtCollector",
     "ExtCollectorContext",
     "ExtCollectorResult",

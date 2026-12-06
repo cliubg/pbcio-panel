@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api, type ManagedDataSourceItem } from '@/lib/api'
+import { SourceDetail } from './SourceDetail'
+
+vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
+vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => null }))
+vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssistant: vi.fn(), sendMessage: vi.fn(), useAssistantStore: () => ({ sending: false }) }))
+
+afterEach(() => vi.restoreAllMocks())
+
+it('configures, tests and synchronizes a selected source without exposing JSON in the main workflow', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const request = { source: 'tushare', dataset: 'fund_nav', params: { symbol: '000001.OF', start_date: '2026-12-03', end_date: '2026-12-04' } }
+  const plan = { id: 'fund-nav', label: '基金净值', request, priority: 0, enabled: false, interval_minutes: 1440 }
+  const source: ManagedDataSourceItem = { name: 'pbcio.research:tushare', source_name: 'tushare', extension_id: 'pbcio.research', catalog_id: 'pbcio.research', display_name: 'Tushare',
+    datasets: ['fund_nav'], dataset_labels: { fund_nav: '基金净值' }, config_fields: [{ name: 'token', label: 'API Token', secret: true }, { name: 'timeout', label: '超时', default: 20 }],
+    config: { token: '********', timeout: 20 }, enabled: true, configured: true, update_plans: [plan] }
+  const save = vi.spyOn(api, 'pbcioSaveSource').mockResolvedValue({ saved: true })
+  const test = vi.spyOn(api, 'pbcioTestSource').mockResolvedValue({ status: 'succeeded', message: '测试通过，已获取测试数据', published: false })
+  const job = { id: 'synthetic-job', status: 'succeeded', request, priority: 0, attempts: 1, created_at: '2026-12-06T00:00:00+00:00', started_at: null, finished_at: null, error: null, result: { rows_received: 2 } }
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job })
+  vi.spyOn(api, 'pbcioJob').mockResolvedValue({ job })
+  const untouched = { ...plan, id: 'other-source', request: { ...request, source: 'other' } }
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({ sources: [], schedules: [plan, untouched], routes: {}, generation: 1 })
+  const schedules = vi.spyOn(api, 'pbcioSchedules').mockResolvedValue({})
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent === label)!
+    expect(button).toBeTruthy()
+    await act(async () => button.click())
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  }
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    expect(host.querySelector('[aria-label="超时"]')?.closest('details')).not.toBeNull()
+    expect(host.textContent).not.toContain('附加同步参数')
+    expect(host.textContent).not.toContain('在用 A 股行情能力')
+    await click('保存配置')
+    expect(save).toHaveBeenCalledExactlyOnceWith('tushare', { token: '********', timeout: 20 }, true)
+    await click('测试连接')
+    expect(test).toHaveBeenCalledExactlyOnceWith('tushare')
+    expect(host.textContent).toContain('测试通过')
+    await click('立即同步')
+    expect(sync).toHaveBeenCalledExactlyOnceWith('tushare', 'fund_nav', request.params, 0)
+    expect(host.textContent).toContain('接收 2 条')
+    const auto = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('每 1440 分钟'))!.querySelector('input')!
+    await act(async () => auto.click())
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+    expect(schedules).toHaveBeenCalledWith([{ ...plan, enabled: true }, untouched])
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})

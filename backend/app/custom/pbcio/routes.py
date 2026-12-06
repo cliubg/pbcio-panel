@@ -149,6 +149,14 @@ def configure_source(request: Request, name: str, body: SourceConfig):
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.post('/sources/{name}/test', dependencies=_MANAGE)
+def test_source_connection(request: Request, name: str):
+    try:
+        return _service(request).test_source_connection(name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/coverage")
 def coverage(request: Request):
     service = _service(request)

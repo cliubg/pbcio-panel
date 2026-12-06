@@ -34,7 +34,7 @@ from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
-from .store import ResearchStore, read_json, write_json
+from .store import ResearchStore, now_iso, read_json, write_json
 
 _INDEX_SEEDS = [
     ("SPX.US", "标普500", "US", "^GSPC", "宽基"),
@@ -104,6 +104,7 @@ class ResearchService:
             items.append({
                 **spec, "enabled": saved.get("enabled", False), "config": redacted,
                 "credential_storage": storage,
+                "connection_test": read_json(self.store.root / "connection_tests" / f"{name}.json", None),
                 "configured": bool(values) or not any(f.get("required") for f in spec.get("config_fields", [])),
                 "coverage": [row for row in coverage if row["source"] == name],
                 "health": read_json(self.store.root / "source_health" / f"{name}.json", {}),
@@ -180,6 +181,35 @@ class ResearchService:
             secrets_store.save(updates, data_dir=self.data_dir)
             write_json(self.config_path, config, private=True)
             return {**result, "backup_id": backup_id}
+
+    def test_source_connection(self, name: str) -> dict:
+        from app.data_providers.pbcio import SourceError, create_provider, probe_request
+
+        spec = next((item for item in self.source_specs() if item['name'] == name), None)
+        if spec is None:
+            raise ValueError('未注册的数据源')
+        saved = self.config()['sources'].get(name, {})
+        request = probe_request(name)
+        receipt = {'source': name, 'dataset': request['dataset'], 'checked_at': now_iso(), 'published': False}
+        try:
+            connection = resolve_credentials(spec, saved, self.data_dir)
+            config = {**connection, 'retries': 0}
+            if name == 'sec':
+                config['cik_hints'] = {str(row.get('native_symbol') or row['symbol'].removesuffix('.US')): str(row['cik'])
+                                       for row in self.store.rows('issuer_reference', source='sec', limit=1000000) if row.get('cik')}
+            result = create_provider(name, config).fetch(request['dataset'], request['params'])
+            current = self.config()['sources'].get(name, {})
+            if current != saved or resolve_credentials(spec, current, self.data_dir) != connection:
+                raise SourceError(name, 'configuration_changed', '配置已改变，请按新配置重新测试')
+            if not result.rows:
+                raise SourceError(name, 'empty', '接口未返回测试数据，请查看该来源的数据权限或稍后重试')
+            receipt.update(status='partial' if result.metadata.get('partial') else 'succeeded', rows_received=len(result.rows),
+                           message='接口可连接，但部分测试数据未返回' if result.metadata.get('partial') else '接口可连接，具体数据权限以同步结果为准' if request['dataset'] == 'capabilities' else '测试通过，已获取测试数据')
+        except (SourceError, ValueError, OSError, TypeError) as exc:
+            receipt.update(status='failed', error_category=exc.category if isinstance(exc, SourceError) else 'configuration' if isinstance(exc, MissingSourceCredentialError) else 'upstream',
+                           message=str(exc) if isinstance(exc, (SourceError, MissingSourceCredentialError)) else '连接测试未成功，请检查配置或运行日志')
+        write_json(self.store.root / 'connection_tests' / f'{name}.json', receipt, private=True)
+        return receipt
 
     def set_schedules(self, schedules: list[dict]) -> dict:
         known = {spec["name"]: set(spec.get("datasets", [])) for spec in self.source_specs()}

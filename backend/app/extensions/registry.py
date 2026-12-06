@@ -9,6 +9,7 @@ from fastapi import APIRouter
 
 from app.extensions.contracts import (
     BACKEND_EXTENSION_API_VERSION,
+    DataSourceCatalog,
     DefaultNotificationFormatter,
     ExtCollector,
     NotificationFormatter,
@@ -35,6 +36,7 @@ class BackendExtensionRegistrar:
         self.routers: list[APIRouter] = []
         self.notification_formatters: list[tuple[str, NotificationFormatter, int]] = []
         self.ext_collectors: list[tuple[str, ExtCollector, int]] = []
+        self.data_source_catalogs: list[tuple[str, DataSourceCatalog, int]] = []
 
     def include_router(self, router: APIRouter) -> None:
         if not isinstance(router, APIRouter):
@@ -59,12 +61,16 @@ class BackendExtensionRegistrar:
     ) -> None:
         self.ext_collectors.append((collector_id, collector, order))
 
+    def register_data_source_catalog(self, catalog_id: str, catalog: DataSourceCatalog, *, order: int = 100) -> None:
+        self.data_source_catalogs.append((catalog_id, catalog, order))
+
 
 class BackendExtensionRegistry:
     def __init__(self) -> None:
         self._extension_ids: set[str] = set()
         self._notification_formatters: list[RegisteredImplementation[NotificationFormatter]] = []
         self._ext_collectors: list[RegisteredImplementation[ExtCollector]] = []
+        self._data_source_catalogs: list[RegisteredImplementation[DataSourceCatalog]] = []
         self._frozen = False
 
     @property
@@ -137,11 +143,26 @@ class BackendExtensionRegistry:
                 RegisteredImplementation(extension_id, collector_id, collector, order)
             )
 
+        known_catalogs = {item.implementation_id for item in self._data_source_catalogs}
+        staged_catalogs: list[RegisteredImplementation[DataSourceCatalog]] = []
+        for catalog_id, catalog, order in registrar.data_source_catalogs:
+            self._validate_id(catalog_id, "catalog_id")
+            if not isinstance(catalog, DataSourceCatalog):
+                raise TypeError("catalog must inherit DataSourceCatalog")
+            if catalog.api_version != BACKEND_EXTENSION_API_VERSION:
+                raise ValueError(f"source catalog {catalog_id!r} requires API v{catalog.api_version}")
+            if catalog_id in known_catalogs:
+                raise ValueError(f"duplicate data source catalog id: {catalog_id}")
+            known_catalogs.add(catalog_id)
+            staged_catalogs.append(RegisteredImplementation(extension_id, catalog_id, catalog, order))
+
         self._extension_ids.add(extension_id)
         self._notification_formatters.extend(staged)
         self._ext_collectors.extend(staged_collectors)
+        self._data_source_catalogs.extend(staged_catalogs)
 
     def freeze(self) -> None:
+        self._data_source_catalogs.sort(key=lambda item: (item.order, item.implementation_id))
         self._notification_formatters.sort(
             key=lambda item: (item.order, item.implementation_id)
         )
@@ -156,6 +177,7 @@ class BackendExtensionRegistry:
         registry._extension_ids = self._extension_ids.copy()
         registry._notification_formatters = self._notification_formatters.copy()
         registry._ext_collectors = self._ext_collectors.copy()
+        registry._data_source_catalogs = self._data_source_catalogs.copy()
         return registry
 
     def notification_formatters(
@@ -191,6 +213,11 @@ class BackendExtensionRegistry:
     def _ensure_mutable(self) -> None:
         if self._frozen:
             raise RuntimeError("backend extension registry is frozen")
+
+    def data_source_catalogs(self) -> tuple[RegisteredImplementation[DataSourceCatalog], ...]:
+        if not self._frozen:
+            raise RuntimeError("backend extension registry must be frozen before use")
+        return tuple(self._data_source_catalogs)
 
     @staticmethod
     def _validate_id(value: str, label: str) -> None:

@@ -30,6 +30,34 @@ __all__ = [
     "FetchResult", "ResearchProvider", "SourceError", "create_provider", "provider_specs",
 ]
 
+
+def probe_request(name: str) -> dict[str, Any]:
+    from datetime import date, timedelta
+
+    window = {'start_date': (date.today() - timedelta(days=14)).isoformat(), 'end_date': date.today().isoformat()}
+    definitions = {
+        'nasdaq': ('catalog', {'limit': 1}),
+        'sec': ('company_profiles', {'symbol': 'AAPL.US'}),
+        'tushare': ('catalog', {'market': 'SSE', 'asset_type': 'index', 'limit': 1}),
+        'alpaca': ('daily', {'symbol': 'AAPL.US', **window}),
+        'yahoo': ('daily', {'symbol': 'AAPL.US', **window}),
+        'fred': ('series', {'symbol': 'DGS10', **window}),
+        'treasury': ('yield_curve', {'symbol': 'UST.USD', **window}),
+        'chinabond': ('yield_curve', {'symbol': 'CGB.CN', **window}),
+        'chinamoney': ('yield_curve', {'symbol': 'CFETS_CGB.CN', **window}),
+        'choice': ('daily', {'symbol': '600519.SH', 'market': 'CN', **window}),
+        'eastmoney': ('fund_assets', {'symbol': '000001.OF'}),
+        'shenwan': ('catalog', {}), 'hsi': ('catalog', {}),
+        'tickflow_free': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
+        'ifind': ('capabilities', {}),
+        'csi': ('index_constituents', {'symbol': '000300.SH'}),
+        'sina': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
+    }
+    if name not in definitions:
+        raise SourceError(name, 'unknown_source', '未知数据源')
+    dataset, params = definitions[name]
+    return {'source': name, 'dataset': dataset, 'params': params}
+
 _PROVIDERS: dict[str, type[ResearchProvider]] = {
     provider.name: provider for provider in (
         NasdaqProvider, SecProvider, TushareProvider, AlpacaProvider,

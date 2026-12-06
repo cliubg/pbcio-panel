@@ -1,0 +1,46 @@
+"""Publish research source settings in TSP's original data-source catalog."""
+from app.extensions import DataSourceCatalog, DataSourceCatalogContext
+
+from .service import get_service
+
+DATA_LABELS = {
+    'catalog': '标的名单', 'daily': '日线行情', 'financials': '财报', 'filings': '公司公告',
+    'fund_profiles': '基金资料', 'fund_managers': '基金经理', 'fund_nav': '基金净值',
+    'fund_dividends': '基金分红', 'fund_classifications': '基金分类', 'fund_holdings': '基金持仓',
+    'fund_assets': '基金规模或份额', 'fund_filings': '基金公告', 'index_constituents': '指数成分',
+    'adj_factor': '复权因子', 'trading_status': '停复牌', 'company_profiles': '公司资料',
+    'issuer_reference': '公司代码', 'etf_profiles': 'ETF资料', 'price_limits': '涨跌停价',
+    'bond_profiles': '债券资料', 'bond_valuation': '债券估值', 'capabilities': '接口连接',
+    'futures_contracts': '股指期货合约', 'futures_daily': '股指期货行情',
+    'yield_curve': '债券收益率', 'series': '经济与市场指标',
+}
+
+SOURCE_TITLES = {
+    'nasdaq': 'Nasdaq', 'sec': 'SEC', 'tushare': 'Tushare', 'alpaca': 'Alpaca',
+    'yahoo': 'Yahoo', 'fred': 'FRED', 'treasury': '美国财政部', 'chinabond': '中债',
+    'chinamoney': '中国货币网', 'choice': 'Choice', 'eastmoney': '东方财富公开数据',
+    'shenwan': '申万宏源', 'hsi': '恒生指数', 'tickflow_free': 'TickFlow 美股及港股',
+    'ifind': '同花顺 iFinD', 'csi': '中证指数', 'sina': '新浪财经',
+}
+
+
+class ResearchSourceCatalog(DataSourceCatalog):
+    def list_sources(self, context: DataSourceCatalogContext) -> tuple[dict, ...]:
+        state = get_service(context.data_dir, context.repository).sources()
+        output = []
+        for source in state['sources']:
+            name = source['name']
+            labels = {dataset: DATA_LABELS.get(dataset, dataset) for dataset in source['datasets']}
+            if name == 'tushare':
+                labels['fund_assets'] = '基金份额'
+                labels['daily'] = '境内日线行情'
+            elif name == 'eastmoney':
+                labels['fund_assets'] = '基金规模'
+            elif name in {'yahoo', 'nasdaq', 'alpaca', 'sina'}:
+                labels['daily'] = '美股日线'
+            elif name in {'hsi', 'shenwan'}:
+                labels['daily'] = '指数日线'
+            output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
+                           'dataset_labels': labels, 'routes': state['routes'],
+                           'update_plans': [plan for plan in state['schedules'] if plan.get('request', {}).get('source') == name]})
+        return tuple(output)

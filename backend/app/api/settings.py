@@ -726,14 +726,21 @@ def get_preferences() -> dict:
 
 
 @router.get("/data-sources")
-def list_data_sources() -> dict:
+def list_data_sources(request: Request = None) -> dict:
     """列出已加载的数据源 (内置 / 插件 / 用户自定义)。"""
+    from app.config import settings
     from app.data_providers import custom as custom_sources
+    from app.services.data_source_catalogs import list_managed_sources, source_catalog_context
+
+    registry = getattr(request.app.state, "extension_registry", None) if request else None
+    repo = getattr(request.app.state, "repo", None) if request else None
+    managed, catalog_errors = list_managed_sources(registry, source_catalog_context(settings.data_dir, repo))
     return {
         "builtin": [{"name": "tickflow", "display_name": "TickFlow", "datasets": ["daily", "adj_factor", "realtime", "minute"]}],
         "plugins": custom_sources.list_plugins(),
         "custom": custom_sources.list_sources(),
-        "errors": custom_sources.errors(),
+        "managed": managed,
+        "errors": [*custom_sources.errors(), *catalog_errors],
         "config_dir": str(custom_sources.data_sources_dir()),
     }
 

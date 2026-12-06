@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ExtensionSlot } from '@/extensions/ExtensionSlot'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -572,18 +573,25 @@ function CapabilityChips({ caps, servingSet, isTickFlow, paid = false }: {
 }
 
 export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } = {}) {
+  const [searchParams, setSearchParams] = useSearchParams()
   const qc = useQueryClient()
   const prefs = usePreferences()
   const sources = useQuery({ queryKey: QK.dataSources, queryFn: api.dataSources })
   const matrix = useQuery({ queryKey: QK.capabilityMatrix, queryFn: api.capabilityMatrix })
-  const [selected, setSelected] = useState<string>('tickflow') // 当前在下方配置的源 name
+  const requestedSource = searchParams.get('source') || ''
+  const [selected, setSelected] = useState<string>(requestedSource || 'tickflow')
+  const [search, setSearch] = useState('')
+  const detailRef = useRef<HTMLDivElement>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
   const builtin: DataSourceItem[] = sources.data?.builtin ?? []
   const pluginList: PluginDataSourceItem[] = sources.data?.plugins ?? []
   const customList: DataSourceItem[] = sources.data?.custom ?? []
+  const managedList = sources.data?.managed ?? []
+  const managedMap = new Map(managedList.map(item => [item.name, item]))
   const errors = sources.data?.errors ?? []
   const activeName = prefs.data?.daily_data_provider || 'tickflow'
+  useEffect(() => { if (!requestedSource) setSelected(activeName) }, [requestedSource, activeName])
 
   const pluginItems: DataSourceItem[] = pluginList.map(p => ({
     name: p.name, display_name: p.display_name, datasets: p.datasets,
@@ -592,10 +600,30 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
     ...builtin,
     ...pluginItems,
     ...customList,
+    ...managedList,
   ]
   const customNames = new Set(customList.map(c => c.name))
 
   const selectedCustom = customList.find(s => s.name === selected)
+  const selectedManaged = managedMap.get(selected)
+
+  useEffect(() => {
+    if (!requestedSource) return
+    const exact = [...builtin, ...pluginItems, ...customList, ...managedList].find(item => item.name === requestedSource)
+    const alias = managedList.find(item => item.source_name === requestedSource)
+    const target = exact?.name || alias?.name
+    if (target) setSelected(target)
+  }, [requestedSource, sources.data]) // source lists refresh after saved settings
+
+  const selectSource = (name: string) => {
+    setSelected(name)
+    const next = new URLSearchParams(searchParams)
+    next.set('source', name)
+    next.delete('source_view')
+    setSearchParams(next, { replace: true })
+    detailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }
+  const visibleItems = allItems.filter(item => !search || [item.display_name, item.name, ...Object.values(managedMap.get(item.name)?.dataset_labels ?? {})].join(' ').toLowerCase().includes(search.toLowerCase()))
 
   // ===== 各能力当前的有效提供方 (除权 same_as_daily = 跟随日K) =====
   // 用于能力芯片"服务中"态与详情卡标识: 路由切换在上方能力路由区, 这里只读展示
@@ -719,7 +747,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             </span>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <ExtensionSlot name="settings.data-sources.toolbar" context={{ refresh: invalidateSources, selectSource: setSelected }} compact />
+            <ExtensionSlot name="settings.data-sources.toolbar" context={{ refresh: invalidateSources, selectSource }} compact />
             <button
               type="button"
               onClick={() => reload.mutate()}
@@ -745,9 +773,10 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
           </div>
         </div>
 
-        {/* 数据源卡片 - 横向网格 (配置入口) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {allItems.map(item => {
+        <input aria-label="搜索数据源" placeholder="搜索名称或数据类型，如 Tushare、基金净值" value={search} onChange={event => setSearch(event.target.value)} className="mb-3 h-9 w-full rounded-btn border border-border bg-base px-3 text-sm sm:max-w-md" />
+        <div className="grid max-h-[340px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3" aria-label="数据源列表">
+          {visibleItems.map(item => {
+            const managed = managedMap.get(item.name)
             const servingSet = servingSetOf(item.name)
             const isTf = item.name === 'tickflow'
             if (isTf) {
@@ -770,10 +799,14 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             return (
               <div
                 key={item.name}
+                role="button"
+                tabIndex={0}
+                aria-label={`配置 ${item.display_name}`}
+                onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); selectSource(item.name) } }}
                 onClick={() => {
                   // 外部插件始终可打开管理详情；内置插件沿用 Key 配置入口。
                   if (pluginUnavailable && !plugin?.api_key_env && plugin?.origin !== 'external') return
-                  setSelected(item.name)
+                  selectSource(item.name)
                   // 只有用户自定义源 (YAML) 才进编辑器; tickflow 和插件不可编辑
                   if (customNames.has(item.name)) {
                     editExisting.mutate(item.name)
@@ -807,13 +840,13 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 
                 {/* 能力芯片: 服务中 / 已适配 / 档位锁定 / 积分计费角标 */}
                 <div className="mt-2">
-                  <CapabilityChips caps={chipCaps} servingSet={servingSet} isTickFlow={isTf} paid={plugin?.billing === 'points'} />
+                  {managed ? <div className="flex flex-wrap gap-1">{item.datasets.slice(0, 3).map(dataset => <span key={dataset} className="rounded bg-elevated/70 px-1.5 py-0.5 text-[10px] text-secondary">{managed.dataset_labels?.[dataset] || dataset}</span>)}{item.datasets.length > 3 && <span className="text-[10px] text-muted">+{item.datasets.length - 3}</span>}</div> : <CapabilityChips caps={chipCaps} servingSet={servingSet} isTickFlow={isTf} paid={plugin?.billing === 'points'} />}
                 </div>
 
                 {/* 底部: 状态提示 + 操作 */}
                 <div className="mt-2 pt-2 border-t border-border/50 flex items-center justify-between gap-2 min-h-[22px]">
                   <span className="text-[10px] text-muted/50 truncate min-w-0">
-                    {servingCount > 0
+                    {managed ? managed.enabled ? '已启用' : '未启用' : servingCount > 0
                       ? `服务中 ${servingCount} 项能力`
                       : pluginUnavailable
                         ? (plugin?.runtime === 'none' && plugin?.api_key_env
@@ -822,7 +855,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                         : ''}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
-                    {pluginUnavailable ? (
+                    {managed ? <button type="button" onClick={event => { event.stopPropagation(); selectSource(item.name) }} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20">配置</button> : pluginUnavailable ? (
                       // 安装/卸载按钮只对"纯依赖型"插件(runtime≠none 且无 api_key_env)显示;
                       // 带 Key 配置的插件不可用时, 卡片本身可点击进详情配 Key(如 TdxQuant 依赖已内置)。
                       plugin?.origin !== 'external' && plugin?.runtime !== 'none' && !plugin?.api_key_env && (
@@ -873,7 +906,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 
           {/* 新增数据源卡片 */}
           <button
-            onClick={() => setSelected('__new__')}
+              onClick={() => selectSource('__new__')}
             className={`rounded-lg border border-dashed px-3.5 py-3 transition-all flex items-center justify-center gap-1.5 text-sm ${
               selected === '__new__'
                 ? 'border-accent/50 bg-accent/5 text-accent'
@@ -902,13 +935,14 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
         <div className="mt-3 flex items-center gap-3 text-[10px] text-muted/50 flex-wrap">
           <span>芯片: 高亮=服务中 · 灰=已适配 · <Lock className="inline h-2.5 w-2.5" />=需更高档位</span>
           <span className="text-muted/30">·</span>
-          <span>单击卡片查看介绍与配置, 点「套用」让该源接管其适配的全部能力</span>
+          <span>点击卡片配置连接、测试接口、选择数据用途和同步数据。</span>
         </div>
 
       </section>
       </AnchorWrap>
 
       {/* ===== 下方: 选中源的介绍 + 配置 (单一卡片布局) ===== */}
+      <div ref={detailRef} className="scroll-mt-4">
       <AnimatePresence mode="wait">
         <motion.div
           key={selected}
@@ -916,7 +950,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.15 }}
         >
-          {selected === 'tickflow' ? (
+          {selectedManaged ? <ExtensionSlot name="settings.data-sources.detail" extensionId={selectedManaged.extension_id} context={{ source: selectedManaged, refresh: invalidateSources }} /> : selected === 'tickflow' ? (
             <TickFlowDetail active={servingDatasets('tickflow').length > 0} matrix={matrix.data} />
           ) : selected === '__new__' || customNames.has(selected) ? (
             selected === '__new__' ? (
@@ -959,6 +993,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
           ) : null}
         </motion.div>
       </AnimatePresence>
+      </div>
 
       {/* 删除确认弹窗 */}
       {confirmDelete && (
