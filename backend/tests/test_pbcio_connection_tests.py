@@ -1,7 +1,11 @@
+from datetime import date, timedelta
 from types import SimpleNamespace
+
+import httpx
 
 from app.custom.pbcio.service import ResearchService
 from app.data_providers.pbcio import FetchResult, SourceError
+from app.data_providers.pbcio.macro import TreasuryProvider
 
 
 def test_connection_test_uses_saved_credentials_and_does_not_publish_test_rows(tmp_path, monkeypatch):
@@ -47,3 +51,19 @@ def test_partial_probe_is_not_reported_as_a_clean_success(tmp_path, monkeypatch)
     probe = service.test_source_connection('yahoo')
     assert probe['status'] == 'partial'
     assert '部分' in probe['message']
+
+
+def test_treasury_connection_test_matches_the_curve_symbol_returned_by_treasury(tmp_path, monkeypatch):
+    observation_date = (date.today() - timedelta(days=2)).isoformat()
+    xml = f'''<feed xmlns:m="m" xmlns:d="d"><entry><m:properties>
+      <d:NEW_DATE>{observation_date}T00:00:00</d:NEW_DATE><d:BC_10YEAR>4.50</d:BC_10YEAR>
+    </m:properties></entry></feed>'''
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=xml))
+    service = ResearchService(tmp_path)
+    service.configure_source('treasury', {}, True)
+    with httpx.Client(transport=transport) as client:
+        monkeypatch.setattr('app.data_providers.pbcio.create_provider', lambda *_: TreasuryProvider(client=client))
+        result = service.test_source_connection('treasury')
+    assert result['status'] == 'succeeded'
+    assert result['published'] is False
+    assert service.store.manifest()['generation'] == 0

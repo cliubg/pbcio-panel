@@ -123,6 +123,7 @@ class FredProvider(ResearchProvider):
                               if index_definition else {}))
 
 
+TREASURY_CURVE_SYMBOL = "UST.US"
 TREASURY_TERMS = {
     "BC_1MONTH": (1 / 12, "1M"), "BC_2MONTH": (2 / 12, "2M"),
     "BC_3MONTH": (0.25, "3M"), "BC_4MONTH": (1 / 3, "4M"),
@@ -151,14 +152,14 @@ def parse_treasury_xml(content: str) -> list[dict[str, Any]]:
             value = numeric(data.get(key))
             if value is not None:
                 output.append({
-                    "symbol": "UST.US", "date": observation_date, "value": value / 100,
+                    "symbol": TREASURY_CURVE_SYMBOL, "date": observation_date, "value": value / 100,
                     "raw_value_percent": value,
                     "name": f"美国财政部国债平价收益率 {tenor}",
                     "term_years": years, "tenor": tenor, "curve": "UST",
                     "unit": "ratio", "frequency": "daily", "currency": "USD",
                     "market": "US", "yield_type": "par_yield",
                     "source": "treasury",
-                    "record_id": f"UST.US|{observation_date}|{years:g}",
+                    "record_id": f"{TREASURY_CURVE_SYMBOL}|{observation_date}|{years:g}",
                 })
     return output
 
@@ -171,7 +172,7 @@ class TreasuryProvider(ResearchProvider):
         params = params or {}
         if dataset == "catalog":
             return self.result([{
-                "symbol": "UST.US", "name": "美国财政部国债平价收益率曲线",
+                "symbol": TREASURY_CURVE_SYMBOL, "name": "美国财政部国债平价收益率曲线",
                 "asset_type": "series", "type": "yield", "market": "US",
                 "available_terms_years": [years for years, _ in TREASURY_TERMS.values()],
                 "currency": "USD", "unit": "ratio", "yield_type": "par_yield",

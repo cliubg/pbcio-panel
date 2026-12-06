@@ -1,0 +1,19 @@
+# 许可与数据权益
+
+软件组件和市场数据分别核对权利。PBCIO 保留上游作者署名及各组件随附的许可声明；银行工作使用以通过相应用途核验的正式构建为准。
+
+## 代码与组件
+
+| 范围 | 从哪里核对 |
+| :--- | :--- |
+| TSP 上游与仓库内按 MIT 提供的材料 | [上游项目](https://github.com/shy3130/tick-stock-panel)和[本仓库根许可](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/LICENSE) |
+| Tivelo Data、Contracts、Extensions、Market CN、Backtest | 各包下的 `LICENSE`、`LICENSE-MIT` 和 `NOTICE`。已有 MIT 授权持续适用于其所涵盖的材料。另有采用 [PolyForm Noncommercial 许可](https://spdx.org/licenses/PolyForm-Noncommercial-1.0.0.html) 的实现。 |
+| 其他依赖和独立资源 | 各锁定版本、发行物及随附的版权和许可声明。VitePress 文档工具与软件发行依赖分开核对。 |
+
+当前候选软件包含 Tivelo 组件，尚未完成按文件来源及依赖核查，不应视为已获银行工作使用许可。保留原声明，并按对应权利处理授权覆盖、实现替代或发行范围。请以实际版本的随附许可和权利方确认范围为准。
+
+## 数据权益
+
+公开页面可访问、API Key 可用和有权在银行工作中使用，是不同条件。按供应商及数据集核对用途、调用额度、历史留存、衍生使用和分享或再分发范围。使用免费来源时也核对其条款。
+
+研究页面保留数据的来源和口径；项目仓库与公开站点只使用通用说明、合成或经审查可公开的示例。个人凭据、私有策略源码、模型、真实持仓和工作输出留在本机。

@@ -1,12 +1,14 @@
-# 部署指南
+# 部署兼容参考
 
-本项目的几种运行方式，按推荐程度排序。配置项详解见 [configuration.md](./configuration.md)。
+PBCIO 的源码构建、启动和升级见[安装与首次运行](./guide/quick-start.md)及[升级、备份与恢复](./guide/maintenance.md)。下面的 Docker、旧版 TSP 与特殊环境说明供已有部署迁移时参考。
 
 > 📌 前置依赖(仅方式 D 需要):Python ≥ 3.11 · Node ≥ 20 · [`uv`](https://docs.astral.sh/uv/) · `pnpm`（`npm i -g pnpm`）
 
 ---
 
-## 方式 A:GHCR 现成镜像(免本地构建,多数用户推荐)
+## 方式 A:原 TSP 的 GHCR 镜像
+
+以下 `shy3130/tick-stock-panel` 镜像运行上游 TSP。PBCIO 镜像和安装包以[本仓库正式发行记录](./guide/releases.md)为准。
 
 Docker 镜像工作流在推送到 `main`、推送 `v*` 标签或手动运行时构建多架构镜像（`linux/amd64`、`linux/arm64`）并发布到 GHCR。手动选择候选分支构建时会上传提交 SHA 对应的镜像标签。按目标版本选择镜像标签后即可直接拉取运行。[构建工作流](../.github/workflows/docker.yml)
 
@@ -56,7 +58,7 @@ docker compose up --build -d
 
 ## 方式 C:本机 AI 代部署(小白推荐)
 
-把 [快速开始的部署任务](../README.md#install-ai)交给本机 AI 编程助手，并说明要运行已发布制品还是当前源码工作区。验证候选分支时，选择本地 Compose 构建或源码模式。
+把[快速开始](./guide/quick-start.md)交给本机 AI 编程助手，并说明要运行已发布制品还是当前源码工作区。验证候选分支时，使用源码模式或明确目标提交的本地构建。
 
 请同时提供预期端口和持久化的数据目录。AI 完成后应报告实际运行的版本、访问地址、数据目录及所需凭据。已有实例时先核对监听端口与数据挂载。需要接上 AI 客户端时，继续阅读 [AI 接入指南](./ai-integration.md)。
 
@@ -68,8 +70,8 @@ docker compose up --build -d
 开发模式使用当前检出的源码、工作区默认配置与锁定依赖。验证本地候选分支前，先确认工作区和实际启动目录一致。
 
 ```bash
-git clone https://github.com/shy3130/tick-stock-panel.git
-cd tick-stock-panel
+git clone --branch custom/quant-workbench https://github.com/cliubg/pbcio-panel.git
+cd pbcio-panel
 cp .env.example .env       # 按需填 TICKFLOW_API_KEY(留空 = None 模式)
 ./dev.sh                   # Windows: .\dev.ps1
 ```

@@ -17,7 +17,7 @@ from .csi import CsiProvider
 from .eastmoney import EastmoneyProvider
 from .hsi import HsiProvider
 from .ifind import IfindProvider
-from .macro import ChinabondProvider, FredProvider, TreasuryProvider
+from .macro import TREASURY_CURVE_SYMBOL, ChinabondProvider, FredProvider, TreasuryProvider
 from .market import AlpacaProvider, YahooProvider
 from .nasdaq import NasdaqProvider
 from .sec import SecProvider
@@ -42,7 +42,7 @@ def probe_request(name: str) -> dict[str, Any]:
         'alpaca': ('daily', {'symbol': 'AAPL.US', **window}),
         'yahoo': ('daily', {'symbol': 'AAPL.US', **window}),
         'fred': ('series', {'symbol': 'DGS10', **window}),
-        'treasury': ('yield_curve', {'symbol': 'UST.USD', **window}),
+        'treasury': ('yield_curve', {'symbol': TREASURY_CURVE_SYMBOL, **window}),
         'chinabond': ('yield_curve', {'symbol': 'CGB.CN', **window}),
         'chinamoney': ('yield_curve', {'symbol': 'CFETS_CGB.CN', **window}),
         'choice': ('daily', {'symbol': '600519.SH', 'market': 'CN', **window}),

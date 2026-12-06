@@ -30,6 +30,8 @@ node_modules/
 # ===== Vite =====
 frontend/dist/
 frontend/.vite/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
 backend/static/
 backend/app/static/
 
