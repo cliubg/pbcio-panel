@@ -293,6 +293,15 @@ class SecProvider(ResearchProvider):
             configured = self.config.get("cik_map") or {}
             cik = str(configured.get(symbol) or "")
             if not cik:
+                hint = str((self.config.get("cik_hints") or {}).get(symbol.replace("-", ".").upper()) or "")
+                if hint.isdigit():
+                    try:
+                        candidate = self._submission(hint.zfill(10))
+                    except SourceError:
+                        candidate = {}
+                    current = {str(item).replace("-", ".").upper() for item in candidate.get("tickers") or []}
+                    if symbol.replace("-", ".").upper() in current:
+                        return hint.zfill(10)
                 try:
                     catalog = self._catalog()
                 except SourceError:

@@ -17,6 +17,7 @@ def fund_operations(rows: list[tuple[dict, str]]) -> dict[str, dict]:
         preferred = [item for item in options if item[0] in {"ETF", "LOF"}] or options
         values = {item[0] for item in preferred}
         output[symbol] = {"operation_type": preferred[-1][0] if len(values) == 1 else None,
+                          "operation_type_basis": preferred[-1][1].get("basis") if len(values) == 1 else None,
                           "operation_type_status": "reported" if len(values) == 1 else "conflicting_sources",
                           "operation_type_provenance": preferred[-1][1] if len(values) == 1 else None,
                           "operation_type_candidates": [{"value": value, **provenance} for value, provenance in preferred]}

@@ -102,6 +102,25 @@ def test_sec_profile_batch_is_bounded_cached_and_keeps_identity_failures():
     assert error.value.category == "input"
 
 
+@pytest.mark.parametrize(("ticker", "hint", "catalog_calls"), [("ONE", "1", 0), ("TWO", "1", 1), ("TWO", "9", 1)])
+def test_sec_archived_locator_is_reused_and_revalidated_before_discovery(ticker, hint, catalog_calls):
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        if request.url.path.endswith("company_tickers_exchange.json"):
+            return httpx.Response(200, json={"fields": ["cik", "name", "ticker", "exchange"], "data": [[1, "One", "ONE", "NYSE"], [2, "Two", "TWO", "NYSE"]]})
+        if request.url.path.endswith("CIK0000000009.json"):
+            return httpx.Response(404)
+        cik = 1 if request.url.path.endswith("CIK0000000001.json") else 2
+        return httpx.Response(200, json={"cik": cik, "name": "Issuer", "tickers": ["ONE" if cik == 1 else "TWO"]})
+
+    source = create_provider("sec", {"min_interval": 0, "cik_hints": {ticker: hint}}, client=client(handler))
+    result = source.fetch("company_profiles", {"symbol": ticker + ".US"})
+    assert result.rows[0]["tickers"] == [ticker]
+    assert sum(path.endswith("company_tickers_exchange.json") for path in paths) == catalog_calls
+
+
 def test_csi_snapshot_date_is_not_individual_constituent_effective_date():
     rows = [{
         "日期Date": "20261204", "指数代码 Index Code": "000300", "指数名称 Index Name": "沪深300",

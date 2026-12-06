@@ -59,11 +59,11 @@ def test_fund_investment_type_is_a_separate_exact_source_filter(tmp_path, monkey
 
 def test_explicit_fund_operations_survive_generic_profiles_without_crossing_registration_codes(tmp_path):
     service = ResearchService(tmp_path)
-    service.store.publish("catalog", "tickflow_free", [{"symbol": "510300.SH", "name": "样本ETF", "asset_type": "fund", "operation_type": "ETF"}])
+    service.store.publish("catalog", "tickflow_free", [{"symbol": "510300.SH", "name": "样本ETF", "asset_type": "fund", "operation_type": "ETF", "operation_type_basis": "published ETF directory"}])
     service.store.publish("catalog", "sina", [{"symbol": "161725.SZ", "name": "样本LOF", "asset_type": "fund", "operation_type": "LOF"}])
     service.store.publish("fund_profiles", "tushare", [
-        {"symbol": "510300.SH", "name": "场内档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型"},
-        {"symbol": "510300.OF", "name": "同码另一档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型"},
+        {"symbol": "510300.SH", "name": "场内档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型", "operation_type_basis": "legacy asset class field"},
+        {"symbol": "510300.OF", "name": "同码另一档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型", "operation_type_basis": "legacy asset class field"},
         {"symbol": "161725.SZ", "name": "LOF档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型"},
     ])
     assert [row["symbol"] for row in service.catalog(asset_type="fund", operation="ETF")["items"]] == ["510300.SH"]
@@ -71,6 +71,8 @@ def test_explicit_fund_operations_survive_generic_profiles_without_crossing_regi
     records = {row["symbol"]: row for row in service.catalog(asset_type="fund")["items"]}
     assert records["510300.OF"].get("operation_type") is None
     assert records["510300.SH"]["operation_type_provenance"]["source"] == "tickflow_free"
+    assert records["510300.SH"]["operation_type_basis"] == "published ETF directory"
+    assert records["510300.OF"].get("operation_type_basis") is None
     assert service.store.rows("fund_profiles", symbol="510300.SH")[0]["operation_type"] == "股票型"
 
 
@@ -91,6 +93,24 @@ def test_reit_issuer_property_does_not_replace_common_share_form(tmp_path):
     assert reits["issuer_classification"]["classification_available"] == 1
     service.store.publish("company_profiles", "sec", [{"symbol": "TWO.US", "industry": "Real Estate Investment Trusts", "tickers": ["DIFFERENT"]}])
     assert service.catalog(market="US", asset_type="stock", security_type="reit")["total"] == 1
+
+
+def test_sec_collection_reuses_only_requested_archived_locators_without_saving_them_as_configuration(tmp_path, monkeypatch):
+    from app.data_providers.pbcio.base import FetchResult
+
+    service = ResearchService(tmp_path)
+    service.store.publish("issuer_reference", "sec", [{"symbol": "ONE.US", "native_symbol": "ONE", "cik": "1"}, {"symbol": "UNRELATED.US", "native_symbol": "UNRELATED", "cik": "2"}])
+    service.configure_source("sec", {"user_agent": "test"}, True)
+    captured = {}
+
+    def create(_source, config):
+        captured.update(config)
+        return SimpleNamespace(fetch=lambda *_args: FetchResult([{"symbol": "ONE.US", "tickers": ["ONE"], "cik": "0000000001"}], "sec"))
+
+    monkeypatch.setattr("app.data_providers.pbcio.create_provider", create)
+    service.collect({"source": "sec", "dataset": "company_profiles", "params": {"symbols": ["ONE.US", "MISSING.US"]}})
+    assert captured["cik_hints"] == {"ONE": "1"}
+    assert "cik_hints" not in service.config()["sources"]["sec"]["config"]
 
 
 def test_limited_directory_probe_preserves_other_members_of_the_same_scope(tmp_path, monkeypatch):

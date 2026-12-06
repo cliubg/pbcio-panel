@@ -280,7 +280,16 @@ class ResearchService:
                         first = min(first, today - timedelta(days=366))
             params["start_date"] = first.isoformat()
             params["end_date"] = today.isoformat()
-        provider = create_provider(source, saved.get("config", {}))
+        provider_config = dict(saved.get("config", {}))
+        if source == "sec" and request["dataset"] in {"company_profiles", "financials", "filings"}:
+            wanted = {str(value).removesuffix(".US").replace("-", ".").upper()
+                      for value in params.get("symbols") or [params.get("symbol") or ""]}
+            provider_config["cik_hints"] = {
+                str(row.get("native_symbol") or row["symbol"].removesuffix(".US")).replace("-", ".").upper(): str(row["cik"])
+                for row in self.store.rows("issuer_reference", source="sec", limit=1000000)
+                if row.get("cik") and str(row.get("native_symbol") or row["symbol"].removesuffix(".US")).replace("-", ".").upper() in wanted
+            }
+        provider = create_provider(source, provider_config)
         try:
             result = provider.fetch(request["dataset"], params)
         except Exception as exc:
@@ -473,7 +482,8 @@ class ResearchService:
                         row.update(category=row.get("category") or row.get("fund_type") or "待分类", classification_status="broad_only")
                     if row.get("operation_type"):
                         row["source_reported_operation_type"] = row["operation_type"]
-                    row.update(operations.get(row["symbol"], {"operation_type": None}))
+                    row.update(operations.get(row["symbol"], {"operation_type": None, "operation_type_basis": None,
+                                                           "operation_type_status": "not_reported", "operation_type_provenance": None}))
                     row["manager"] = "、".join(dict.fromkeys(managers.get(row["symbol"], [])))
                 elif row.get("asset_type") == "stock" and row.get("market") == "US":
                     row.update(issuer_attributes(row["symbol"], issuers.get(row["symbol"], {})))
