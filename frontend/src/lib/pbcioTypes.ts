@@ -88,6 +88,7 @@ export interface QuantStrategy extends ResearchRow {
   id: string
   name: string
   status: string
+  runner_configured?: boolean
   input_as_of?: string
   model_version?: string
   reason?: string

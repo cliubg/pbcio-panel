@@ -16,8 +16,9 @@ const Lots = lazy(() => import('@/custom/lots/Page').then(module => ({ default: 
 
 const ACCOUNT_KINDS: Record<string, string> = { legacy_active_tracker: '原在用跟踪账', legacy_engine_exercise: '共享研究演练账', legacy_manual_positions: '原人工头寸账', legacy_research_curve: '原研究曲线', archived_display_cache: '历史页面缓存（非账户）' }
 const EXECUTION_POLICIES: Record<string, string> = { original_topk_drop_simulation: '原十股模拟换仓规则', observe_only: '仅观察，不自动记账', manual_mark_only: '人工头寸估值', legacy_cron_research: '旧定时研究输出', research_only: '仅研究回放', archive_only: '只读归档' }
+const DPM_DECISIONS = new Map([['confirm', '采纳'], ['reject', '不采纳'], ['defer', '暂缓']])
 
-function DPMDecision({ runs }: { runs: ResearchRow[] }) {
+function DPMDecision({ runs, canRecord }: { runs: ResearchRow[]; canRecord: boolean }) {
   const query = useQuery({ queryKey: ['pbcio', 'dpmDecisions'], queryFn: api.pbcioQuantAcknowledgements, refetchInterval: 15000 })
   const [chosen, setChosen] = useState('')
   const [symbols, setSymbols] = useState('')
@@ -26,12 +27,22 @@ function DPMDecision({ runs }: { runs: ResearchRow[] }) {
   const eligible = runs.filter(run => run.strategy_id === 'DPM' && run.mode === 'infer' && run.status === 'succeeded')
   const id = chosen || String(eligible[0]?.id || '')
   const save = useMutation({ mutationFn: (decision: string) => api.pbcioQuantAcknowledge({ run_id: id, decision, selected_symbols: symbols.split(/[,，\s]+/).filter(Boolean), note, client_request_id: crypto.randomUUID() }), onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioRoot }), onError: actionError })
-  return <section className="space-y-3 rounded-lg border border-border p-4"><h3 className="font-medium">DPM 人工决定与留痕</h3><p className="text-xs text-secondary">选择当期真实推理结果，记录对信号的决定。此操作形成确认台账，持仓仍以人工成交记录为准。</p>
+  return <section className="space-y-3 rounded-lg border border-border p-4"><h3 className="font-medium">DPM 人工决定与留痕</h3>
+    {canRecord ? <>
+    <p className="text-xs text-secondary">选择当期真实推理结果，记录对信号的决定。此操作形成确认台账，持仓仍以人工成交记录为准。</p>
     <select aria-label="DPM信号运行" className={inputClass} value={id} onChange={event => setChosen(event.target.value)}><option value="">选择实际成功推理</option>{eligible.map(run => <option key={String(run.id)} value={String(run.id)}>{String(run.finished_at || run.created_at)} · {String(run.id)}</option>)}</select>
     <input aria-label="DPM选定标的" className={inputClass + ' w-full'} placeholder="当期信号列表中的代码，以逗号分隔；暂缓可留空" value={symbols} onChange={event => setSymbols(event.target.value)} />
     <textarea aria-label="DPM决定说明" className={inputClass + ' w-full'} placeholder="人工判断或暂缓原因" value={note} onChange={event => setNote(event.target.value)} />
     <div className="flex flex-wrap gap-2">{[['confirm', '确认所选研究信号'], ['reject', '不采纳本期信号'], ['defer', '暂缓决定']].map(([decision, label]) => <Button key={decision} disabled={!id || save.isPending} onClick={() => save.mutate(decision)}>{label}</Button>)}</div>
-    <Notice error={query.error} loading={query.isLoading} /><Records rows={query.data?.acknowledgements ?? []} columns={[['created_at', '记录时点'], ['decision', '决定'], ['selected_symbols', '选定标的'], ['input_as_of', '输入截止'], ['signal_hash', '信号校验'], ['note', '判断说明'], ['test_only', '验收演练']]} />
+    </> : <p className="text-sm text-secondary">这里显示历史决定。配置本地策略运行入口后可以记录新决定。</p>}
+    <Notice error={query.error} loading={query.isLoading} />
+    <Records rows={query.data?.acknowledgements ?? []} columns={[
+      ['created_at', '记录时点'], ['decision', '决定'], ['selected_symbols', '选定标的'],
+      ['input_as_of', '输入截止'], ['signal_hash', '信号校验'], ['note', '判断说明'], ['test_only', '记录类型'],
+    ]} renderers={{
+      decision: row => DPM_DECISIONS.get(String(row.decision)) ?? '—',
+      test_only: row => row.test_only === true ? '验收演练' : row.test_only === false ? '研究记录' : '—',
+    }} />
   </section>
 }
 
@@ -124,6 +135,7 @@ export function Strategies() {
   const query = useQuery({ queryKey: QK.pbcioQuant, queryFn: api.pbcioQuant, refetchInterval: 15000 })
   const runs = useQuery({ queryKey: QK.pbcioQuantRuns, queryFn: api.pbcioQuantRuns, refetchInterval: 5000 })
   const selected = query.data?.strategies.find(item => item.id === id)
+  const canRun = selected?.runner_configured !== false
   const dailyPlan = (selected?.schedule || {}) as ResearchRow
   const trainingPlan = (selected?.training_schedule || {}) as ResearchRow
   const clock = (plan: ResearchRow, fallback: string) => plan.hour == null ? fallback : String(plan.hour).padStart(2, '0') + ':' + String(plan.minute ?? 0).padStart(2, '0')
@@ -161,7 +173,10 @@ export function Strategies() {
   const [runId, setRunId] = useState('')
   return <>
     <ResearchHeader title="策略库" path="策略研究 / 策略库" context={{
-      domain: '策略研究', symbol: id, dataset: 'quant_strategy', filters: { strategy_id: id, tab, date, start_date: start, end_date: end, run_id: runId },
+      domain: '策略研究', symbol: id, dataset: 'quant_strategy', filters: {
+        strategy_id: id, tab, date, start_date: start, end_date: end, run_id: runId,
+        runner_configured: !!selected && canRun,
+      },
     }} />
     <div className="pbcio-body space-y-5">
       <Tabs value={tab} choices={[['local', '本地量化策略'], ['screening', '选股与信号策略']]} onChange={value => update({ tab: value })} />
@@ -169,9 +184,10 @@ export function Strategies() {
         <Notice error={query.error} loading={query.isLoading} />
         <Records rows={query.data?.strategies ?? []} columns={[['name', '策略'], ['id', 'ID'], ['status', '状态'], ['input_as_of', '输入截止'], ['model_version', '模型版本'], ['reason', '说明']]} onSelect={row => update({ strategy: String(row.id) })} />
         {selected && <section className="space-y-4 rounded-lg border border-border p-4">
-          <h2 className="font-semibold">{selected.name} · {selected.id}</h2>
-          <p className="text-sm text-secondary">{selected.reason || ''}</p>
-          <Metrics items={[{ label: '运行状态', value: statusLabel(selected.status) }, { label: '实际输入截止', value: selected.input_as_of || '—' }, { label: '有效模型版本', value: <code className="text-sm" title={selected.model_version}>{selected.model_version && selected.model_version.length > 24 ? selected.model_version.slice(0, 14) + '…' + selected.model_version.slice(-6) : selected.model_version || '—'}</code>, note: '完整版本见下方模型记录' }]} />
+          <h2 className="font-semibold">{selected.name === selected.id ? selected.name : selected.name + ' · ' + selected.id}</h2>
+          {selected.reason && <p className="text-sm text-secondary">{selected.reason}</p>}
+          <Metrics items={[{ label: canRun ? '运行状态' : '归档状态', value: statusLabel(selected.status) }, { label: '实际输入截止', value: selected.input_as_of || '—' }, { label: '有效模型版本', value: <code className="text-sm" title={selected.model_version}>{selected.model_version && selected.model_version.length > 24 ? selected.model_version.slice(0, 14) + '…' + selected.model_version.slice(-6) : selected.model_version || '—'}</code>, note: '完整版本见下方模型记录' }]} />
+          {canRun && <>
           <div className="flex flex-wrap gap-3">
             <label className="text-sm">目标日期 <input type="date" className={inputClass} value={date} onChange={event => setDate(event.target.value)} /></label>
             <Button disabled={submit.isPending} onClick={() => submit.mutate('infer')}>按有效输入生成信号</Button>
@@ -183,25 +199,26 @@ export function Strategies() {
             <Button disabled={submit.isPending} onClick={() => submit.mutate('replay')}>历史回放</Button>
           </div>
           {submit.isSuccess && <p role="status" className="text-sm text-secondary">任务已提交，下面显示执行状态与实际结果。</p>}
+          </>}
           <p className="text-xs text-secondary">此处按页预览最新信号，完整来源记录从运行任务进入“完整历史信号、成交与净值查询”。{signalRows.some(row => !row.date) ? ' 源未提供逐条信号日的记录保留空值，不能把输入截止直接当信号日。' : ''}</p>
           <PagedRecords key={id} title="最近信号预览" rows={signalRows} columns={[['instrument', '标的及代码'], ['score_display', '评分'], ['weight_pct', '权重'], ['date', '源报信号日']]} />
           {selected.paper && <QuantPaperView paper={selected.paper} scope={id} />}
-          {id === 'DPM' && <DPMDecision runs={runs.data?.runs ?? []} />}
+          {id === 'DPM' && <DPMDecision runs={runs.data?.runs ?? []} canRecord={canRun} />}
           <details className="space-y-3 rounded-md border border-border p-3"><summary className="cursor-pointer text-sm font-medium">持续更新与模型版本</summary>
             <p className="text-xs text-secondary">信号运行会先检查并刷新原策略所需输入。HALT 时保留持仓和现金，暂停买卖。</p>
             <div className="flex flex-wrap items-center gap-3"><label className="text-sm">每日运行时点（北京时间） <input type="time" value={scheduleTime} className={inputClass} onChange={event => setDailyTimes(previous => ({ ...previous, [id]: event.target.value }))} /></label>
-              <Button disabled={schedule.isPending} onClick={() => schedule.mutate({ enabled: true })}>启用日常运行</Button><Button disabled={schedule.isPending} onClick={() => schedule.mutate({ enabled: false })}>暂停日常运行</Button></div>
+              <Button disabled={!canRun || schedule.isPending} onClick={() => schedule.mutate({ enabled: true })}>启用日常运行</Button><Button disabled={schedule.isPending || (!canRun && dailyPlan.enabled !== true)} onClick={() => schedule.mutate({ enabled: false })}>暂停日常运行</Button></div>
             <Records rows={[{ name: '信号日常运行', ...dailyPlan, calendar: '交易工作日' }, { name: '候选模型月度训练', ...trainingPlan, calendar: trainingPlan.rule === 'day_of_month' ? '每月' + String(trainingPlan.day || 1) + '日' : '每月首个周六' }]} columns={[['name', '任务'], ['enabled', '启用'], ['calendar', '日历'], ['hour', '时'], ['minute', '分']]} />
             {['V3', 'V6', 'T5'].includes(id) && <>
-              <div className="flex flex-wrap items-center gap-3"><Button disabled={submit.isPending} onClick={() => submit.mutate('train')}>按原训练规则生成候选模型</Button>
+              <div className="flex flex-wrap items-center gap-3"><Button disabled={!canRun || submit.isPending} onClick={() => submit.mutate('train')}>按原训练规则生成候选模型</Button>
                 <label className="text-sm">训练日历 <select value={trainingRule} className={inputClass} onChange={event => setTrainingRules(previous => ({ ...previous, [id]: event.target.value }))}><option value="first_saturday">每月首个周六</option><option value="day_of_month">每月指定日期</option></select></label>
                 {trainingRule === 'day_of_month' && <label className="text-sm">每月 <input type="number" min={1} max={28} value={trainingDay} className={inputClass + ' w-16'} onChange={event => setTrainingDays(previous => ({ ...previous, [id]: Number(event.target.value) }))} /> 日</label>}
                 <label className="text-sm">训练时点（北京时间） <input type="time" value={trainingTime} className={inputClass} onChange={event => setTrainingTimes(previous => ({ ...previous, [id]: event.target.value }))} /></label>
-                <Button disabled={schedule.isPending} onClick={() => schedule.mutate({ enabled: true, training: true })}>启用月度候选训练</Button><Button disabled={schedule.isPending} onClick={() => schedule.mutate({ enabled: false, training: true })}>暂停月度候选训练</Button></div>
+                <Button disabled={!canRun || schedule.isPending} onClick={() => schedule.mutate({ enabled: true, training: true })}>启用月度候选训练</Button><Button disabled={schedule.isPending || (!canRun && trainingPlan.enabled !== true)} onClick={() => schedule.mutate({ enabled: false, training: true })}>暂停月度候选训练</Button></div>
               <p className="text-xs text-secondary">候选经输入和信号验证后才可发布。训练任务不会覆盖当前使用模型。</p>
               <Records rows={candidates} columns={[['run_id', '候选任务'], ['sha256', '模型校验'], ['created_at', '创建']]} onSelect={row => setModelRun(String(row.run_id))} />
               <div className="flex flex-wrap gap-3"><input aria-label="候选训练任务 ID" className={inputClass + ' min-w-60'} placeholder="选择已通过验证的候选任务" value={modelRun} onChange={event => setModelRun(event.target.value)} />
-                <Button disabled={model.isPending || !modelRun} onClick={() => model.mutate('activate')}>发布已验证候选</Button><Button disabled={model.isPending} onClick={() => model.mutate('rollback')}>回退上个模型</Button></div>
+                <Button disabled={!canRun || model.isPending || !modelRun} onClick={() => model.mutate('activate')}>发布已验证候选</Button><Button disabled={!canRun || model.isPending} onClick={() => model.mutate('rollback')}>回退上个模型</Button></div>
             </>}
           </details>
         </section>}

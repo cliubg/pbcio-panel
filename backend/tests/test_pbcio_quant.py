@@ -419,7 +419,9 @@ def test_archived_manual_decisions_remain_readable_without_a_configured_runner(t
     receipt = service.acknowledge("DPM", request)
     service.config_path.rename(service.config_path.with_name("strategies.backup.json"))
 
-    listed = QuantService(tmp_path).list_acknowledgements("DPM", task["id"])
+    reopened = QuantService(tmp_path)
+    assert reopened.get_strategy("DPM")["runner_configured"] is False
+    listed = reopened.list_acknowledgements("DPM", task["id"])
     assert listed == {"acknowledgements": [receipt], "latest_user_decision": None}
     with pytest.raises(ValueError, match="尚未配置"):
         service.acknowledge("DPM", request)

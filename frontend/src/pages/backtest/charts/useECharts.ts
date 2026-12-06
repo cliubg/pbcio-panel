@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import * as echarts from 'echarts'
-import type { ECharts, EChartsOption } from 'echarts'
+import * as echarts from '@/lib/echartsRuntime'
+import type { ECharts, EChartsOption } from '@/lib/echartsRuntime'
 
 /**
  * ECharts 实例管理 Hook — 自动初始化/resize/销毁。

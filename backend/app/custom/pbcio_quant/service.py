@@ -196,6 +196,7 @@ class QuantService:
                     "id": strategy_id,
                     "name": name,
                     "status": runtime_result.get("health", status) if status == "succeeded" else status,
+                    "runner_configured": ready,
                     "health": runtime_result.get("health"),
                     "input_as_of": result.get("input_as_of", input_date),
                     "model_version": result.get("model_version"),

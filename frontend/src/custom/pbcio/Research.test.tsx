@@ -323,6 +323,24 @@ it('enables the saved first-Saturday training clock independently from the daily
   expect(api.pbcioQuantSchedule).toHaveBeenCalledWith('V3', { enabled: true, hour: 8, minute: 5, day: 1, rule: 'first_saturday' }, true)
 })
 
+it('shows archived DPM confirmations without offering new actions for a missing runner', async () => {
+  vi.spyOn(api, 'pbcioQuant').mockResolvedValue({
+    strategies: [{ id: 'DPM', name: 'DPM', status: 'HEALTHY', runner_configured: false }],
+  })
+  vi.spyOn(api, 'pbcioQuantRuns').mockResolvedValue({
+    runs: [{ id: 'archived-run', strategy_id: 'DPM', mode: 'infer', status: 'succeeded' }],
+  })
+  const archive = {
+    acknowledgements: [{ decision: 'defer', note: '已归档的演练决定' }], latest_user_decision: null,
+  }
+  client.setQueryData(['pbcio', 'dpmDecisions'], archive)
+  vi.spyOn(api, 'pbcioQuantAcknowledgements').mockResolvedValue(archive)
+  await mount(<Strategies />, '/research/strategies?strategy=DPM')
+  expect(host.textContent).toContain('已归档的演练决定')
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === '确认所选研究信号')).toBe(false)
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === '按有效输入生成信号')).toBe(false)
+})
+
 it('pages signal previews and keeps missing source dates explicit', async () => {
   vi.spyOn(api, 'pbcioQuant').mockResolvedValue({ strategies: [{ id: 'V3', name: 'V3', status: 'HEALTHY', latest_signals: Array.from({ length: 25 }, (_, index) => ({ symbol: `DEMO${index}`, weight: .025, score: .123456 })) }] })
   vi.spyOn(api, 'pbcioQuantRuns').mockResolvedValue({ runs: [] })

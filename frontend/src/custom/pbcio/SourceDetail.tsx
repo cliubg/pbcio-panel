@@ -59,6 +59,9 @@ export function SourceDetail({ source, refresh }: { source: ManagedDataSourceIte
   }, onSuccess: () => { setConfig(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key, source.config_fields.some(field => field.name === key && field.secret) && value ? '********' : value]))); update() }, onError: actionError })
   const test = useMutation({ mutationFn: () => api.pbcioTestSource(source.source_name), onSuccess: update, onError: actionError })
   const connection = test.data ?? source.connection_test
+  const checkedDataset = typeof connection?.dataset === 'string' ? connection.dataset : ''
+  const checkedLabel = checkedDataset === 'capabilities' ? '接口权限' : source.dataset_labels?.[checkedDataset]
+  const sampleRows = typeof connection?.rows_received === 'number' ? connection.rows_received : null
   const renderField = (field: ManagedDataSourceItem['config_fields'][number]) => <label key={field.name} className="flex min-w-0 flex-col gap-1 text-sm">{field.label || field.name}
     <input aria-label={field.label || field.name} type={field.secret ? 'password' : typeof field.default === 'boolean' ? 'checkbox' : typeof field.default === 'number' ? 'number' : 'text'} autoComplete="off" className={inputClass}
       checked={typeof field.default === 'boolean' ? config[field.name] === true || config[field.name] === 'true' : undefined}
@@ -78,7 +81,11 @@ export function SourceDetail({ source, refresh }: { source: ManagedDataSourceIte
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用这个数据源</label>
       <div className="flex flex-wrap items-center gap-3"><Button onClick={() => save.mutate()} disabled={save.isPending}>保存配置</Button><Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending}>测试连接</Button><Button onClick={() => setShowUsage(true)}>套用</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
       <Notice error={save.error ?? test.error} />
-      {connection && <p role="status" className={'text-sm ' + (connection.status === 'failed' ? 'text-danger' : 'text-secondary')}>{String(connection.message || '')}</p>}
+      {connection && <p role="status" className={'text-sm ' + (connection.status === 'failed' ? 'text-danger' : 'text-secondary')}>
+        {String(connection.message || '')}
+        {checkedLabel && ` · 测试范围 ${checkedLabel}`}
+        {sampleRows !== null && ` · 收到 ${sampleRows.toLocaleString('zh-CN')} 条样本`}
+      </p>}
       <p className="text-xs text-secondary">测试连接只检查接口，不会写入行情或研究数据。</p>
     </section>
     <SourceSyncControls source={source} refresh={update} />
