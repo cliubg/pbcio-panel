@@ -2884,7 +2884,7 @@ export const api = {
       new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),
   pbcioSources: () => request<{
-    sources: import('./pbcioTypes').ResearchSource[]; routes: Record<string, string>; schedules: Record<string, unknown>[]; generation: number; plan_coverage?: Record<string, { scope: string; last_date: string | null }>
+    sources: import('./pbcioTypes').ResearchSource[]; routes: Record<string, string>; schedules: Record<string, unknown>[]; generation: number; plan_coverage?: Record<string, { scope: string; last_date: string | null; updated_at?: string | null }>
   }>('/api/custom/pbcio/sources'),
   pbcioSaveSource: (name: string, config: Record<string, unknown>, enabled: boolean) =>
     request('/api/custom/pbcio/sources/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ config, enabled }) }),

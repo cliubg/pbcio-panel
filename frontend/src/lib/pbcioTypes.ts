@@ -50,6 +50,9 @@ export interface ResearchCoverage extends ResearchRow {
   rows: number
   first_date: string | null
   last_date: string | null
+  date_role?: string
+  record_first_date?: string | null
+  record_last_date?: string | null
   oldest_entity_date: string | null
   updated_at: string
 }

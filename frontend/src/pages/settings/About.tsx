@@ -9,7 +9,7 @@ import { getNavigationEntries } from '@/lib/navigation'
 import { pbcioAvailable } from '@/lib/pbcioNavigation'
 import { ScrollText, ExternalLink, CheckCircle2, Download, RefreshCw, Sparkles, Scale, Heart, Rocket, X } from 'lucide-react'
 import { useVersion } from '@/lib/useSharedQueries'
-import { useUpdateCheck } from '@/lib/updateCheck'
+import { PBCIO_RELEASES_URL, useUpdateCheck } from '@/lib/updateCheck'
 import { Modal } from '@/components/Modal'
 import { OssLicenseDialog, LicenseComplianceNotice, TiveloLicenseNotice } from '@/components/OssLicenseDialog'
 import { PROJECT_LICENSE_NAME, PROJECT_REPO_URL } from '@/data/ossLicenses'
@@ -26,12 +26,12 @@ export function SettingsAboutPanel() {
     status: updateState,
     info: updateInfo,
     check: checkUpdate,
-  } = useUpdateCheck()
+  } = useUpdateCheck({ product: isPBCIO ? 'pbcio' : 'tsp', productVersion: runtime.data?.product_version })
 
   // ===== 侧栏下载图标深链 (?autoupdate=1): 滚动定位到本行并自动执行一次检查 =====
   const [searchParams, setSearchParams] = useSearchParams()
   const updateRowRef = useRef<HTMLDivElement>(null)
-  const currentVersion = (versionData?.version ?? '').trim()
+  const currentVersion = ((isPBCIO ? runtime.data?.product_version : versionData?.version) ?? '').trim()
   useEffect(() => {
     if (!currentVersion || searchParams.get('autoupdate') !== '1') return
     updateRowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -124,11 +124,11 @@ export function SettingsAboutPanel() {
 
         <div className="flex items-center justify-between gap-4 py-2">
           <div className="min-w-0">
-            <div className="text-sm text-foreground">{isPBCIO ? 'TSP 基线版本' : '当前版本'}</div>
-            <div className="text-[11px] text-muted truncate">{isPBCIO ? '定制版本见上方 PBCIO 构建记录' : '已安装的应用版本'}</div>
+            <div className="text-sm text-foreground">{isPBCIO ? 'PBCIO 当前版本' : '当前版本'}</div>
+            <div className="text-[11px] text-muted truncate">{isPBCIO ? `TSP 上游基线 ${runtime.data?.upstream_version ?? versionData?.version ?? '—'}` : '已安装的应用版本'}</div>
           </div>
           <span className="font-mono text-xs text-secondary shrink-0">
-            {versionData?.version ?? '—'}
+            {currentVersion || '—'}
           </span>
         </div>
 
@@ -140,28 +140,28 @@ export function SettingsAboutPanel() {
                 <Sparkles className="h-3 w-3" />
                 发现新版本
                 <span className="font-semibold">v{updateInfo.latest.replace(/^v/, '')}</span>
-                <span className="text-accent/60">· 当前 v{versionData?.version?.replace(/^v/, '') ?? '—'}</span>
+                <span className="text-accent/60">· 当前 v{currentVersion.replace(/^v/, '') || '—'}</span>
               </div>
             ) : (
               <div className="text-[11px] text-muted truncate">
                 {updateState === 'latest'
-                  ? `已是最新版本 (v${versionData?.version?.replace(/^v/, '') ?? '—'})`
-                  : updateState === 'error'
-                    ? '检查失败 (网络受限?), 可直接前往 Releases'
-                    : '对比 GitHub Releases 最新 Release, 提示新版本'}
+                  ? `已是最新版本 (v${currentVersion.replace(/^v/, '') || '—'})`
+                  : updateState === 'unpublished' ? 'PBCIO 正式版本尚未发布'
+                    : updateState === 'error' ? '检查失败，可打开发布记录核对'
+                      : '检查此工作台的正式发布版本'}
               </div>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <a
-              href="https://tsp.shy313.com/"
+              href={isPBCIO ? PBCIO_RELEASES_URL : 'https://tsp.shy313.com/'}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn text-xs
                          bg-elevated text-secondary hover:text-foreground transition-colors"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              官网
+              {isPBCIO ? 'PBCIO 发布记录' : '官网'}
             </a>
             {updateState === 'found' && updateInfo && (
               <a
@@ -177,7 +177,7 @@ export function SettingsAboutPanel() {
             )}
             <button
               onClick={checkUpdate}
-              disabled={updateState === 'checking'}
+              disabled={updateState === 'checking' || (isPBCIO && !currentVersion)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn text-xs
                          bg-elevated text-secondary hover:text-foreground transition-colors
                          disabled:opacity-50"

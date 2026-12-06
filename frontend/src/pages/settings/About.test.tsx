@@ -11,7 +11,10 @@ vi.mock('@/extensions/registry', () => ({ getFrontendExtensionNavigation: () => 
   { id: 'pbcio.stock-navigation', label: '股票', extensionId: 'pbcio', route: { path: '/research/stocks' } },
 ] }))
 vi.mock('@/lib/useSharedQueries', () => ({ useVersion: () => ({ data: { version: '0.4.3' } }) }))
-vi.mock('@/lib/updateCheck', () => ({ useUpdateCheck: () => ({ status: 'idle', info: null, check: vi.fn() }) }))
+vi.mock('@/lib/updateCheck', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/updateCheck')>(),
+  useUpdateCheck: () => ({ status: 'idle', info: null, check: vi.fn() }),
+}))
 vi.mock('@/components/OssLicenseDialog', () => ({ OssLicenseDialog: () => null, LicenseComplianceNotice: () => null, TiveloLicenseNotice: () => null }))
 
 it('shows the installed PBCIO build when extension registration IDs differ from page paths', async () => {
@@ -24,7 +27,8 @@ it('shows the installed PBCIO build when extension registration IDs differ from 
     await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SettingsAboutPanel /></QueryClientProvider></MemoryRouter>))
     for (let count = 0; count < 30 && !host.textContent?.includes('PBCIO 0.1.0-rc.7'); count++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
     expect(host.textContent).toContain('PBCIO 0.1.0-rc.7')
-    expect(host.textContent).toContain('TSP 基线版本')
+    expect(host.textContent).toContain('TSP 上游基线 0.4.3')
+    expect([...host.querySelectorAll('a')].find(link => link.textContent === 'PBCIO 发布记录')?.getAttribute('href')).toBe('https://github.com/cliubg/pbcio-panel/releases')
     expect(host.textContent).toContain('构建 1234567890abcdef · 后台 1234')
     expect([...host.querySelectorAll('a')].find(link => link.textContent === '在浏览器打开同一系统 ↗')?.getAttribute('href')).toBe(window.location.origin)
   } finally {

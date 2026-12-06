@@ -118,8 +118,12 @@ export function Assets() {
         {kind === 'bonds' && <section className="rounded-lg border border-border p-3"><h2 className="text-sm font-medium">{curveDate} · 期限曲线</h2><YieldCurveChart rows={chosen} onSelect={value => update({ term: String(value) })} /></section>}
         <LineChart rows={seriesRows} scope={symbol + term} unit={unit} />
         {kind !== 'bonds' && <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate()}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>}
-        <Records rows={(kind === 'bonds' ? chosen.map(row => ({ ...row, yield_pct: typeof row.value === 'number' ? (row.value * 100).toFixed(4) + '%' : '—' })) : all.slice(-30).reverse())}
-          columns={kind === 'bonds' ? [['term_years', '期限（年）'], ['yield_pct', '收益率'], ['source', '来源']] : [['date', '日期'], ['value', '原始数值'], ['unit', '单位'], ['frequency', '频率']]} />
+        <Records rows={kind === 'bonds'
+          ? chosen.map(row => ({ ...row, yield_pct: typeof row.value === 'number' ? (row.value * 100).toFixed(4) + '%' : '—' }))
+          : all.slice(-30).reverse().map(row => ({ ...row, publisher: row.publication_source === 'Federal Reserve Board H.10' ? '美联储 H.10' : row.source === 'fred' ? 'FRED' : row.source }))}
+          columns={kind === 'bonds' ? [['term_years', '期限（年）'], ['yield_pct', '收益率'], ['source', '来源']]
+            : symbol === 'DEXCHUS' ? [['date', '观察日'], ['value', '每美元兑人民币'], ['publisher', '发布渠道'], ['source_url', '原始记录']]
+              : [['date', '日期'], ['value', '原始数值'], ['unit', '单位'], ['frequency', '频率']]} />
       </>}
     </div>
   </>

@@ -239,7 +239,7 @@ def schemas() -> list[dict[str, Any]]:
         ),
         (
             "research_status",
-            "查询PBCIO数据源注册和启用、历史覆盖及更新任务真实状态。区分可用目录、已发布历史、最新日期及任务失败。返回脱敏配置。",
+            "查询PBCIO数据源、历史覆盖和更新任务状态。使用date_role解释日期。目录record_last_date为档案字段（期货合约为上市日），用updated_at核对目录更新时间。行情时点使用对应行情数据最后观察日。返回脱敏配置。",
             {"limit": {"type": "integer"}, "job_id": string}, [],
         ),
         (

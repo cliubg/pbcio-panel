@@ -21,6 +21,22 @@ from app.services.mining_process_lock import MiningProcessLock, MiningProcessLoc
 
 _NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _DIRECTORIES = {"catalog", "issuer_reference", "fund_profiles", "fund_classifications", "fund_managers", "futures_contracts"}
+_COVERAGE_DATE_ROLES = {
+    "futures_contracts": "合约上市日",
+    "daily": "行情交易日",
+    "futures_daily": "期货交易日",
+    "yield_curve": "收益率观察日",
+    "fund_nav": "净值日",
+    "fund_holdings": "持仓报告期末",
+    "financials": "财务报告期末",
+    "filings": "公告或申报日期",
+}
+
+
+def is_directory_dataset(dataset: str) -> bool:
+    return dataset in _DIRECTORIES
+
+
 _VERSION_FIELDS = (
     "record_id", "accession", "period_start", "period_end", "form", "table",
     "field", "indicator", "term_years", "rating", "curve_id", "price_basis",
@@ -301,6 +317,8 @@ class ResearchStore:
                 last = [row.get("latest_observed_date", row.get("last_date")) for row in entries]
                 today = datetime.now(UTC).date().isoformat()
                 last = [day for day in last if day and day <= today]
+                directory = is_directory_dataset(dataset)
+                record_dates = [row["last_date"] for row in entries if row.get("last_date")]
                 output.append({
                     "dataset": dataset, "source": source, "entities": len(entities),
                     "symbols": len(symbols),
@@ -308,10 +326,12 @@ class ResearchStore:
                     "rows": sum(row["rows"] for row in entries),
                     "rows_count_basis": "当前发布分区累计记录，跨分区重叠未去重；单标的查询按记录身份去重",
                     "future_dated_rows": sum(row.get("future_dated_rows", 0) for row in entries),
-                    "date_role": "档案或目录字段，非行情日期" if dataset in _DIRECTORIES else "实际观测日期",
-                    "first_date": min(first) if first else None,
-                    "last_date": max(last) if last else None,
-                    "oldest_entity_date": min(last) if last else None,
+                    "date_role": _COVERAGE_DATE_ROLES.get(dataset, "档案或目录日期" if directory else "来源观察日"),
+                    "first_date": min(first) if first and not directory else None,
+                    "last_date": max(last) if last and not directory else None,
+                    "oldest_entity_date": min(last) if last and not directory else None,
+                    **({"record_first_date": min(first, default=None),
+                        "record_last_date": max(record_dates, default=None)} if directory else {}),
                     "updated_at": max(row["updated_at"] for row in entries),
                 })
         return output

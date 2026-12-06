@@ -9,7 +9,7 @@ import { SourceRouting } from './SourceManagement'
 
 const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据' }
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
-const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'mcp_config_path', 'user_agent'])
+const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill'])
 const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
 
 

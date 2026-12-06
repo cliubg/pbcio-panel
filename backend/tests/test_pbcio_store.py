@@ -145,6 +145,25 @@ def test_full_market_fund_nav_is_partitioned_and_merges_single_fund_history(tmp_
     assert "重叠未去重" in coverage["rows_count_basis"]
 
 
+def test_contract_listing_date_does_not_count_as_market_observation(tmp_path):
+    store = ResearchStore(tmp_path)
+    store.publish("futures_contracts", "tushare", [
+        {"symbol": "IF2503.CFX", "date": "2024-07-22", "list_date": "2024-07-22"},
+        {"symbol": "IF2506.CFX", "date": "2025-01-20", "list_date": "2025-01-20"},
+    ])
+    store.publish("futures_daily", "tushare", [
+        {"symbol": "IF2506.CFX", "date": "2025-05-12", "close": 3920.0},
+    ])
+    coverage = {row["dataset"]: row for row in ResearchStore(tmp_path).coverage()}
+    contracts = coverage["futures_contracts"]
+    assert contracts["date_role"] == "合约上市日"
+    assert contracts["last_date"] is None
+    assert contracts["record_last_date"] == "2025-01-20"
+    assert contracts["updated_at"]
+    assert coverage["futures_daily"]["last_date"] == "2025-05-12"
+    assert store.rows("futures_contracts", symbol="IF2506.CFX")[0]["date"] == "2025-01-20"
+
+
 def test_full_catalog_publication_retires_legacy_scope_without_deleting_objects(tmp_path):
     store = ResearchStore(tmp_path)
     store.publish("catalog", "nasdaq", [{"symbol": "EXCLUDED.US"}, {"symbol": "AAPL.US"}])

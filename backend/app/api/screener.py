@@ -170,6 +170,8 @@ def _load_ext_value_maps(
     for config_id, field_name, at in ext_specs:
         out_col = f"{config_id}__{field_name}"
         cfg = configs.get(config_id)
+        if cfg is not None and cfg.primary_key is not None:
+            continue
         cache_key = (config_id, field_name, want_date or "", at or "")
         sig = _ext_parquet_signature(cfg, data_dir) if cfg else None
         try:
@@ -1322,10 +1324,12 @@ def limit_ladder(
         for config_id, field_name, at in ext_specs:
             view_name = f"ext_{config_id}"
             ext_col_name = f"{config_id}__{field_name}"
+            cfg = configs.get(config_id)
+            if cfg is not None and cfg.primary_key is not None:
+                continue
             try:
                 # 扩展时序数据必须只取最新分区; 否则一个 symbol 会按历史分区数被 JOIN 放大
                 # (ext_{id} 视图覆盖 timeseries/**), 与自选列表同口径。
-                cfg = configs.get(config_id)
                 if cfg:
                     ext_df, _ = _read_ext_dataframe(cfg, data_dir)
                 else:

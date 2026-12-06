@@ -118,6 +118,38 @@ candidate environment first, compare every business key, value, date role,
 unit, currency and provenance, then switch the business read path. Shared batch
 metadata should have one immutable record referenced by entity indexes.
 
+### Native extension relations (v1)
+
+An extension table can declare `primary_key` at creation. The key identifies a
+row within the snapshot or daily partition. A symbol table includes `symbol` and
+at least one further dimension. Explicit relation keys use declared field types,
+reject missing or invalid values, and preserve the supplied identifiers. Writes
+merge on the full key, with the last write for that key prevailing. The key,
+partition mode, and key types cannot change in place. An existing table without a
+key retains its previous behavior, including the daily and intraday scalar feeds.
+
+Relation tables use `/api/ext-data/{id}/rows`, including date range, filters and
+pagination. They do not appear as scalar columns in the watchlist, screener or
+factor catalog. A key or schema migration therefore creates another table and
+verifies a copy before the read path changes. To roll back to an older writer,
+restore the older data snapshot as well as the older app.
+
+The registered `pbcio.standard.yield_curve`, `pbcio.standard.fund_managers` and
+`pbcio.standard.fund_holdings` collectors project published records into typed
+tables. Each collector takes one source and one symbol. Keep each table assigned
+to its own scope. Its declared keys and fields are required for a write. The
+curve partition is the observation day; the holdings partition is the report
+end date. Manager records use a snapshot with separate appointment and disclosure
+dates. Each row retains its archive generation, publication time and raw row
+hash. The collectors use a pinned archive version without requesting data from
+the vendor again. Missing publications keep the previous table.
+
+These collectors support shadow verification. Research queries still read the
+previous archive until all relevant regions, quantities and readers are verified.
+In data coverage, contract listings show their listing date range apart from the
+latest futures prices. `updated_at` records local publication even when no recent
+contract listing exists.
+
 Validation must cover source routing, original pages, complete task receipts,
 native repository refreshes, concurrent publication, historical snapshots,
 restart recovery, partial results and credential redaction. Compare identical

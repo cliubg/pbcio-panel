@@ -13,11 +13,18 @@ export function Coverage() {
     <ResearchHeader title="数据覆盖" path="数据管理 / 数据覆盖" context={{ domain: '数据管理', dataset: 'coverage' }} />
     <div className="pbcio-body space-y-5">
       <Notice error={query.error} loading={query.isLoading} empty={!query.isLoading && !query.data?.datasets.length ? '尚无研究数据发布。原 TSP 行情数据仍由在用数据页维护。' : undefined} />
-      <p className="text-xs text-secondary">不同代码数按来源去重。记录数为当前已存分区累计值，可能包含重叠发布；单标的查询会去重。日期范围表示已有数据的边界，完整性按具体标的及区间核验。</p>
-      <Records rows={query.data?.datasets.map(row => ({ ...row, dataset: DATASET_LABELS[row.dataset] || row.dataset })) ?? []}
-        columns={[['dataset', '数据集'], ['source', '来源'], ['symbols', '不同代码'], ['entities', '存储分区'], ['rows', '分区累计记录'], ['first_date', '最早日期'], ['last_date', '最新日期'], ['oldest_entity_date', '最早的序列截止日'], ['updated_at', '发布时点']]} />
+      <p className="text-xs text-secondary">日期含义随数据内容变化。比如股指期货有合约上市日和行情交易日。更新时点用于核对本机最近一次发布，单标的历史详见相应研究页。</p>
+      <Records rows={query.data?.datasets.map(row => ({
+        ...row,
+        dataset: DATASET_LABELS[row.dataset] || row.dataset,
+        date_range: [...new Set([row.record_first_date ?? row.first_date, row.record_last_date ?? row.last_date].filter(Boolean))].join(' 至 '),
+      })) ?? []}
+        columns={[['dataset', '数据内容'], ['source', '来源'], ['symbols', '标的数'], ['rows', '已存记录数'], ['date_role', '日期含义'], ['date_range', '日期范围'], ['updated_at', '最近发布']]} />
       <a href="/data" className="text-sm text-accent underline">原 A 股行情、ETF 和指数数据详情</a>
-      <SyncForm />
+      <details className="rounded-lg border border-border p-4">
+        <summary className="cursor-pointer text-sm">高级同步设置</summary>
+        <div className="pt-4"><SyncForm /></div>
+      </details>
     </div>
   </>
 }

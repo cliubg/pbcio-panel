@@ -504,6 +504,13 @@ async def run_collector(
     registered = registry.get_ext_collector(pull.collector)
     if registered is None:
         raise ValueError(f"未找到已注册的扩展采集器 '{pull.collector}'")
+    implementation = registered.implementation
+    if implementation.required_primary_key:
+        configured_types = {field.name: field.dtype for field in config.fields}
+        if (config.primary_key != implementation.required_primary_key
+                or config.mode != implementation.default_mode
+                or any(configured_types.get(field["name"]) != field["dtype"] for field in implementation.default_fields)):
+            raise ValueError("此采集器要求专用关系表的主键、分区方式和字段类型，请核对表结构")
     from app.extensions.market_access import CoreMarketAccess
 
     repo = getattr(state, "repo", None)
@@ -519,7 +526,7 @@ async def run_collector(
     )
     timeout = pull.timeout_seconds or 30
     result = await asyncio.wait_for(
-        asyncio.to_thread(registered.implementation.collect, ctx),
+        asyncio.to_thread(implementation.collect, ctx),
         timeout=timeout,
     )
     if not isinstance(result, ExtCollectorResult):

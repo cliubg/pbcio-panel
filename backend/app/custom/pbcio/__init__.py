@@ -12,9 +12,12 @@ EXTENSION_API_VERSION = BACKEND_EXTENSION_API_VERSION
 def setup(registrar: BackendExtensionRegistrar) -> None:
     from .routes import router
     from .source_catalog import ResearchSourceCatalog
+    from .standard_tables import RELATIONS, ResearchRelationCollector
 
     registrar.include_router(router)
     registrar.register_data_source_catalog('pbcio.research', ResearchSourceCatalog())
+    for dataset in RELATIONS:
+        registrar.register_ext_collector(f"pbcio.standard.{dataset}", ResearchRelationCollector(dataset))
 
 
 def startup(context: ExtensionContext) -> None:

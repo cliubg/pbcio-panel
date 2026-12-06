@@ -18,6 +18,7 @@ import polars as pl
 
 from app.db_safe import is_valid_ext_ident
 from app.market_time import cn_now, cn_today
+from app.services.ext_data_schema import validate_partition_key
 from app.services.fs_utils import atomic_write_parquet, atomic_write_text
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 # loop, without blocking it or multiplying peak memory for simultaneous imports.
 _EXT_IO_LIMITER = anyio.CapacityLimiter(1)
 _EXT_IO_TASKS: set[asyncio.Task] = set()
+_EXT_PARTITION_WRITE_LOCK = threading.Lock()
 
 
 def _ext_io_done(task: asyncio.Task) -> None:
@@ -433,9 +435,8 @@ def get_ext_api_key(config_id: str) -> str:
 class ExtConfig:
     """一个扩展数据源的完整配置。"""
     __slots__ = (
-        "id", "label", "mode", "fields", "description",
-        "symbol_map", "code_map", "market_level",
-        "created_at", "updated_at", "pull",
+        "code_map", "created_at", "description", "fields", "id", "label",
+        "market_level", "mode", "primary_key", "pull", "symbol_map", "updated_at",
     )
 
     def __init__(
@@ -451,6 +452,7 @@ class ExtConfig:
         updated_at: str | None = None,
         pull: PullConfig | None = None,
         market_level: bool = False,
+        primary_key: list[str] | tuple[str, ...] | None = None,
     ) -> None:
         self.id = id
         self.label = label
@@ -467,6 +469,20 @@ class ExtConfig:
         self.created_at = created_at or datetime.now().isoformat()
         self.updated_at = updated_at or datetime.now().isoformat()
         self.pull = pull
+        self.primary_key = primary_key
+        self.validate_primary_key()
+
+    def validate_primary_key(self) -> None:
+        self.primary_key = validate_partition_key(
+            self.primary_key, {field.name: field.dtype for field in self.fields},
+            market_level=self.market_level,
+        )
+        if self.primary_key is not None:
+            if self.symbol_map or self.code_map:
+                raise ValueError("关系表须传入标准字段，不能配置标的或代码推断")
+            time_field = self.pull.time_field if self.pull else None
+            if time_field and time_field not in self.primary_key:
+                raise ValueError("关系表的拉取时间列须包含在主键中")
 
     def to_dict(self) -> dict:
         d = {
@@ -483,6 +499,8 @@ class ExtConfig:
         }
         if self.pull:
             d["pull"] = self.pull.to_dict()
+        if self.primary_key is not None:
+            d["primary_key"] = list(self.primary_key)
         return d
 
     @classmethod
@@ -499,6 +517,7 @@ class ExtConfig:
             updated_at=d.get("updated_at"),
             pull=PullConfig.from_dict(d["pull"]) if d.get("pull") else None,
             market_level=bool(d.get("market_level", False)),
+            primary_key=d.get("primary_key"),
         )
 
 
@@ -602,8 +621,18 @@ class ExtConfigStore:
             raise
 
     def upsert(self, config: ExtConfig, *, keep_strategy_cache: bool = False) -> None:
+        config.validate_primary_key()
         config.updated_at = datetime.now().isoformat()
         cp = self._config_path(config.id)
+        old = self.get(config.id) if cp.exists() else None
+        if old and old.primary_key != config.primary_key:
+            raise ValueError("现有表的主键不可改动，请创建新表并核对迁移结果")
+        if old and config.primary_key:
+            old_types = {field.name: field.dtype for field in old.fields}
+            new_types = {field.name: field.dtype for field in config.fields}
+            if (old.market_level != config.market_level or old.mode != config.mode
+                    or any(old_types.get(key, "string") != new_types.get(key, "string") for key in config.primary_key)):
+                raise ValueError("现有关系表的范围、分区方式和主键类型不可改动")
         cp.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(
             cp, json.dumps(config.to_dict(), ensure_ascii=False, indent=2),
@@ -748,6 +777,8 @@ def normalize_symbol(series: pl.Series, lookup: dict[str, str] | None = None) ->
 
 def apply_config_mapping(df: pl.DataFrame, config: ExtConfig, data_dir: Path) -> pl.DataFrame:
     """根据 config 的 symbol_map / code_map 自动生成 symbol 和 code 列。"""
+    if config.primary_key is not None:
+        return df
     sm = config.symbol_map or {}
     cm = config.code_map or {}
 
@@ -912,6 +943,28 @@ def empty_ext_dataframe(config: ExtConfig) -> pl.DataFrame:
     return pl.DataFrame(schema=schema)
 
 
+def _validate_partition_key_values(df: pl.DataFrame, config: ExtConfig) -> None:
+    if df.is_empty() or config.primary_key is None:
+        return
+    types = {field.name: field.dtype for field in config.fields}
+    for name in config.primary_key:
+        if name not in df.columns or df[name].null_count():
+            raise ValueError(f"主键字段 '{name}' 缺失或为空")
+        values = df[name]
+        target = types.get(name, "string")
+        if target == "string":
+            if values.dtype != pl.String:
+                raise ValueError(f"主键字段 '{name}' 须为文本，保留原始标识")
+            trimmed = values.str.strip_chars()
+            if (trimmed == "").any() or (trimmed != values).any():
+                raise ValueError(f"主键字段 '{name}' 不能为空或带首尾空格")
+        if values.dtype.is_float():
+            if not values.is_finite().all():
+                raise ValueError(f"主键字段 '{name}' 数值须有限")
+            if target == "int" and (values % 1 != 0).any():
+                raise ValueError(f"主键字段 '{name}' 不能由小数截断成整数")
+
+
 def write_ext_parquet(
     df: pl.DataFrame,
     config: ExtConfig,
@@ -945,18 +998,16 @@ def write_ext_parquet(
     cfg_dir = _config_dir(config.id, data_dir)
 
     # 标准化 symbol 列: 用维表查找 → 准确匹配交易所
-    if not df.is_empty() and "symbol" in df.columns:
+    if config.primary_key is None and not df.is_empty() and "symbol" in df.columns:
         lookup = build_code_lookup(data_dir)
         df = df.with_columns(normalize_symbol(df["symbol"], lookup))
 
     if config.mode == "snapshot":
         # 快照: 与 config.json 同级，直接覆盖
-        cfg_dir.mkdir(parents=True, exist_ok=True)
         out_path = cfg_dir / "part.parquet"
     else:
         # 时序: timeseries/ 下按日期分区
         out_dir = cfg_dir / "timeseries" / f"date={snap}"
-        out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / "part.parquet"
 
         # time_field 配置为保留名: 注入拉取时刻, 盘中每次拉取各存一盘
@@ -971,38 +1022,45 @@ def write_ext_parquet(
 
     # Normalize configured types before merging: an initially empty float column
     # and a later integer/float observation still belong to the same field.
-    df = cast_df_to_schema(df, config.fields)
-    key = ["symbol" if "symbol" in df.columns else df.columns[0]]
-    if tf and tf in df.columns and tf not in key:
-        key.append(tf)
+    _validate_partition_key_values(df, config)
+    try:
+        df = cast_df_to_schema(df, config.fields)
+    except pl.exceptions.PolarsError as exc:
+        if config.primary_key is None:
+            raise
+        raise ValueError("关系表字段的值与已声明类型不符") from exc
+    _validate_partition_key_values(df, config)
+    if config.primary_key is not None:
+        key = list(config.primary_key)
+    else:
+        key = ["symbol" if "symbol" in df.columns else df.columns[0]]
+        if tf and tf in df.columns and tf not in key:
+            key.append(tf)
 
-    if out_path.exists() and not (replace_partition and not tf):
-        existing = cast_df_to_schema(pl.read_parquet(out_path, glob=False), config.fields)
-        old_schema, new_schema = existing.schema, df.schema
-        for name in old_schema.keys() & new_schema.keys():
-            old_type, new_type = old_schema[name], new_schema[name]
-            if (
-                old_type != new_type and old_type != pl.Null and new_type != pl.Null
-                and not (old_type.is_numeric() and new_type.is_numeric())
-            ):
-                raise ValueError(
-                    f"扩展字段 '{name}' 类型不兼容 ({old_type} / {new_type}), 原数据保持不变"
-                )
-        # Union optional columns by name; incompatible schemas must fail before
-        # atomic replacement, never fall back to discarding the existing rows.
-        df = pl.concat([existing, df], how="diagonal_relaxed")
+    # Support overlapping scheduled and manual writes to the same partition.
+    with _EXT_PARTITION_WRITE_LOCK:
+        if out_path.exists() and not (replace_partition and not tf):
+            existing = cast_df_to_schema(pl.read_parquet(out_path, glob=False), config.fields)
+            _validate_partition_key_values(existing, config)
+            old_schema, new_schema = existing.schema, df.schema
+            for name in old_schema.keys() & new_schema.keys():
+                old_type, new_type = old_schema[name], new_schema[name]
+                if (
+                    old_type != new_type and old_type != pl.Null and new_type != pl.Null
+                    and not (old_type.is_numeric() and new_type.is_numeric())
+                ):
+                    raise ValueError(
+                        f"扩展字段 '{name}' 类型不兼容 ({old_type} / {new_type}), 原数据保持不变"
+                    )
+            df = pl.concat([existing, df], how="diagonal_relaxed")
 
-    if not df.is_empty():
-        df = df.unique(subset=key, keep="last", maintain_order=True)
-    if config.mode != "snapshot" and not df.is_empty():
-        # 日内序列表: 分区内按 [symbol, 时间列] 升序落盘。读侧 (screener._load_ext_value_maps、
-        # ext_factors 因子帧、板块资金流) 按 symbol unique(keep="last") 收敛到一行, 只认行序;
-        # 上游及不同批次不保证时间序, 不排序时可能把更早的盘次当作末盘
-        tf = config.pull.time_field if config.pull else None
-        if tf and tf in df.columns:
+        if not df.is_empty():
+            df = df.unique(subset=key, keep="last", maintain_order=True)
+        if tf and tf in df.columns and not df.is_empty():
+            # Legacy consumers use the last chronological observation.
             df = df.sort(["symbol", tf] if "symbol" in df.columns else [tf], maintain_order=True)
-    # 中断时保留旧分区, 避免读侧看到半截文件。
-    atomic_write_parquet(df, out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_parquet(df, out_path)
     logger.info("扩展表写入: %s → %s (%d 行)", config.id, out_path, len(df))
     # 扩展列已接入 enriched 帧/因子注册表: 写入后必须失效相关缓存
     _invalidate_ext_derived(data_dir, keep_strategy_cache=keep_strategy_cache)
@@ -1116,7 +1174,7 @@ def rows_to_parquet(
         # 100-row inference window. Infer across this response so those keys survive.
         df = pl.DataFrame(rows, infer_schema_length=None)
         df = apply_config_mapping(df, config, data_dir)
-        if "symbol" in df.columns:
+        if config.primary_key is None and "symbol" in df.columns:
             df = df.with_columns(pl.col("symbol").cast(pl.Utf8))
     return write_ext_parquet(
         df, config, data_dir, snapshot_date=snapshot_date,

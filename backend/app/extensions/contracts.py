@@ -136,6 +136,7 @@ class ExtCollector(ABC):
     description: str = ""
     default_mode: str = "timeseries"
     default_fields: tuple[dict[str, str], ...] = ()
+    required_primary_key: tuple[str, ...] = ()
     params_schema: ClassVar[Mapping[str, Any]] = {}
 
     @abstractmethod

@@ -136,6 +136,7 @@ def provider_specs() -> list[dict[str, Any]]:
             "FRED 官方时序", "美国利率、纽约时点 USD/CNY、EIA 原油现货等独立序列",
             [
                 _field("api_key", "API Key", secret=True),
+                _field("official_h10_gap_fill", "允许用美联储 H.10 补齐其已公布的人民币汇率", default=False),
                 _field("api_key_env", "API Key 环境变量"),
                 _field("api_key_keychain_service", "API Key 钥匙串服务"),
                 _field("api_key_keychain_account", "API Key 钥匙串账户"),

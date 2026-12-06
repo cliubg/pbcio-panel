@@ -6,6 +6,31 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 
+def validate_partition_key(
+    key: list[str] | tuple[str, ...] | None,
+    field_types: dict[str, str],
+    *,
+    market_level: bool,
+) -> tuple[str, ...] | None:
+    """Validate an explicit relation key within one stored partition."""
+    if key is None:
+        return None
+    if not isinstance(key, (list, tuple)) or not 2 <= len(key) <= 8:
+        raise ValueError("主键须包含 2 至 8 个字段")
+    if any(not isinstance(name, str) or not name or name.strip() != name for name in key):
+        raise ValueError("主键字段名无效")
+    if len(set(key)) != len(key):
+        raise ValueError("主键字段不能重复")
+    if not market_level and "symbol" not in key:
+        raise ValueError("标的关系表的主键须包含 symbol")
+    types = {"symbol": "string", **field_types} if not market_level else field_types
+    if "symbol" in key and types.get("symbol") != "string":
+        raise ValueError("主键 symbol 须声明为字符串")
+    if any(types.get(name) not in {"string", "int", "float", "bool"} for name in key):
+        raise ValueError("主键须使用表中已声明类型的字段")
+    return tuple(key)
+
+
 class FieldDef(BaseModel):
     name: str
     dtype: str = "string"        # string | int | float | bool
@@ -22,6 +47,18 @@ class CreateExtReq(BaseModel):
     symbol_map: dict = {}   # {"type": "mapped", "col": "..."} 或 {"type": "computed", "from": "code", "method": "append_exchange"}
     code_map: dict = {}     # {"type": "mapped", "col": "..."} 或 {"type": "computed", "from": "symbol", "method": "strip_exchange"}
     market_level: bool = False  # 市场级表: 行=全市场每日一条, 无 symbol 列 (如择时状态序列)
+    primary_key: list[str] | None = Field(None, min_length=2, max_length=8)
+
+    @model_validator(mode="after")
+    def _check_primary_key(self) -> CreateExtReq:
+        if self.primary_key is not None:
+            validate_partition_key(
+                self.primary_key, {field.name: field.dtype for field in self.fields},
+                market_level=self.market_level,
+            )
+            if self.symbol_map or self.code_map:
+                raise ValueError("关系表须传入标准字段，不能配置标的或代码推断")
+        return self
 
 
 

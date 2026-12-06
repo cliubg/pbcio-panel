@@ -70,7 +70,7 @@ def _resolve_dir(data_dir: Path | None) -> Path:
 def _load_configs(data_dir: Path):
     from app.services.ext_data import ExtConfigStore
 
-    return ExtConfigStore(data_dir).load_all()
+    return [config for config in ExtConfigStore(data_dir).load_all() if config.primary_key is None]
 
 
 def _numeric_fields(config) -> list:
@@ -88,7 +88,7 @@ def numeric_timeseries_ext_columns(data_dir: Path | None = None, *, inputs=None)
     return frozenset(
         ext_column_name(cfg.id, f.name)
         for cfg in configs
-        if cfg.mode == "timeseries" and not cfg.market_level
+        if cfg.mode == "timeseries" and not cfg.market_level and getattr(cfg, "primary_key", None) is None
         for f in _numeric_fields(cfg)
     )
 
@@ -310,7 +310,7 @@ def attach_ext_columns(
     tmp_date = False
     try:
         for cfg in configs:
-            if cfg.market_level:
+            if cfg.market_level or getattr(cfg, "primary_key", None) is not None:
                 continue
             fields = _signal_fields(cfg)
             if names is not None:

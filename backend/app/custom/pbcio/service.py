@@ -34,7 +34,7 @@ from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
-from .store import ResearchStore, now_iso, read_json, write_json
+from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
 
 _INDEX_SEEDS = [
     ("SPX.US", "标普500", "US", "^GSPC", "宽基"),
@@ -121,10 +121,14 @@ class ResearchService:
             symbol = params.get("symbol")
             if symbol and not params.get("all_symbols"):
                 entry = manifest["datasets"].get(dataset, {}).get(source, {}).get(symbol, {})
-                plan_coverage[plan["id"]] = {"scope": "symbol", "last_date": entry.get("latest_observed_date") or entry.get("last_date")}
+                plan_coverage[plan["id"]] = {
+                    "scope": "symbol",
+                    "last_date": None if is_directory_dataset(dataset) else entry.get("latest_observed_date") or entry.get("last_date"),
+                    "updated_at": entry.get("updated_at"),
+                }
             else:
                 entry = next((row for row in coverage if row["source"] == source and row["dataset"] == dataset), {})
-                plan_coverage[plan["id"]] = {"scope": "source_dataset", "last_date": entry.get("last_date")}
+                plan_coverage[plan["id"]] = {"scope": "source_dataset", "last_date": entry.get("last_date"), "updated_at": entry.get("updated_at")}
         return {"sources": items, "routes": config["routes"], "schedules": config["schedules"], "plan_coverage": plan_coverage, "generation": manifest["generation"]}
 
     def set_routes(self, routes: dict[str, str]) -> dict:

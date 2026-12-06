@@ -64,6 +64,7 @@ class UpdateExtReq(BaseModel):
     symbol_map: dict | None = None
     code_map: dict | None = None
     market_level: bool | None = None
+    primary_key: list[str] | None = None
 
 
 class IngestReq(BaseModel):
@@ -549,6 +550,8 @@ def list_collectors(request: Request):
                     else "timeseries"
                 ),
                 "default_fields": list(item.implementation.default_fields or ()),
+                **({"required_primary_key": list(item.implementation.required_primary_key)}
+                   if item.implementation.required_primary_key else {}),
                 "params_schema": dict(item.implementation.params_schema or {}),
             }
             for item in registry.ext_collectors()
@@ -588,6 +591,7 @@ def create_config(request: Request, body: CreateExtReq):
         symbol_map=body.symbol_map,
         code_map=body.code_map,
         market_level=body.market_level,
+        primary_key=body.primary_key,
     )
     try:
         store.create(config)
@@ -604,6 +608,10 @@ def update_config(request: Request, config_id: str, body: UpdateExtReq):
     config = store.get(config_id)
     if not config:
         raise HTTPException(404, f"配置 '{config_id}' 不存在")
+    if "primary_key" in body.model_fields_set:
+        requested_key = tuple(body.primary_key) if body.primary_key is not None else None
+        if requested_key != config.primary_key:
+            raise HTTPException(400, "现有表的主键不可改动，请创建新表并核对迁移结果")
     if body.label is not None:
         config.label = body.label
     if body.fields is not None:
@@ -616,7 +624,10 @@ def update_config(request: Request, config_id: str, body: UpdateExtReq):
         config.code_map = body.code_map
     if body.market_level is not None:
         config.market_level = body.market_level
-    store.upsert(config)
+    try:
+        store.upsert(config)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     _refresh_views(request)
     return config.to_dict()
 
@@ -735,6 +746,7 @@ def list_rows(
         "offset": offset,
         "limit": limit,
         "fields": [f.to_dict() for f in config.fields],
+        **({"primary_key": list(config.primary_key)} if config.primary_key is not None else {}),
         "rows": rows,
     }
 
@@ -1101,7 +1113,8 @@ def _upload_data(request: Request, config_id: str, file: UploadFile, snapshot_da
 
         # 直接读取文件，不做列重命名
         if suffix == ".csv":
-            df = pl.read_csv(ensure_utf8_csv(tmp_path), infer_schema_length=10000)
+            df = pl.read_csv(ensure_utf8_csv(tmp_path), infer_schema_length=10000,
+                             infer_schema=config.primary_key is None)
         elif suffix in (".xlsx", ".xls"):
             df = pl.read_excel(tmp_path)
         else:
@@ -1126,6 +1139,8 @@ def _upload_data(request: Request, config_id: str, file: UploadFile, snapshot_da
 
     # 只保留配置中定义的列（包括自动生成的 symbol/code），忽略文件中多余的字段
     all_config_cols = {f.name for f in config.fields}
+    if config.primary_key is not None:
+        all_config_cols.update(config.primary_key)
     keep = [c for c in df.columns if c in all_config_cols]
     df = df.select(keep)
 
@@ -1133,7 +1148,10 @@ def _upload_data(request: Request, config_id: str, file: UploadFile, snapshot_da
     # 服务器时区不能决定分区归属 (UTC 容器北京 08:00 前会写进前一天)
     snap = date.fromisoformat(_partition_date(snapshot_date)) if snapshot_date else cn_today()
 
-    rows = write_ext_parquet(df, config, _data_dir(request), snapshot_date=snap)
+    try:
+        rows = write_ext_parquet(df, config, _data_dir(request), snapshot_date=snap)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     # 刷新 DuckDB 视图
     _refresh_views(request)
@@ -1167,7 +1185,10 @@ def ingest_data(request: Request, config_id: str, body: IngestReq):
     # 同 /upload: 非法日期 400, 缺省按北京日期落盘
     snap = date.fromisoformat(_partition_date(body.date)) if body.date else cn_today()
 
-    rows_written = rows_to_parquet(body.rows, config, _data_dir(request), snapshot_date=snap)
+    try:
+        rows_written = rows_to_parquet(body.rows, config, _data_dir(request), snapshot_date=snap)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     _refresh_views(request)
 
@@ -1249,7 +1270,10 @@ def configure_pull(request: Request, config_id: str, body: PullConfigReq):
         last_message=old_pull.last_message if old_pull else None,
         last_rows=old_pull.last_rows if old_pull else None,
     )
-    store.upsert(config)
+    try:
+        store.upsert(config)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     # 刷新调度器
     pull_scheduler.refresh(_data_dir(request))
@@ -1425,6 +1449,8 @@ def fix_symbol(request: Request, config_id: str):
     config = store.get(config_id)
     if not config:
         raise HTTPException(404, f"配置 '{config_id}' 不存在")
+    if config.primary_key is not None:
+        raise HTTPException(400, "关系表的标识来自标准数据，请另建表核对后迁移")
 
     fixed = fix_symbol_format(config, _data_dir(request))
     _refresh_views(request)
@@ -1525,6 +1551,8 @@ def ext_series(
     config = _store(request).get(config_id)
     if not config:
         raise HTTPException(404, f"配置 '{config_id}' 不存在")
+    if config.primary_key is not None:
+        raise HTTPException(400, "关系表有多个记录，请通过明细接口按主键筛选")
     if config.mode != "timeseries":
         raise HTTPException(400, "仅时序扩展表支持序列查询")
     data_dir = _data_dir(request)
@@ -1757,10 +1785,12 @@ def discover_schema(request: Request, config_id: str):
 
 @router.get("/schema-all")
 def discover_all_schemas(request: Request):
-    """发现所有扩展表的 schema（用于前端动态列选择）。"""
+    """发现可用作列表列的扩展表；关系表使用自身的明细与 schema。"""
     configs = _store(request).load_all()
     result = []
     for config in configs:
+        if config.primary_key is not None:
+            continue
         data_dir = _data_dir(request)
         glob = _parquet_glob(config, data_dir)
 

@@ -204,7 +204,7 @@ def _load_sector_flow(data_dir: Path, flow_field: str) -> pl.DataFrame | None:
         config = ExtConfigStore(data_dir).get(config_id)
     except Exception:
         return None
-    if config is None:
+    if config is None or config.primary_key is not None:
         return None
     base = data_dir / "ext_data" / config.id
     if config.mode == "timeseries":

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any
 from xml.etree import ElementTree
@@ -22,6 +23,8 @@ FRED_SERIES = {
     "HXC.US": ("纳斯达克中国金龙", "index_points", "daily", None),
 }
 FRED_ALIASES = {"HXC.US": "NASDAQHXC"}
+H10_CNY_URL = "https://www.federalreserve.gov/releases/h10/hist/dat00_ch.htm"
+H10_CNY_BOARD_ID = "RXI_N.B.CH"
 
 
 class FredProvider(ResearchProvider):
@@ -68,6 +71,7 @@ class FredProvider(ResearchProvider):
         output_symbol = str(params.get("symbol") or code)
         if not re.fullmatch(r"[A-Za-z0-9_]+", code):
             raise SourceError(self.name, "input", "FRED 序列代码无效")
+        supplement = dataset == "series" and code == output_symbol == "DEXCHUS" and self.config.get("official_h10_gap_fill") is True
         details = FRED_SERIES.get(code, (code, params.get("unit", "value"), params.get("frequency", "reported"), None))
         index_definition = None
         if dataset == "daily":
@@ -85,6 +89,10 @@ class FredProvider(ResearchProvider):
         query = {"series_id": code, "api_key": key, "file_type": "json", "limit": 100_000}
         if params.get("start_date"):
             query["observation_start"] = params["start_date"]
+            if supplement:
+                requested_start = date.fromisoformat(str(params["start_date"]))
+                lookback = min(14, (requested_start - date.min).days)
+                query["observation_start"] = (requested_start - timedelta(days=lookback)).isoformat()
         if params.get("end_date"):
             query["observation_end"] = params["end_date"]
         data = self.get_json("https://api.stlouisfed.org/fred/series/observations", params=query)
@@ -118,9 +126,48 @@ class FredProvider(ResearchProvider):
                     else "index_level_and_frequency_verified_but_return_variant_not_stated",
                     "source_index_base": index_definition.get("units"),
                 })
-        return self.result(rows, requested_series=code,
+        official = {}
+        if supplement:
+            rows, official = self._supply_h10_gap(rows, params, details)
+        return self.result(rows, requested_series=code, **official,
                            **({"source_definition": index_definition, "price_fields_available": ["close"]}
                               if index_definition else {}))
+
+    def _supply_h10_gap(self, rows: list[dict], params: dict, details: tuple) -> tuple[list[dict], dict]:
+        start = date.fromisoformat(str(params.get("start_date") or date.min))
+        end = date.fromisoformat(str(params.get("end_date") or date.today()))
+        first_key, last_key = start.isoformat(), end.isoformat()
+        primary = {row["date"]: row for row in rows}
+        selected = {stamp: row for stamp, row in primary.items() if first_key <= stamp <= last_key}
+        if not primary:
+            return list(selected.values()), {}
+        latest = date.fromisoformat(max(primary))
+        # This channel addresses release lag. Older history still comes through FRED.
+        cutoff = min(end, latest + timedelta(days=14))
+        first_gap = max(start, latest + timedelta(days=1))
+        gap_days = [day.isoformat() for offset in range((cutoff - first_gap).days + 1)
+                    if (day := first_gap + timedelta(days=offset)).weekday() < 5]
+        if not gap_days:
+            return list(selected.values()), {}
+        release, history = parse_h10_cny_history(self.request("GET", H10_CNY_URL).text)
+        pending = [stamp for stamp in gap_days if stamp in history]
+        if not pending:
+            return list(selected.values()), {}
+        common = sorted(primary.keys() & history.keys())[-10:]
+        if len(common) < 3 or any(not math.isclose(primary[stamp]["value"], history[stamp], rel_tol=0, abs_tol=1e-8) for stamp in common):
+            raise SourceError(self.name, "identity", "美联储 H.10 与 FRED 重叠日期不足三天或数值不一致，未执行补齐")
+        for stamp in pending:
+            selected[stamp] = {
+                "symbol": "DEXCHUS", "native_symbol": "DEXCHUS", "date": stamp,
+                "value": history[stamp], "name": details[0], "unit": details[1],
+                "frequency": details[2], "currency": details[3], "market": "US",
+                "source_url": H10_CNY_URL, "source_release_date": release,
+                "publication_source": "Federal Reserve Board H.10", "board_series_id": H10_CNY_BOARD_ID,
+            }
+        return [selected[stamp] for stamp in sorted(selected)], {
+            "official_h10_release_date": release, "official_h10_added_dates": pending,
+            "official_h10_overlap_dates": common,
+        }
 
 
 TREASURY_CURVE_SYMBOL = "UST.US"
@@ -222,6 +269,33 @@ class TableParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._cell is not None:
             self._cell.append(data)
+
+
+def parse_h10_cny_history(content: str) -> tuple[str, dict[str, float]]:
+    release = re.search(r"Release Date:\s*(?:[A-Za-z]+,\s*)?([A-Za-z]+ \d{1,2}, \d{4})", content)
+    if (not release or "Historical Rates for the Chinese Renminbi" not in content
+            or "Rates in Chinese yuan per U.S. dollar" not in content):
+        raise SourceError("fred", "identity", "未识别美联储 H.10 人民币日序列及单位")
+    release_date = datetime.strptime(release.group(1), "%B %d, %Y").date()
+    parser = TableParser()
+    parser.feed(content)
+    history = {}
+    for row in parser.rows:
+        if len(row) != 2 or not re.fullmatch(r"\d{1,2}-[A-Z]{3}-\d{2}", row[0]):
+            continue
+        stamp = datetime.strptime(row[0], "%d-%b-%y").date()
+        if row[1] == "ND":
+            continue
+        value = numeric(row[1])
+        if stamp > release_date or value is None or not math.isfinite(value) or value <= 0:
+            raise SourceError("fred", "invalid_data", "美联储 H.10 人民币日序列含无效观察日或数值")
+        key = stamp.isoformat()
+        if key in history and history[key] != value:
+            raise SourceError("fred", "invalid_data", "美联储 H.10 同日出现不同值")
+        history[key] = value
+    if not history:
+        raise SourceError("fred", "invalid_data", "美联储 H.10 未返回可用的人民币日数据")
+    return release_date.isoformat(), history
 
 
 CHINABOND_CURVES = {

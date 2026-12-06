@@ -27,6 +27,9 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import { api, type ProviderField } from '@/lib/api'
+import { getNavigationEntries } from '@/lib/navigation'
+import { pbcioAvailable } from '@/lib/pbcioNavigation'
+import { PBCIO_REPOSITORY_URL } from '@/lib/updateCheck'
 import { usePreferences, useSettings } from '@/lib/useSharedQueries'
 import { QK } from '@/lib/queryKeys'
 import { Logo } from '@/components/Logo'
@@ -56,6 +59,7 @@ export function Onboarding() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const reduceMotion = useReducedMotion()
+  const isPBCIO = pbcioAvailable(getNavigationEntries())
 
   const [step, setStep] = useState(0)
 
@@ -110,7 +114,7 @@ export function Onboarding() {
             className="shrink-0"
             style={{ color: BRAND }}
           />
-          <span className="text-sm font-semibold tracking-tight">Tick Stock Panel</span>
+          <span className="text-sm font-semibold tracking-tight">{isPBCIO ? 'PBCIO' : 'Tick Stock Panel'}</span>
         </div>
         <ol aria-label="初始设置进度" className="order-last flex w-full items-center gap-2 md:order-none md:w-auto md:gap-3">
           {STEPS.map((label, i) => (
@@ -140,13 +144,13 @@ export function Onboarding() {
               exit={{ opacity: 0, x: reduceMotion ? 0 : -24 }}
               transition={{ duration: reduceMotion ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
             >
-              {step === 0 && <DisclaimerStep onNext={() => setStep(1)} />}
-              {step === 1 && <WelcomeStep onNext={() => setStep(2)} onSkip={finish} />}
+              {step === 0 && <DisclaimerStep isPBCIO={isPBCIO} onNext={() => setStep(1)} />}
+              {step === 1 && <WelcomeStep isPBCIO={isPBCIO} onNext={() => setStep(2)} onSkip={finish} />}
               {step === 2 && (
                 <DataSourceStep onNext={() => setStep(3)} onBack={() => setStep(1)} />
               )}
               {step === 3 && <ResultStep onNext={() => setStep(4)} onBack={() => setStep(2)} />}
-              {step === 4 && <FinishStep onNext={finish} onBack={() => setStep(3)} pending={complete.isPending} />}
+              {step === 4 && <FinishStep isPBCIO={isPBCIO} onNext={finish} onBack={() => setStep(3)} pending={complete.isPending} />}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -157,16 +161,16 @@ export function Onboarding() {
 
 // ===== Step 0: 使用须知 =====
 
-function DisclaimerStep({ onNext }: { onNext: () => void }) {
+function DisclaimerStep({ onNext, isPBCIO }: { onNext: () => void; isPBCIO: boolean }) {
   return (
     <div>
       <div className="grid gap-6 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] md:gap-12 lg:gap-16">
         <section aria-labelledby="onboarding-intro-title" className="flex flex-col items-start">
           <h1 id="onboarding-intro-title" className="text-3xl font-semibold leading-snug tracking-tight text-foreground sm:text-4xl sm:leading-snug">
-            TSP · 智能量化<br /><span className="text-violet-700 dark:text-violet-300">工作台引擎</span>
+            {isPBCIO ? 'PBCIO' : 'TSP · 智能量化'}<br /><span className="text-violet-700 dark:text-violet-300">{isPBCIO ? '私人银行投研工作台' : '工作台引擎'}</span>
           </h1>
           <p className="mt-5 max-w-md text-sm leading-7 text-secondary">
-            接入行情与扩展数据，回测自己的策略，盘后复核结果。
+            {isPBCIO ? '浏览市场、研究各类资产、验证策略，并维护研究所用的数据。' : '接入行情与扩展数据，回测自己的策略，盘后复核结果。'}
           </p>
 
           <ol aria-label="研究流程" className="mt-6 grid w-full grid-cols-3 gap-3 md:mt-10 md:block md:space-y-6">
@@ -187,12 +191,12 @@ function DisclaimerStep({ onNext }: { onNext: () => void }) {
             ))}
           </ol>
           <a
-            href={PROJECT_REPO_URL}
+            href={isPBCIO ? PBCIO_REPOSITORY_URL : PROJECT_REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-btn text-sm text-violet-700 underline decoration-violet-300 underline-offset-4 transition-colors hover:text-violet-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-4 focus-visible:ring-offset-base dark:text-violet-300 dark:decoration-violet-500/50 dark:hover:text-violet-200 md:mt-8"
           >
-            查看引擎源码
+            {isPBCIO ? '查看 PBCIO 项目' : '查看引擎源码'}
             <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
             <span className="sr-only">（在新标签页打开）</span>
           </a>
@@ -256,7 +260,13 @@ function DisclaimerStep({ onNext }: { onNext: () => void }) {
 
 // ===== Step 1: 欢迎 =====
 
-function WelcomeStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void }) {
+function WelcomeStep({ onNext, onSkip, isPBCIO }: { onNext: () => void; onSkip: () => void; isPBCIO: boolean }) {
+  const highlights = isPBCIO ? [
+    { icon: LineChart, title: '总览', desc: '查看市场动态、关注标的和近期任务。', tint: 'text-accent' },
+    { icon: Landmark, title: '资产研究', desc: '研究股票、指数、债券、汇率、商品和公募基金。', tint: 'text-bear' },
+    { icon: ScanSearch, title: '策略研究', desc: '管理研究策略，查看回测、模拟与运行记录。', tint: 'text-bull' },
+    { icon: Database, title: '数据管理', desc: '配置来源、同步历史并查看更新结果。', tint: 'text-accent' },
+  ] : HIGHLIGHTS
   return (
     <div className="text-center">
       {/* 品牌 badge */}
@@ -271,16 +281,15 @@ function WelcomeStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => voi
       </motion.div>
 
       <h1 className="mt-6 text-3xl font-bold text-foreground tracking-tight">
-        欢迎使用 TSP
+        欢迎使用 {isPBCIO ? 'PBCIO' : 'TSP'}
       </h1>
       <p className="mt-3 text-sm text-secondary leading-relaxed max-w-md mx-auto">
-        一个本地化的 A 股量化分析面板 —— 行情、策略、回测、监控、财务一体化。
-        花一分钟配置,即可开始使用。
+        {isPBCIO ? '先配置你日常使用的数据源。稍后也可以在设置中补充来源，或只同步一个标的开始研究。' : '一个本地化的 A 股量化分析面板，提供行情、策略、回测、监控和财务功能。'}
       </p>
 
       {/* 特性卡片 —— 3×3 网格,横向布局压缩高度 */}
-      <div className="mt-8 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-left">
-        {HIGHLIGHTS.map((h, i) => (
+      <div className={`mt-8 grid grid-cols-2 gap-2.5 text-left ${isPBCIO ? '' : 'sm:grid-cols-3'}`}>
+        {highlights.map((h, i) => (
           <motion.div
             key={h.title}
             initial={{ opacity: 0, y: 8 }}
@@ -870,14 +879,18 @@ function LinkMark() {
 
 // ===== Step 4: 完成 =====
 
-function FinishStep({ onNext, onBack, pending }: { onNext: () => void; onBack: () => void; pending: boolean }) {
+function FinishStep({ onNext, onBack, pending, isPBCIO }: { onNext: () => void; onBack: () => void; pending: boolean; isPBCIO: boolean }) {
   const settings = useSettings()
   // 是否已配置 Key(free 或 api_key 都算,None 档算未配置)
   const hasKey = settings.data?.mode === 'free' || settings.data?.mode === 'api_key'
 
   // 首要行动:获取数据(不管配没配 Key, 新用户都需要先拉数据)
   // 快速上手入口(精简为核心功能)
-  const tips = [
+  const tips = isPBCIO ? [
+    { icon: TrendingUp, text: '资产研究：按市场选择标的，查看历史行情与财务。' },
+    { icon: ScanSearch, text: '数据管理：检查每个来源的覆盖和更新结果。' },
+    { icon: ShieldCheck, text: '策略研究：加载自己的策略和已发布数据，再运行回测或模拟。' },
+  ] : [
     { icon: TrendingUp, text: '「个股分析」:输入代码,AI 四维分析 + 关键价位' },
     { icon: ScanSearch, text: '「策略」页:内置多套策略,一键扫描全市场' },
     { icon: ShieldCheck, text: '「回测」页:用历史数据验证策略表现,用数据说话' },
@@ -905,9 +918,9 @@ function FinishStep({ onNext, onBack, pending }: { onNext: () => void; onBack: (
         </div>
       </motion.div>
 
-      <h1 className="mt-6 text-2xl font-bold text-foreground">一切就绪!</h1>
+      <h1 className="mt-6 text-2xl font-bold text-foreground">{isPBCIO ? '初始配置完成' : '一切就绪!'}</h1>
       <p className="mt-2.5 text-sm text-secondary leading-relaxed max-w-md mx-auto">
-        {hasKey
+        {isPBCIO ? '进入工作台后，可以在「数据管理 → 数据源」测试并同步所需数据。' : hasKey
           ? 'Key 已生效,进入面板后系统会自动引导你获取行情数据,完成后即可使用全部功能。'
           : '当前为 None 档,进入面板后系统会自动引导你获取历史日K数据(无需 Key),即可开始体验。'}
       </p>
@@ -923,9 +936,9 @@ function FinishStep({ onNext, onBack, pending }: { onNext: () => void; onBack: (
           <Database className="h-4 w-4 text-accent" />
         </div>
         <div className="min-w-0">
-          <div className="text-sm font-medium text-foreground">下一步:获取行情数据</div>
+          <div className="text-sm font-medium text-foreground">{isPBCIO ? '同步第一批研究数据' : '下一步：获取行情数据'}</div>
           <p className="mt-1 text-xs text-secondary leading-relaxed">
-            进入面板后,看板会自动引导你拉取近 1 年全 A 股日K(约 5500 只,预计 1-3 分钟)。同步期间可浏览其他页面。
+            {isPBCIO ? '选择一个已配置来源和明确的日期范围。先核对同步结果，再启用日常更新。' : '进入面板后，看板会引导你同步近一年的 A 股日线。同步期间可浏览其他页面。'}
           </p>
         </div>
       </motion.div>

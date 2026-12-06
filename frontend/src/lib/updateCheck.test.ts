@@ -33,6 +33,17 @@ function mockFetchReleases(tagName: string) {
   })
 }
 
+it('checks the PBCIO repository rather than reusing the TSP cache', async () => {
+  seedCache({ current: '0.1.0-rc.24', latest: 'v0.4.3', url: 'https://github.com/shy3130/tick-stock-panel/releases', found: true, checkedAt: Date.now() })
+  const get = vi.fn(async () => ({ ok: false, status: 404 }))
+  vi.stubGlobal('fetch', get)
+  await checkForUpdate('0.1.0-rc.24', { product: 'pbcio' })
+  expect(get).toHaveBeenCalledTimes(1)
+  expect(get).toHaveBeenCalledWith('https://api.github.com/repos/cliubg/pbcio-panel/releases/latest', expect.anything())
+  expect(getUpdateState('pbcio').status).toBe('unpublished')
+  expect(getUpdateState('pbcio').info).toBeNull()
+})
+
 beforeEach(() => {
   localStorage.clear()
 })

@@ -105,6 +105,8 @@ def _portable_config(raw: dict, *, secrets: set[str] | None = None) -> tuple[dic
     raw = copy.deepcopy(raw)
     try:
         base = CreateExtReq.model_validate(raw).model_dump()
+        if base.get("primary_key") is None:
+            base.pop("primary_key", None)
         if len({field["name"] for field in base["fields"]}) != len(base["fields"]):
             raise ValueError("扩展数据字段名不能重复")
         if raw.get("pull"):

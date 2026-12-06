@@ -338,9 +338,6 @@ export function Layout() {
   const { data: settingsState } = useSettings()
   const { data: matrix, isError: sourceHealthError } = useCapabilityMatrix()
   const { data: versionData } = useVersion()
-  // 更新检查 (单例 store): 启动静默查一次 GitHub Releases, 供左下角版本号徽标
-  const { status: updateStatus, info: updateInfo } = useUpdateCheck()
-  const availableUpdate = updateStatus === 'found' ? updateInfo : null
   const { data: prefs } = usePreferences()
   useMigrateStockInfoBarLayout(prefs?.stock_info_bar_layout)
   // 批量端点单请求上限 = 前端分块大小 (与后端校验同源, 见 lib/klineBatchLimits)。
@@ -379,6 +376,8 @@ export function Layout() {
   const registeredNav = getNavigationEntries(analysisMenus?.items ?? [])
   const researchNavigation = pbcioAvailable(registeredNav)
   const runtime = useQuery({ queryKey: ['pbcio', 'runtime'], queryFn: () => api.pbcioRuntime(), enabled: researchNavigation, staleTime: 60000, retry: false })
+  const { status: updateStatus, info: updateInfo } = useUpdateCheck({ product: researchNavigation ? 'pbcio' : 'tsp', productVersion: runtime.data?.product_version })
+  const availableUpdate = updateStatus === 'found' ? updateInfo : null
   const allNav = pbcioNavigationEntries(registeredNav).map(item => ({
     ...item,
     label: researchNavigation ? pbcioNavLabel(item.id, item.label) : item.label,
