@@ -18,12 +18,16 @@
 ;   - 卸载入口 (控制面板可见)
 ; ===========================================================================
 
-#define MyAppName          "TSP"
+#ifndef MyAppName
+  #define MyAppName        "TSP"
+#endif
 #define MyAppNameEN       "Tick Stock Panel"
 #define MyAppExeName      "TSP.exe"
-#define MyAppPublisher    "TSP"
+#ifndef MyAppPublisher
+  #define MyAppPublisher  "TSP"
+#endif
 
-; 版本号: 从 frontend/package.json 读取, 与 Release tag 保持一致
+; 发布工作流会传入 PBCIO_VERSION 的数字版本。
 ; 手动指定更可靠 (CI 传入 /DMyAppVersion)
 #ifndef MyAppVersion
   #define MyAppVersion     "0.0.0"

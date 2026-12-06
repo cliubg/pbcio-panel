@@ -35,6 +35,9 @@ boundary:
   retain the original merge and deduplication path.
 - Task polling requests a summary. The default list response and individual
   task endpoint still return complete receipts for existing consumers.
+- Task lists cache the sorted receipts while the job directory is unchanged.
+  Atomic receipt replacement refreshes the view. Individual task views still
+  read their own receipt and child progress directly.
 
 These changes do not compact persisted metadata, replace task-file scanning,
 or prove a first-load or whole-page latency target. Those require separate

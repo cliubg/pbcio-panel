@@ -1,6 +1,32 @@
 from app.custom.pbcio.jobs import ResearchJobs
 
 
+def test_unchanged_job_directory_reuses_view_and_atomic_updates_refresh_it(tmp_path, monkeypatch):
+    from app.custom.pbcio import jobs
+
+    worker = ResearchJobs(tmp_path, lambda _: {'rows_received': 1}, lambda: [])
+    job = worker.submit({'source': 'sample', 'dataset': 'daily', 'params': {'symbol': 'ONE.US'}})
+    original_reader = jobs.read_json
+    reads = []
+
+    def read(path, default):
+        reads.append(path)
+        return original_reader(path, default)
+
+    monkeypatch.setattr(jobs, 'read_json', read)
+    view = worker.list()
+    assert len(reads) == 1
+    view[0]['request']['params']['symbol'] = 'MUTATED.US'
+    assert worker.list()[0]['request']['params']['symbol'] == 'ONE.US'
+    assert len(reads) == 1
+
+    # A different worker instance atomically replaces the receipt.
+    other = ResearchJobs(tmp_path, lambda _: {'rows_received': 1}, lambda: [])
+    other.run_one(job['id'])
+    assert worker.list_summaries()[0]['status'] == 'succeeded'
+    assert worker.list()[0]['result']['rows_received'] == 1
+
+
 def test_list_summaries_keep_scope_and_status_while_full_receipts_remain_available(tmp_path):
     worker = ResearchJobs(tmp_path, lambda _: {'rows_received': 3, 'metadata': {'partial': True, 'raw_details': 'x' * 50000}}, lambda: [])
     job = worker.submit({'source': 'sample', 'dataset': 'daily', 'params': {'symbols': ['ONE.US', 'TWO.US'], 'start_date': '2026-01-01'}})

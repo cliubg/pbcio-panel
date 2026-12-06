@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -34,6 +35,7 @@ class ResearchJobs:
         self._event = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._job_view: tuple[tuple[int, int, int], list[dict]] | None = None
 
     def get(self, job_id: str) -> dict:
         if not job_id or not all(char in "0123456789abcdef-" for char in job_id):
@@ -58,8 +60,18 @@ class ResearchJobs:
         return job["status"] in _ACTIVE or (depth < 4 and any(self._active(child, depth + 1) for child in self._children(job)))
 
     def list(self, limit: int = 100) -> list[dict]:
-        items = [read_json(path, {}) for path in self.root.glob("*.json")]
-        return sorted(items, key=lambda row: row["created_at"], reverse=True)[:limit]
+        with self._lock:
+            stat = self.root.stat()
+            signature = (stat.st_dev, stat.st_ino, stat.st_mtime_ns)
+            # Receipt publication atomically replaces a file in this directory.
+            # Idle polling reuses the same ordered view until that changes.
+            cached = self._job_view
+            if cached is None or cached[0] != signature:
+                records = [read_json(path, {}) for path in self.root.glob("*.json")]
+                records.sort(key=lambda row: row["created_at"], reverse=True)
+                self._job_view = cached = (signature, records)
+            selected = cached[1][:limit]
+        return deepcopy(selected)
 
     def list_summaries(self, limit: int = 100) -> list[dict]:
         output = []
@@ -138,11 +150,12 @@ class ResearchJobs:
         return self.submit(job["request"], priority=job["priority"])
 
     def _schedule_due(self) -> None:
+        active_schedules = [schedule for schedule in self._schedules() if schedule.get("enabled")]
+        if not active_schedules:
+            return
         now = datetime.now(UTC)
         completed = self.list(100000)
-        for schedule in self._schedules():
-            if not schedule.get("enabled"):
-                continue
+        for schedule in active_schedules:
             request = dict(schedule["request"])
             identity = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
             previous = next((job for job in completed if job["identity"] == identity), None)
