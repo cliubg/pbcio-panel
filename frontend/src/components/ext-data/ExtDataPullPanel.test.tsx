@@ -83,6 +83,18 @@ it('keeps cached data intact when pulling fails', async () => {
   expect(client.getQueryState(auctionKey)?.isInvalidated).toBe(false)
 })
 
+it.each([
+  { status: 'skipped', rows: 0, label: '本次跳过', message: '来源还未发布新数据' },
+  { status: 'partial', rows: 3, label: '部分完成', message: '部分板块暂不可用' },
+])('shows an incomplete manual result $status and its reason', async ({ status, rows, label, message }) => {
+  vi.mocked(api.extDataPullRun).mockResolvedValue({ status, rows, date: '2026-11-06', message })
+  const onSaved = await run()
+  expect(host.textContent).toContain(label)
+  expect(host.textContent).toContain(message)
+  expect(host.textContent).not.toContain('拉取成功')
+  expect(onSaved).toHaveBeenCalledOnce()
+})
+
 describe('formatIntervalSummary (与后端 _interval_seconds 同口径)', () => {
   it('秒级且非整分 → 显示秒', () => {
     expect(formatIntervalSummary(30, 1)).toBe('每 30 秒')

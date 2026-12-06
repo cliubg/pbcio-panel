@@ -40,6 +40,7 @@ from app.services.ext_data import (
 from app.services.ext_data_schema import CreateExtReq, FieldDef, PullConfigReq
 from app.services.ext_data_schema import PullAuthReq as PullAuthReq
 from app.services.ext_pull import (
+    PullAlreadyRunning,
     _request_json,
     execute_and_record_pull,
     pull_scheduler,
@@ -74,6 +75,10 @@ class IngestReq(BaseModel):
 
 
 
+
+
+class PullEnabledReq(BaseModel):
+    enabled: bool
 
 
 class ApiKeyReq(BaseModel):
@@ -605,29 +610,29 @@ def create_config(request: Request, body: CreateExtReq):
 def update_config(request: Request, config_id: str, body: UpdateExtReq):
     """更新扩展数据配置。"""
     store = _store(request)
-    config = store.get(config_id)
-    if not config:
-        raise HTTPException(404, f"配置 '{config_id}' 不存在")
-    if "primary_key" in body.model_fields_set:
-        requested_key = tuple(body.primary_key) if body.primary_key is not None else None
-        if requested_key != config.primary_key:
-            raise HTTPException(400, "现有表的主键不可改动，请创建新表并核对迁移结果")
-    if body.label is not None:
-        config.label = body.label
-    if body.fields is not None:
-        config.fields = [ExtField(f.name, f.dtype, f.label) for f in body.fields]
-    if body.description is not None:
-        config.description = body.description
-    if body.symbol_map is not None:
-        config.symbol_map = body.symbol_map
-    if body.code_map is not None:
-        config.code_map = body.code_map
-    if body.market_level is not None:
-        config.market_level = body.market_level
-    try:
-        store.upsert(config)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+    with store.edit(config_id) as config:
+        if not config:
+            raise HTTPException(404, f"配置 '{config_id}' 不存在")
+        if "primary_key" in body.model_fields_set:
+            requested_key = tuple(body.primary_key) if body.primary_key is not None else None
+            if requested_key != config.primary_key:
+                raise HTTPException(400, "现有表的主键不可改动，请创建新表并核对迁移结果")
+        if body.label is not None:
+            config.label = body.label
+        if body.fields is not None:
+            config.fields = [ExtField(f.name, f.dtype, f.label) for f in body.fields]
+        if body.description is not None:
+            config.description = body.description
+        if body.symbol_map is not None:
+            config.symbol_map = body.symbol_map
+        if body.code_map is not None:
+            config.code_map = body.code_map
+        if body.market_level is not None:
+            config.market_level = body.market_level
+        try:
+            store.upsert(config)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     _refresh_views(request)
     return config.to_dict()
 
@@ -1199,16 +1204,17 @@ def ingest_data(request: Request, config_id: str, body: IngestReq):
 # 定时拉取
 # ---------------------------------------------------------------------------
 
-@router.put("/{config_id}/pull")
-def configure_pull(request: Request, config_id: str, body: PullConfigReq):
-    """配置（或更新）定时拉取。"""
-    store = _store(request)
-    config = store.get(config_id)
-    if not config:
-        raise HTTPException(404, f"配置 '{config_id}' 不存在")
+def _validate_pull_auth(config_id: str, auth: dict | None) -> None:
+    if auth:
+        from app.services.ext_pull import session_cookie_rejection
 
+        rejected = session_cookie_rejection(auth, get_ext_api_key(config_id))
+        if rejected:
+            raise HTTPException(400, rejected)
+
+
+def _build_pull(config_id: str, body: PullConfigReq, old_pull: PullConfig | None) -> PullConfig:
     # 保留历史状态字段; auth 缺省时沿用现有配置 (关闭鉴权需显式传 {"type":"none"})
-    old_pull = config.pull
     # auth.key_ref / fanout: UI 未暴露的键在保存时沿用旧值, 避免一次普通保存
     # 就把出厂配方里的凭据引用与两级请求配方抹掉。
     old_auth = (old_pull.auth or {}) if old_pull else {}
@@ -1220,12 +1226,7 @@ def configure_pull(request: Request, config_id: str, body: PullConfigReq):
         new_auth = old_pull.auth if old_pull else None
     # 会话 Cookie 不能当服务间长期凭据: 保存时就拒绝, 让问题在配置阶段暴露,
     # 而不是等 24 小时会话过期后定时拉取集体 401。
-    if new_auth:
-        from app.services.ext_pull import session_cookie_rejection
-
-        rejected = session_cookie_rejection(new_auth, get_ext_api_key(config_id))
-        if rejected:
-            raise HTTPException(400, rejected)
+    _validate_pull_auth(config_id, new_auth)
     collector_id = (
         body.collector if body.collector is not None
         else (old_pull.collector if old_pull else None)
@@ -1234,7 +1235,7 @@ def configure_pull(request: Request, config_id: str, body: PullConfigReq):
         body.collector_params if body.collector_params is not None
         else (old_pull.collector_params if old_pull else None)
     )
-    config.pull = PullConfig(
+    return PullConfig(
         url=body.url,
         collector=collector_id,
         collector_params=collector_params,
@@ -1270,23 +1271,44 @@ def configure_pull(request: Request, config_id: str, body: PullConfigReq):
         last_message=old_pull.last_message if old_pull else None,
         last_rows=old_pull.last_rows if old_pull else None,
     )
-    try:
-        store.upsert(config)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
 
-    # 刷新调度器
+
+@router.put("/{config_id}/pull")
+def configure_pull(request: Request, config_id: str, body: PullConfigReq):
+    """配置（或更新）定时拉取。"""
+    store = _store(request)
+    with store.edit(config_id) as config:
+        if not config:
+            raise HTTPException(404, f"配置 '{config_id}' 不存在")
+        config.pull = _build_pull(config_id, body, config.pull)
+        try:
+            store.upsert(config)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     pull_scheduler.refresh(_data_dir(request))
-
-    # 关闭定时拉取时清理残留的 next_run, 避免前端展示一个永不执行的"下次"
-    if not config.pull.enabled:
-        cleared = store.get(config_id)
-        if cleared and cleared.pull and cleared.pull.next_run:
-            cleared.pull.next_run = None
-            store.upsert(cleared)
-
     return {"status": "ok", "pull": config.pull.to_dict()}
 
+
+@router.patch("/{config_id}/pull")
+def set_pull_enabled(request: Request, config_id: str, body: PullEnabledReq):
+    """只设置自动更新开关，保留当前配方及任务回执。"""
+    store = _store(request)
+    with store.edit(config_id) as config:
+        if not config:
+            raise HTTPException(404, f"配置 '{config_id}' 不存在")
+        pull = config.pull
+        if not pull or (body.enabled and not pull.is_configured()):
+            raise HTTPException(400, "请先配置拉取地址或扩展采集器")
+        if body.enabled:
+            _validate_pull_auth(config_id, pull.auth)
+        if pull.enabled != body.enabled or (not body.enabled and pull.next_run):
+            pull.enabled = body.enabled
+            if not pull.enabled:
+                pull.next_run = None
+            store.upsert(config, keep_strategy_cache=True)
+    pull_scheduler.refresh(_data_dir(request))
+    return {"status": "ok", "pull": pull.to_dict()}
 
 @router.get("/{config_id}/api-key")
 def get_pull_api_key(request: Request, config_id: str):
@@ -1401,6 +1423,8 @@ async def run_pull(request: Request, config_id: str):
         if outcome.partial_errors:
             resp["partial_errors"] = list(outcome.partial_errors)
         return resp
+    except PullAlreadyRunning as exc:
+        raise HTTPException(409, str(exc)) from None
     except Exception as e:
         raise HTTPException(400, f"拉取失败: {e}") from e
 

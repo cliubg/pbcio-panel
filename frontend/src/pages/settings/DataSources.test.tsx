@@ -93,8 +93,8 @@ it('uses the native pull controls for plans that share the selected source crede
   })
   vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({ capabilities: [] })
   vi.spyOn(api, 'extDataList').mockImplementation(async () => ({ items: configs }))
-  const save = vi.spyOn(api, 'extDataPullConfig').mockImplementation(async (id, body) => {
-    configs = configs.map(config => config.id === id ? { ...config, pull: { ...config.pull!, enabled: Boolean(body.enabled) } } : config)
+  const save = vi.spyOn(api, 'extDataPullEnabled').mockImplementation(async (id, enabled) => {
+    configs = configs.map(config => config.id === id ? { ...config, pull: { ...config.pull!, enabled } } : config)
     return { status: 'ok', pull: configs.find(config => config.id === id)!.pull! }
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -114,16 +114,15 @@ it('uses the native pull controls for plans that share the selected source crede
     expect(host.textContent).not.toContain('另一来源的计划')
     expect(syncSwitch()?.getAttribute('aria-checked')).toBe('true')
     configs = configs.map(config => config.id === 'ext_gn_ths' ? { ...config, pull: { ...config.pull!,
-      last_run: '2026-12-04T02:00:00Z', last_status: 'success', last_message: '收到 25 行',
+      last_run: '2026-12-04T02:00:00Z', last_status: 'success', last_message: '25 rows @ 2026-12-04',
     } } : config)
     await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
     await flush()
-    expect(host.textContent).toContain('收到 25 行')
+    expect(host.textContent).toContain('写入 25 行 · 归档日期 2026-12-04')
     await act(async () => syncSwitch()!.click())
     await flush()
     await flush()
-    expect(save).toHaveBeenCalledExactlyOnceWith('ext_gn_ths', expect.objectContaining({ enabled: false,
-      schedule_minutes: 1440, auth: { type: 'header', header: 'X-api-key', key_ref: 'fuyao_api_key' } }))
+    expect(save).toHaveBeenCalledExactlyOnceWith('ext_gn_ths', false)
     expect(syncSwitch()?.getAttribute('aria-checked')).toBe('false')
   } finally {
     await act(async () => root.unmount())

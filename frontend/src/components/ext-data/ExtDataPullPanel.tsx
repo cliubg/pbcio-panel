@@ -19,6 +19,23 @@ const AUTH_TYPE_LABELS: Record<ExtPullAuth['type'], string> = {
 }
 
 const WEEKDAY_CN = ['一', '二', '三', '四', '五', '六', '日']
+const PULL_STATUS_LABELS: Record<string, string> = { success: '拉取成功', skipped: '本次跳过', partial: '部分完成' }
+type PullRunResult = Awaited<ReturnType<typeof api.extDataPullRun>>
+
+function PullRunReceipt({ result }: { result: PullRunResult }) {
+  const completed = result.status === 'ok'
+  return (
+    <div role="status" className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5 text-xs ${completed
+      ? 'border-emerald-500/30 bg-emerald-500/[0.06]' : 'border-border bg-elevated/30'}`}>
+      <span className={`flex items-center gap-1 font-medium ${completed ? 'text-emerald-500' : 'text-foreground'}`}>
+        {completed ? <CheckCircle2 className="h-3 w-3" /> : <AlertCircle className="h-3 w-3" />}
+        {PULL_STATUS_LABELS[completed ? 'success' : result.status] || '更新结果'}
+      </span>
+      <span className="text-secondary">{result.rows} 行 · {result.date}</span>
+      {result.message && <p className="w-full break-words text-secondary">{result.message}</p>}
+    </div>
+  )
+}
 
 // 格式化时间显示
 function fmtTime(iso: string | null | undefined) {
@@ -29,7 +46,7 @@ function fmtTime(iso: string | null | undefined) {
   const dd = String(d.getDate()).padStart(2, '0')
   const hh = String(d.getHours()).padStart(2, '0')
   const mi = String(d.getMinutes()).padStart(2, '0')
-  return `${mm}-${dd} ${hh}:${mi}`
+  return `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`
 }
 
 /**
@@ -46,7 +63,7 @@ export function ExtDataPullPanel({ config, onSaved }: {
   const [toggling, setToggling] = useState(false)
   const [optimistic, setOptimistic] = useState<boolean | null>(null)
   const [running, setRunning] = useState(false)
-  const [runResult, setRunResult] = useState<{ rows: number; date: string } | null>(null)
+  const [runResult, setRunResult] = useState<PullRunResult | null>(null)
   const [error, setError] = useState('')
   const handleSaved = () => {
     onSaved()
@@ -70,59 +87,25 @@ export function ExtDataPullPanel({ config, onSaved }: {
     : formatIntervalSummary(pull?.schedule_seconds, pull?.schedule_minutes)
 
   const hasSource = Boolean(pull?.url?.trim() || pull?.collector?.trim())
+  const resultStatus = pull?.last_status
+  const lastMessage = pull?.last_message ?? ''
+  const storedRows = /^(\d+) rows @ (\d{4}-\d{2}-\d{2})(?=$| \|)/.exec(lastMessage)
+  const resultText = storedRows
+    ? `写入 ${Number(storedRows[1]).toLocaleString('zh-CN')} 行 · 归档日期 ${storedRows[2]}${lastMessage.slice(storedRows[0].length)}`
+    : lastMessage || PULL_STATUS_LABELS[resultStatus ?? ''] || '拉取失败'
 
-  // 从已保存配置原样重建 payload 仅切换 enabled — 不掺入设置弹窗里未保存的草稿;
-  // page_start / fanout / collector / auth.key_ref 等 UI 不暴露的字段透传保留
-  const buildTogglePayload = (next: boolean) => {
-    if (!pull) return null
-    return {
-      url: pull.url,
-      collector: pull.collector ?? null,
-      collector_params: pull.collector_params ?? null,
-      method: pull.method,
-      headers: pull.headers,
-      body: pull.body ?? undefined,
-      response_path: pull.response_path,
-      field_map: pull.field_map,
-      auth: pull.auth ?? undefined,
-      schedule_minutes: pull.schedule_minutes,
-      schedule_seconds: pull.schedule_seconds ?? null,
-      enabled: next,
-      schedule_time: pull.schedule_time ?? null,
-      schedule_period: pull.schedule_period ?? null,
-      schedule_day: pull.schedule_day ?? null,
-      schedule_trading_only: pull.schedule_trading_only ?? false,
-      time_window_start: pull.time_window_start ?? null,
-      time_window_end: pull.time_window_end ?? null,
-      date_param: pull.date_param ?? null,
-      date_format: pull.date_format,
-      time_field: pull.time_field ?? null,
-      since_param: pull.since_param ?? null,
-      granularity: pull.granularity ?? 'auto',
-      timeout_seconds: pull.timeout_seconds,
-      page_param: pull.page_param ?? null,
-      page_size_param: pull.page_size_param ?? null,
-      page_size: pull.page_size,
-      page_start: pull.page_start,
-      max_pages: pull.max_pages,
-      fanout: pull.fanout ?? null,
-    }
-  }
-
-  // 开关 toggle: 自动保存全量配置 (切换 enabled), 后端 refresh 后立即首次拉取
   const handleToggle = (next: boolean) => {
     if (toggling) return
     if (next && !hasSource) {
       toast('请先在「拉取设置」中填写 URL', 'error')
       return
     }
-    const payload = buildTogglePayload(next)
-    if (!payload) return
+    if (!pull) return
     setToggling(true); setError(''); setOptimistic(next)
-    api.extDataPullConfig(config.id, payload)
+    api.extDataPullEnabled(config.id, next)
       .then(() => {
         handleSaved()
-        toast(next ? '定时拉取已启用 · 立即执行首次拉取' : '定时拉取已关闭', 'success')
+        toast(next ? '定时拉取已启用' : '定时拉取已关闭', 'success')
       })
       .catch(e => setError(e.message || '切换失败'))
       .finally(() => { setToggling(false); setOptimistic(null) })
@@ -132,9 +115,9 @@ export function ExtDataPullPanel({ config, onSaved }: {
     setRunning(true); setError(''); setRunResult(null)
     api.extDataPullRun(config.id, effTimeoutSec)
       .then(r => {
-        setRunResult({ rows: r.rows, date: r.date })
+        setRunResult(r)
         handleSaved()
-        toast(`拉取成功 · ${r.rows} 行`, 'success')
+        if (r.status === 'ok') toast(`拉取成功 · ${r.rows} 行`, 'success')
       })
       .catch(e => setError(e.message || '执行失败'))
       .finally(() => setRunning(false))
@@ -189,14 +172,15 @@ export function ExtDataPullPanel({ config, onSaved }: {
 
         {pull?.last_run && (
           <div className="flex items-start gap-1.5 pt-1.5 border-t border-border/40">
-            {pull.last_status === 'success' ? (
+            {resultStatus === 'success' ? (
               <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0 mt-px" />
             ) : (
-              <AlertCircle className="h-3 w-3 text-danger shrink-0 mt-px" />
+              <AlertCircle className="h-3 w-3 text-muted shrink-0 mt-px" />
             )}
             <div className="min-w-0 flex-1">
-              <div className={`text-[10px] font-medium truncate ${pull.last_status === 'success' ? 'text-emerald-500' : 'text-danger'}`}>
-                {pull.last_message || (pull.last_status === 'success' ? '成功' : '失败')}
+              <div title={resultText} className={`break-words text-[10px] font-medium ${resultStatus === 'success'
+                ? 'text-emerald-500' : resultStatus === 'error' ? 'text-danger' : 'text-secondary'}`}>
+                {resultText}
               </div>
               {fmtTime(pull.last_run) && (
                 <div className="text-[9px] text-muted">{fmtTime(pull.last_run)}</div>
@@ -227,14 +211,7 @@ export function ExtDataPullPanel({ config, onSaved }: {
         </button>
       </div>
 
-      {runResult && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] p-2.5 flex items-center justify-between text-[10px]">
-          <span className="text-emerald-500 font-medium flex items-center gap-1">
-            <CheckCircle2 className="h-3 w-3" />拉取成功
-          </span>
-          <span className="text-secondary">{runResult.rows} 行 · {runResult.date}</span>
-        </div>
-      )}
+      {runResult && <PullRunReceipt result={runResult} />}
 
       {error && (
         <div className="text-[10px] text-danger text-center bg-danger/[0.06] rounded-lg py-1.5">
@@ -315,7 +292,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [running, setRunning] = useState(false)
-  const [runResult, setRunResult] = useState<{ rows: number; date: string } | null>(null)
+  const [runResult, setRunResult] = useState<PullRunResult | null>(null)
   const [testResult, setTestResult] = useState<{ total_rows: number; preview: Record<string, unknown>[]; has_symbol: boolean } | null>(null)
   const [error, setError] = useState('')
 
@@ -429,9 +406,9 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
     setRunning(true); setError(''); setRunResult(null)
     api.extDataPullRun(config.id, effTimeoutSec)
       .then(r => {
-        setRunResult({ rows: r.rows, date: r.date })
+        setRunResult(r)
         onSaved()
-        toast(`拉取成功 · ${r.rows} 行`, 'success')
+        if (r.status === 'ok') toast(`拉取成功 · ${r.rows} 行`, 'success')
       })
       .catch(e => setError(e.message || '执行失败'))
       .finally(() => setRunning(false))
@@ -1038,14 +1015,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
             </section>
           )}
 
-          {runResult && (
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] p-3 flex items-center justify-between text-[11px]">
-              <span className="text-emerald-500 font-medium flex items-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5" />拉取成功
-              </span>
-              <span className="text-secondary">{runResult.rows} 行 · {runResult.date}</span>
-            </div>
-          )}
+          {runResult && <PullRunReceipt result={runResult} />}
 
           {testResult && (
             <div className="rounded-lg border border-accent/30 bg-accent/[0.04] p-3 space-y-1.5">

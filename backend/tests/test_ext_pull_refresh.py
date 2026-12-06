@@ -12,7 +12,7 @@ import contextlib
 import pytest
 
 from app.services import ext_pull
-from app.services.ext_data import ExtConfig, PullConfig
+from app.services.ext_data import ExtConfig, ExtConfigStore, PullConfig
 from app.services.ext_pull import PullScheduler
 
 
@@ -82,3 +82,64 @@ def test_refresh_removes_disabled_configs(scheduler, tmp_path) -> None:
     s.refresh(tmp_path)
     _drain(loop)
     assert set(s._tasks) == {"a"}
+
+
+@pytest.mark.asyncio
+async def test_completed_pull_preserves_pause_and_recipe_changed_while_writing_receipt(monkeypatch, tmp_path):
+    store = ExtConfigStore(tmp_path)
+    other_client = ExtConfigStore(tmp_path)
+    config = _cfg("plan")
+    config.pull.next_run = "2026-10-01T01:00:00Z"
+    store.upsert(config)
+
+    async def fetch_result(*args, **kwargs):
+        return ext_pull.PullOutcome(6, "2026-10-01", status="success", message="收到 6 行")
+
+    applied_pause = False
+
+    async def pause_before_receipt_write(operation, *args, **kwargs):
+        nonlocal applied_pause
+        if getattr(operation, "__self__", None) is store and operation != store.get and not applied_pause:
+            changed = other_client.get("plan")
+            changed.pull.enabled = False
+            changed.pull.schedule_minutes = 180
+            changed.pull.next_run = None
+            other_client.upsert(changed)
+            applied_pause = True
+        return operation(*args, **kwargs)
+
+    monkeypatch.setattr(ext_pull, "fetch_and_ingest", fetch_result)
+    monkeypatch.setattr(ext_pull, "run_ext_data_io", pause_before_receipt_write)
+    await ext_pull.execute_and_record_pull(config, tmp_path, store=store)
+    saved = other_client.get("plan").pull
+    assert applied_pause
+    assert (saved.enabled, saved.schedule_minutes, saved.next_run) == (False, 180, None)
+    assert (saved.last_status, saved.last_rows, saved.last_message) == ("success", 6, "收到 6 行")
+
+
+@pytest.mark.asyncio
+async def test_manual_and_automatic_entry_share_one_running_pull(monkeypatch, tmp_path):
+    store = ExtConfigStore(tmp_path)
+    config = _cfg("plan")
+    store.upsert(config)
+    requested, complete = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def fetch(config, *args, **kwargs):
+        calls.append(config.id)
+        if len(calls) == 1:
+            requested.set()
+            await complete.wait()
+        return 6, "2026-10-01"
+
+    monkeypatch.setattr(ext_pull, "fetch_and_ingest", fetch)
+    active = asyncio.create_task(ext_pull.execute_and_record_pull(config, tmp_path, store=store))
+    await asyncio.wait_for(requested.wait(), timeout=3)
+    try:
+        with pytest.raises(RuntimeError, match="正在更新"):
+            await ext_pull.execute_and_record_pull(config, tmp_path, store=store)
+    finally:
+        complete.set()
+        await asyncio.wait_for(active, timeout=3)
+    assert calls == ["plan"]
+    assert store.get("plan").pull.last_rows == 6

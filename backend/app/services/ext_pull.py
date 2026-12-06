@@ -605,6 +605,10 @@ async def fetch_and_ingest(
     return PullOutcome(n, day.isoformat(), status="success", message=f"{n} rows @ {day.isoformat()}")
 
 
+class PullAlreadyRunning(RuntimeError):
+    """One update is already writing this configured table."""
+
+
 async def execute_and_record_pull(
     config: ExtConfig,
     data_dir,
@@ -619,6 +623,8 @@ async def execute_and_record_pull(
     PullScheduler 与 POST /api/ext-data/{id}/pull/run 共用此入口，避免双份状态写回逻辑。
     """
     target_store = store or ExtConfigStore(data_dir)
+    if pull_scheduler.is_running(config.id):
+        raise PullAlreadyRunning("该扩展表正在更新，完成后可再次执行。")
     pull_scheduler._running_ids.add(config.id)
     try:
         kwargs: dict[str, Any] = {"keep_strategy_cache": keep_strategy_cache}
@@ -634,26 +640,17 @@ async def execute_and_record_pull(
         )
         if refresh_views is not None and status != "skipped":
             await run_ext_data_io(refresh_views)
-        updated = await run_ext_data_io(target_store.get, config.id)
-        if updated and updated.pull:
-            updated.pull.last_run = datetime.now(UTC).isoformat()
-            updated.pull.last_status = status
-            updated.pull.last_message = message[:200]
-            if status != "skipped":
-                updated.pull.last_rows = n
-            await run_ext_data_io(
-                target_store.upsert, updated, keep_strategy_cache=keep_strategy_cache,
-            )
+        row_count = {"last_rows": n} if status != "skipped" else {}
+        await run_ext_data_io(
+            target_store.update_pull_status, config.id, keep_strategy_cache=keep_strategy_cache,
+            last_run=datetime.now(UTC).isoformat(), last_status=status, last_message=message[:200], **row_count,
+        )
         return outcome
     except Exception as e:
-        failed = await run_ext_data_io(target_store.get, config.id)
-        if failed and failed.pull:
-            failed.pull.last_run = datetime.now(UTC).isoformat()
-            failed.pull.last_status = "error"
-            failed.pull.last_message = str(e)[:200]
-            await run_ext_data_io(
-                target_store.upsert, failed, keep_strategy_cache=keep_strategy_cache,
-            )
+        await run_ext_data_io(
+            target_store.update_pull_status, config.id, keep_strategy_cache=keep_strategy_cache,
+            last_run=datetime.now(UTC).isoformat(), last_status="error", last_message=str(e)[:200],
+        )
         raise
     finally:
         pull_scheduler._running_ids.discard(config.id)
@@ -889,6 +886,7 @@ class PullScheduler:
     """
     def __init__(self) -> None:
         self._tasks: dict[str, asyncio.Task] = {}
+        self._refresh_lock = threading.Lock()
         self._running = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._app_state = None
@@ -936,39 +934,25 @@ class PullScheduler:
 
     def refresh(self, data_dir) -> None:
         """重新加载配置，更新调度任务（增/删/改）。线程安全。"""
-        self._data_dir = data_dir
-        store = ExtConfigStore(data_dir)
-        configs = store.load_all()
+        # Keep reload and submission in the same order across calling threads.
+        with self._refresh_lock:
+            self._data_dir = data_dir
+            enabled = {config.id: config for config in ExtConfigStore(data_dir).load_all()
+                       if config.pull and config.pull.enabled and config.pull.is_configured()}
+            self._submit(self._apply_refresh, enabled)
 
-        active_ids: set[str] = set()
-        enabled_configs: list[ExtConfig] = []
-
-        for config in configs:
-            if not config.pull or not config.pull.enabled or not config.pull.is_configured():
-                continue
-            active_ids.add(config.id)
-            enabled_configs.append(config)
-
-        # 对 _tasks 的一切读判断 (含增删 diff) 都放进主循环闭包里执行:
-        # refresh 可能从工作线程调用, 若在调用方线程读 _tasks 再把决策
-        # 提交回主循环, 两步之间主循环可能已改动字典 (TOCTOU, #203)。
-        # 此处只携带与 _tasks 无关的 config 数据跨线程。
-        def _apply() -> None:
-            for config in enabled_configs:
-                if config.id not in self._tasks:
-                    self._tasks[config.id] = self._loop.create_task(
-                        self._run_loop(config)
-                    )
-                    logger.info(
-                        "PullScheduler: scheduled %s (every %d min)",
-                        config.id, config.pull.schedule_minutes,
-                    )
-            for cid in [c for c in self._tasks if c not in active_ids]:
-                task = self._tasks.pop(cid)
-                task.cancel()
-                logger.info("PullScheduler: removed %s", cid)
-
-        self._submit(_apply)
+    def _apply_refresh(self, enabled: dict[str, ExtConfig]) -> None:
+        # Reconcile the current tasks only on the main event loop.
+        if not self._running:
+            return
+        for config_id in self._tasks.keys() - enabled.keys():
+            self._tasks.pop(config_id).cancel()
+            logger.info("PullScheduler: removed %s", config_id)
+        for config_id, config in enabled.items():
+            task = self._tasks.get(config_id)
+            if task is None or task.done():
+                self._tasks[config_id] = asyncio.create_task(self._run_loop(config))
+                logger.info("PullScheduler: scheduled %s (every %d min)", config_id, config.pull.schedule_minutes)
 
     async def _execute_pull(self, fresh: ExtConfig, store: ExtConfigStore) -> None:
         """执行一次拉取并把成功/部分/跳过/失败状态写回配置 (间隔制与固定时刻制共用)。"""
@@ -1016,10 +1000,9 @@ class PullScheduler:
                 if fresh.pull.schedule_trading_only:
                     is_td = await asyncio.to_thread(_is_trading_day, now)
                     if is_td is False:
-                        fresh.pull.last_run = datetime.now(UTC).isoformat()
-                        fresh.pull.last_status = "skipped"
-                        fresh.pull.last_message = "非交易日，已跳过"
-                        await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
+                        await run_ext_data_io(store.update_pull_status, config_id, only_enabled=True,
+                                              last_run=datetime.now(UTC).isoformat(), last_status="skipped",
+                                              last_message="非交易日，已跳过")
                         logger.info("PullScheduler: %s skipped (non-trading day)", config_id)
                         continue
                 await self._execute_pull(fresh, store)
@@ -1027,10 +1010,7 @@ class PullScheduler:
             nxt = _next_scheduled_target(now, hhmm, fresh.pull)
             # 预告下次运行时间 (UTC ISO, 与间隔制同口径), 供前端展示
             nxt_iso = nxt.astimezone(UTC).isoformat()
-            latest = await run_ext_data_io(store.get, config_id)
-            if latest and latest.pull and latest.pull.next_run != nxt_iso:
-                latest.pull.next_run = nxt_iso
-                await run_ext_data_io(store.upsert, latest, keep_strategy_cache=True)
+            await run_ext_data_io(store.update_pull_status, config_id, only_enabled=True, next_run=nxt_iso)
             await asyncio.sleep(
                 min(_DAILY_POLL_SECONDS, max((nxt - now).total_seconds(), 1.0))
             )
@@ -1084,10 +1064,9 @@ class PullScheduler:
                             fresh.pull.last_status != "skipped"
                             or fresh.pull.last_message != "非交易日，已跳过"
                         ):
-                            fresh.pull.last_run = datetime.now(UTC).isoformat()
-                            fresh.pull.last_status = "skipped"
-                            fresh.pull.last_message = "非交易日，已跳过"
-                            await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
+                            await run_ext_data_io(store.update_pull_status, config.id, only_enabled=True,
+                                                  last_run=datetime.now(UTC).isoformat(), last_status="skipped",
+                                                  last_message="非交易日，已跳过")
                             logger.info("PullScheduler: %s skipped (non-trading day)", config.id)
                         interval = _interval_seconds(pull)
                         await self._sleep_interval_reloading(config.id, store, interval)
@@ -1095,10 +1074,9 @@ class PullScheduler:
 
                 # 时间窗口检查: 不在窗口内则跳过本次拉取
                 if not _in_time_window(pull.time_window_start, pull.time_window_end):
-                    fresh.pull.last_run = datetime.now(UTC).isoformat()
-                    fresh.pull.last_status = "skipped"
-                    fresh.pull.last_message = "不在拉取时间窗口内"
-                    await run_ext_data_io(store.upsert, fresh, keep_strategy_cache=True)
+                    await run_ext_data_io(store.update_pull_status, config.id, only_enabled=True,
+                                          last_run=datetime.now(UTC).isoformat(), last_status="skipped",
+                                          last_message="不在拉取时间窗口内")
                     logger.info("PullScheduler: %s skipped (outside time window)", config.id)
                     interval = _interval_seconds(pull)
                     await self._sleep_interval_reloading(config.id, store, interval)
@@ -1111,12 +1089,8 @@ class PullScheduler:
                 interval = _interval_seconds(pull)
                 # 预告下次运行时间, 供前端展示
                 next_dt = datetime.now(UTC).timestamp() + interval
-                latest = await run_ext_data_io(store.get, config.id)
-                if latest and latest.pull:
-                    latest.pull.next_run = datetime.fromtimestamp(
-                        next_dt, tz=UTC
-                    ).isoformat()
-                    await run_ext_data_io(store.upsert, latest, keep_strategy_cache=True)
+                next_run = datetime.fromtimestamp(next_dt, tz=UTC).isoformat()
+                await run_ext_data_io(store.update_pull_status, config.id, only_enabled=True, next_run=next_run)
 
                 await self._sleep_interval_reloading(config.id, store, interval)
                 if not self._running:

@@ -112,18 +112,7 @@ def test_pull_config_collector_roundtrip_and_validation(tmp_path):
 
 # ── 调度器: time_window_end 过窗不补录 + 节假日跳过 ───────────────────────
 
-class _FakeStore:
-    def __init__(self, config: ExtConfig) -> None:
-        self._cfg = config
-
-    def get(self, _config_id: str) -> ExtConfig:
-        return self._cfg
-
-    def upsert(self, config: ExtConfig, **_kw) -> None:
-        self._cfg = config
-
-
-async def test_daily_at_respects_time_window_end_no_late_backfill(monkeypatch):
+async def test_daily_at_respects_time_window_end_no_late_backfill(monkeypatch, tmp_path):
     """10:00 启用 [09:25, 09:30) 窗口任务 → 当天绝不补录，等到次日 09:25 才执行一次。"""
     cfg = ExtConfig(
         id="win_test",
@@ -139,7 +128,8 @@ async def test_daily_at_respects_time_window_end_no_late_backfill(monkeypatch):
             schedule_trading_only=True,
         ),
     )
-    store = _FakeStore(cfg)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(cfg)
     # 周一 10:00 (已过 09:30 窗口)
     clock = {"now": datetime(2026, 3, 2, 10, 0, tzinfo=CN_TZ)}
 
@@ -160,7 +150,9 @@ async def test_daily_at_respects_time_window_end_no_late_backfill(monkeypatch):
 
     async def fake_fetch(config, data_dir, **_kw):
         ran_at.append(clock["now"].isoformat())
-        config.pull.enabled = False
+        with store.edit(config.id) as saved:
+            saved.pull.enabled = False
+            store.upsert(saved)
         return ext_pull.PullOutcome(2, clock["now"].date().isoformat())
 
     monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch)
@@ -172,7 +164,7 @@ async def test_daily_at_respects_time_window_end_no_late_backfill(monkeypatch):
 
     sched = ext_pull.PullScheduler()
     sched._running = True
-    sched._data_dir = Path("/tmp/nonexistent")
+    sched._data_dir = tmp_path
 
     await asyncio.wait_for(sched._run_daily_at("win_test", store, "09:25"), timeout=10)
 
@@ -180,7 +172,7 @@ async def test_daily_at_respects_time_window_end_no_late_backfill(monkeypatch):
     assert ran_at[0].startswith("2026-03-03T09:25")  # 跳过 3 月 2 日，次日 09:25 触发
 
 
-async def test_daily_at_skips_holiday_without_invoking_collector(monkeypatch):
+async def test_daily_at_skips_holiday_without_invoking_collector(monkeypatch, tmp_path):
     """法定节假日 (工作日但 _is_trading_day=False) → 记 skipped 且绝不执行，等到下个交易日。"""
     cfg = ExtConfig(
         id="hol_test",
@@ -196,7 +188,8 @@ async def test_daily_at_skips_holiday_without_invoking_collector(monkeypatch):
             schedule_trading_only=True,
         ),
     )
-    store = _FakeStore(cfg)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(cfg)
     # 2026-05-01 (周五，劳动节休市) 09:25; 2026-05-04 (周一，开市)
     clock = {"now": datetime(2026, 5, 1, 9, 25, tzinfo=CN_TZ)}
 
@@ -221,7 +214,9 @@ async def test_daily_at_skips_holiday_without_invoking_collector(monkeypatch):
 
     async def fake_fetch(config, data_dir, **_kw):
         ran_dates.append(clock["now"].date().isoformat())
-        config.pull.enabled = False
+        with store.edit(config.id) as saved:
+            saved.pull.enabled = False
+            store.upsert(saved)
         return ext_pull.PullOutcome(1, clock["now"].date().isoformat())
 
     monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch)
@@ -233,7 +228,7 @@ async def test_daily_at_skips_holiday_without_invoking_collector(monkeypatch):
 
     sched = ext_pull.PullScheduler()
     sched._running = True
-    sched._data_dir = Path("/tmp/nonexistent")
+    sched._data_dir = tmp_path
 
     await asyncio.wait_for(sched._run_daily_at("hol_test", store, "09:25"), timeout=10)
 

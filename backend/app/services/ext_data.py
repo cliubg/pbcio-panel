@@ -8,7 +8,8 @@ import json
 import logging
 import re
 import threading
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 _EXT_IO_LIMITER = anyio.CapacityLimiter(1)
 _EXT_IO_TASKS: set[asyncio.Task] = set()
 _EXT_PARTITION_WRITE_LOCK = threading.Lock()
+_EXT_CONFIG_WRITE_LOCK = threading.RLock()
 
 
 def _ext_io_done(task: asyncio.Task) -> None:
@@ -620,23 +622,39 @@ class ExtConfigStore:
                     directory.rmdir()
             raise
 
+    @contextmanager
+    def edit(self, config_id: str) -> Iterator[ExtConfig | None]:
+        """Keep a read and its config write together inside the local backend."""
+        with _EXT_CONFIG_WRITE_LOCK:
+            yield self.get(config_id)
+
+    def update_pull_status(self, config_id: str, *, only_enabled: bool = False,
+                           keep_strategy_cache: bool = True, **status_fields) -> None:
+        with self.edit(config_id) as config:
+            if not config or not config.pull or (only_enabled and not config.pull.enabled):
+                return
+            if all(getattr(config.pull, field) == value for field, value in status_fields.items()):
+                return
+            for field, value in status_fields.items():
+                setattr(config.pull, field, value)
+            self.upsert(config, keep_strategy_cache=keep_strategy_cache)
+
     def upsert(self, config: ExtConfig, *, keep_strategy_cache: bool = False) -> None:
         config.validate_primary_key()
-        config.updated_at = datetime.now().isoformat()
         cp = self._config_path(config.id)
-        old = self.get(config.id) if cp.exists() else None
-        if old and old.primary_key != config.primary_key:
-            raise ValueError("现有表的主键不可改动，请创建新表并核对迁移结果")
-        if old and config.primary_key:
-            old_types = {field.name: field.dtype for field in old.fields}
-            new_types = {field.name: field.dtype for field in config.fields}
-            if (old.market_level != config.market_level or old.mode != config.mode
-                    or any(old_types.get(key, "string") != new_types.get(key, "string") for key in config.primary_key)):
-                raise ValueError("现有关系表的范围、分区方式和主键类型不可改动")
-        cp.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(
-            cp, json.dumps(config.to_dict(), ensure_ascii=False, indent=2),
-        )
+        with _EXT_CONFIG_WRITE_LOCK:
+            config.updated_at = datetime.now().isoformat()
+            old = self.get(config.id) if cp.exists() else None
+            if old and old.primary_key != config.primary_key:
+                raise ValueError("现有表的主键不可改动，请创建新表并核对迁移结果")
+            if old and config.primary_key:
+                old_types = {field.name: field.dtype for field in old.fields}
+                new_types = {field.name: field.dtype for field in config.fields}
+                if (old.market_level != config.market_level or old.mode != config.mode
+                        or any(old_types.get(key, "string") != new_types.get(key, "string") for key in config.primary_key)):
+                    raise ValueError("现有关系表的范围、分区方式和主键类型不可改动")
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(cp, json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
         # 字段集/模式变化会改变扩展列集合: 失效扩展帧缓存与策略结果缓存。
         # 定时拉取循环的 last_run/next_run 例行回写传 keep_strategy_cache=True,
         # 否则每轮拉取后策略页缓存被状态回写清空 (数据写入链路已另行放行)。
@@ -648,9 +666,10 @@ class ExtConfigStore:
             cp = self._config_path(config_id)
         except ValueError:
             return False
-        if not cp.exists():
-            return False
-        shutil.rmtree(cp.parent, ignore_errors=True)
+        with _EXT_CONFIG_WRITE_LOCK:
+            if not cp.exists():
+                return False
+            shutil.rmtree(cp.parent, ignore_errors=True)
         _invalidate_ext_derived(self._base.parent)
         return True
 

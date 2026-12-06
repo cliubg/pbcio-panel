@@ -9,7 +9,8 @@ Origin by module:
 - pacing.py: RequestPacer from backend/app/data_providers/minute_stream.py
 - frame.py: halt rules from backend/app/indicators/pipeline.py
 - position_sizing.py: backend/app/backtest/position_sizing.py
-- simulation.py: matching types, cost, signal identity and position sizing call from backend/app/backtest/engine.py
+- simulation.py: matching types, fees, signal identity, sizing, minute fill rules,
+  cross-sectional ranks and statistics from backend/app/backtest/engine.py
 - market_time.py: backend/app/market_time.py
 - price_limits.py: backend/app/price_limits.py, unchanged from the MIT tree
 - daily_validation.py: daily validation from backend/app/services/data_integrity.py

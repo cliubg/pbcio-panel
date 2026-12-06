@@ -12,7 +12,7 @@ import pytest
 
 from app.market_time import CN_TZ
 from app.services import ext_pull
-from app.services.ext_data import ExtConfig, PullConfig
+from app.services.ext_data import ExtConfig, ExtConfigStore, PullConfig
 
 # ── 模型: 默认值 / 序列化 / 非法值归一 ──────────────────────────────
 
@@ -92,25 +92,13 @@ def test_pull_config_req_rejects_invalid_schedule_time():
 
 # ── 调度循环: 假时钟驱动, 两天各到点拉一次 ──────────────────────────
 
-class _FakeStore:
-    """最小 store: get/upsert 围绕同一个配置对象。"""
-
-    def __init__(self, config: ExtConfig) -> None:
-        self._cfg = config
-
-    def get(self, _config_id: str) -> ExtConfig:
-        return self._cfg
-
-    def upsert(self, config: ExtConfig, **_kw) -> None:
-        self._cfg = config
-
-
-async def test_daily_at_loop_pulls_once_per_day(monkeypatch):
+async def test_daily_at_loop_pulls_once_per_day(monkeypatch, tmp_path):
     cfg = ExtConfig(
         id="c1", label="t", mode="timeseries", fields=[],
         pull=PullConfig(url="https://x", enabled=True, schedule_time="09:30"),
     )
-    store = _FakeStore(cfg)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(cfg)
     clock = {"now": datetime(2026, 3, 2, 8, 0, tzinfo=CN_TZ)}
 
     class _FakeDateTime(datetime):
@@ -130,8 +118,10 @@ async def test_daily_at_loop_pulls_once_per_day(monkeypatch):
     async def fake_fetch_ingest(config, data_dir, **_kw):
         pulls.append(clock["now"].isoformat())
         if len(pulls) >= 2:
-            # 第二次拉完即停用 → 循环返回, 任务收尾
-            config.pull.enabled = False
+            with store.edit(config.id) as saved:
+                saved.pull.enabled = False
+                saved.pull.next_run = None
+                store.upsert(saved)
         return 5, clock["now"].date().isoformat()
 
     monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch_ingest)
@@ -143,7 +133,7 @@ async def test_daily_at_loop_pulls_once_per_day(monkeypatch):
 
     sched = ext_pull.PullScheduler()
     sched._running = True
-    sched._data_dir = "/tmp/nonexistent"
+    sched._data_dir = tmp_path
 
     await asyncio.wait_for(
         sched._run_daily_at("c1", store, "09:30"), timeout=10
@@ -153,24 +143,28 @@ async def test_daily_at_loop_pulls_once_per_day(monkeypatch):
     assert len(pulls) == 2
     assert all(p[:16] in ("2026-03-02T09:30", "2026-03-03T09:30") for p in pulls)
     assert pulls[0][:10] == "2026-03-02" and pulls[1][:10] == "2026-03-03"
-    # 状态与下次运行预告已写回
-    assert cfg.pull.last_status == "success" and cfg.pull.last_rows == 5
-    assert cfg.pull.next_run is not None
+    # 暂停后仍可读取本次回执，且下次运行时间保持清空。
+    saved = store.get(cfg.id).pull
+    assert saved.last_status == "success" and saved.last_rows == 5
+    assert saved.next_run is None
 
 
-async def test_daily_at_loop_catches_up_if_enabled_after_target(monkeypatch):
+async def test_daily_at_loop_catches_up_if_enabled_after_target(monkeypatch, tmp_path):
     """启用时已过当日时刻且当日未拉过 → 立即补拉一次 (启用即对齐)。"""
     cfg = ExtConfig(
         id="c1", label="t", mode="timeseries", fields=[],
         pull=PullConfig(url="https://x", enabled=True, schedule_time="09:30"),
     )
-    store = _FakeStore(cfg)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(cfg)
     clock = {"now": datetime(2026, 3, 2, 22, 0, tzinfo=CN_TZ)}
 
     monkeypatch.setattr(ext_pull, "cn_now", lambda: clock["now"])
 
     async def fake_fetch_ingest(config, data_dir, **_kw):
-        config.pull.enabled = False  # 拉一次即停
+        with store.edit(config.id) as saved:
+            saved.pull.enabled = False
+            store.upsert(saved)
         return 1, "2026-03-02"
 
     monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch_ingest)
@@ -182,10 +176,10 @@ async def test_daily_at_loop_catches_up_if_enabled_after_target(monkeypatch):
 
     sched = ext_pull.PullScheduler()
     sched._running = True
-    sched._data_dir = "/tmp/nonexistent"
+    sched._data_dir = tmp_path
 
     await asyncio.wait_for(sched._run_daily_at("c1", store, "09:30"), timeout=10)
-    assert cfg.pull.last_status == "success"  # 22:00 启用, 当天 09:30 已过 → 立即拉
+    assert store.get(cfg.id).pull.last_status == "success"
 
 
 # ── 周期扩展: schedule_period / schedule_day / schedule_trading_only ──
@@ -289,14 +283,15 @@ def test_next_scheduled_target_advances_to_plan_day():
     assert nxt5.date().isoformat() == "2026-03-31"
 
 
-async def test_weekly_loop_waits_for_plan_day_no_catchup_on_off_day(monkeypatch):
+async def test_weekly_loop_waits_for_plan_day_no_catchup_on_off_day(monkeypatch, tmp_path):
     """周二 10:00 启用「每周一 09:30」→ 今天非计划日不补拉, 等到下周一到点才拉。"""
     cfg = ExtConfig(
         id="c1", label="t", mode="timeseries", fields=[],
         pull=PullConfig(url="https://x", enabled=True, schedule_time="09:30",
                         schedule_period="weekly", schedule_day=1),
     )
-    store = _FakeStore(cfg)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(cfg)
     clock = {"now": datetime(2026, 3, 3, 10, 0, tzinfo=CN_TZ)}  # 周二 10:00
 
     class _FakeDateTime(datetime):
@@ -310,7 +305,9 @@ async def test_weekly_loop_waits_for_plan_day_no_catchup_on_off_day(monkeypatch)
     monkeypatch.setattr(ext_pull, "datetime", _FakeDateTime)
 
     async def fake_fetch_ingest(config, data_dir, **_kw):
-        config.pull.enabled = False  # 拉一次即停
+        with store.edit(config.id) as saved:
+            saved.pull.enabled = False
+            store.upsert(saved)
         return 3, clock["now"].date().isoformat()
 
     monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch_ingest)
@@ -322,24 +319,25 @@ async def test_weekly_loop_waits_for_plan_day_no_catchup_on_off_day(monkeypatch)
 
     sched = ext_pull.PullScheduler()
     sched._running = True
-    sched._data_dir = "/tmp/nonexistent"
+    sched._data_dir = tmp_path
 
     await asyncio.wait_for(sched._run_daily_at("c1", store, "09:30"), timeout=10)
 
     # 拉取发生在下周一 2026-03-09 09:30 出头, 而非启用的周二 (无补拉)
-    assert cfg.pull.last_status == "success"
+    assert store.get(cfg.id).pull.last_status == "success"
     assert clock["now"].date().isoformat() == "2026-03-09"
     assert clock["now"].hour == 9 and clock["now"].minute == 30
 
 
-async def test_trading_only_loop_skips_weekend(monkeypatch):
+async def test_trading_only_loop_skips_weekend(monkeypatch, tmp_path):
     """仅交易日 + 周六启用 → 周六日不拉, 周一 09:30 到点拉。"""
     cfg = ExtConfig(
         id="c1", label="t", mode="timeseries", fields=[],
         pull=PullConfig(url="https://x", enabled=True, schedule_time="09:30",
                         schedule_trading_only=True),
     )
-    store = _FakeStore(cfg)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(cfg)
     clock = {"now": datetime(2026, 3, 7, 20, 0, tzinfo=CN_TZ)}  # 周六 20:00
 
     class _FakeDateTime(datetime):
@@ -353,7 +351,9 @@ async def test_trading_only_loop_skips_weekend(monkeypatch):
     monkeypatch.setattr(ext_pull, "datetime", _FakeDateTime)
 
     async def fake_fetch_ingest(config, data_dir, **_kw):
-        config.pull.enabled = False
+        with store.edit(config.id) as saved:
+            saved.pull.enabled = False
+            store.upsert(saved)
         return 7, clock["now"].date().isoformat()
 
     monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch_ingest)
@@ -365,13 +365,13 @@ async def test_trading_only_loop_skips_weekend(monkeypatch):
 
     sched = ext_pull.PullScheduler()
     sched._running = True
-    sched._data_dir = "/tmp/nonexistent"
+    sched._data_dir = tmp_path
 
     await asyncio.wait_for(sched._run_daily_at("c1", store, "09:30"), timeout=10)
 
     # 注意: 周六 20:00 启用且当天已过 09:30, 若无交易日过滤会立即补拉;
     # 过滤后应等到周一才拉
-    assert cfg.pull.last_status == "success"
+    assert store.get(cfg.id).pull.last_status == "success"
     assert clock["now"].date().isoformat() == "2026-03-09"
     assert clock["now"].hour == 9 and clock["now"].minute == 30
 

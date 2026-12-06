@@ -86,26 +86,14 @@ def test_interval_seconds_clamps_floor():
 # ── 调度循环: 假时钟驱动, 30s 间隔真实生效 ─────────────────────────
 
 
-class _FakeStore:
-    """最小 store: get/upsert 围绕同一个配置对象。"""
-
-    def __init__(self, config: ExtConfig) -> None:
-        self._cfg = config
-
-    def get(self, _config_id: str) -> ExtConfig:
-        return self._cfg
-
-    def upsert(self, config: ExtConfig, **_kw) -> None:
-        self._cfg = config
-
-
-async def test_interval_loop_pulls_every_30_seconds(monkeypatch):
+async def test_interval_loop_pulls_every_30_seconds(monkeypatch, tmp_path):
     """schedule_seconds=30 → 两次拉取间隔 ~30s; 分钟制下会是 ~61s, 断言可区分。"""
     cfg = ExtConfig(
         id="c1", label="t", mode="timeseries", fields=[],
         pull=PullConfig(url="https://x", enabled=True, schedule_minutes=1, schedule_seconds=30),
     )
-    store = _FakeStore(cfg)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(cfg)
     clock = {"now": datetime(2026, 3, 2, 9, 0, tzinfo=CN_TZ)}
 
     class _FakeDateTime(datetime):
@@ -119,14 +107,16 @@ async def test_interval_loop_pulls_every_30_seconds(monkeypatch):
 
     monkeypatch.setattr(ext_pull, "cn_now", lambda: clock["now"])
     monkeypatch.setattr(ext_pull, "datetime", _FakeDateTime)
-    monkeypatch.setattr(ext_pull, "ExtConfigStore", lambda _dir: store)
 
     pulls: list[datetime] = []
 
     async def fake_fetch_ingest(config, data_dir, **_kw):
         pulls.append(clock["now"])
         if len(pulls) >= 2:
-            config.pull.enabled = False  # 第二次拉完即停用 → 外层循环退出
+            with store.edit(config.id) as saved:
+                saved.pull.enabled = False
+                saved.pull.next_run = None
+                store.upsert(saved)
         return 5, clock["now"].date().isoformat()
 
     monkeypatch.setattr(ext_pull, "fetch_and_ingest", fake_fetch_ingest)
@@ -138,7 +128,7 @@ async def test_interval_loop_pulls_every_30_seconds(monkeypatch):
 
     sched = ext_pull.PullScheduler()
     sched._running = True
-    sched._data_dir = "/tmp/nonexistent"
+    sched._data_dir = tmp_path
 
     await asyncio.wait_for(sched._run_loop(cfg), timeout=10)
 
@@ -146,7 +136,8 @@ async def test_interval_loop_pulls_every_30_seconds(monkeypatch):
     gap = (pulls[1] - pulls[0]).total_seconds()
     assert 30 <= gap <= 32, f"秒级间隔未生效: 实际间隔 {gap}s (期望 ~31s, 分钟制会是 ~61s)"
     # 状态已写回
-    assert cfg.pull.last_status == "success" and cfg.pull.last_rows == 5
+    saved = store.get(cfg.id).pull
+    assert saved.last_status == "success" and saved.last_rows == 5
 
 
 # ── API: PUT 透传与回读、旧包字段缺失兼容 ──────────────────────────
@@ -195,3 +186,26 @@ def test_configure_pull_rejects_sub_floor_seconds(client):
         "url": "https://example.test", "schedule_seconds": 3,
     })
     assert rejected.status_code == 422
+
+
+def test_switch_updates_schedule_state_without_resending_recipe_or_receipt(client):
+    http, data_dir = client
+    store = ExtConfigStore(data_dir)
+    plan = store.get("snap")
+    plan.pull.enabled = True
+    plan.pull.next_run = "2026-10-01T01:00:00Z"
+    plan.pull.last_rows = 5
+    plan.pull.last_message = "最近写入 5 行"
+    plan.pull.response_path = "data.changed_by_other_client"
+    plan.pull.auth = {"type": "header", "header": "X-api-key", "key_ref": "shared_source_key"}
+    store.upsert(plan)
+
+    paused = http.patch("/api/ext-data/snap/pull", json={"enabled": False})
+    assert paused.status_code == 200
+    assert paused.json()["pull"]["enabled"] is False
+    assert paused.json()["pull"]["next_run"] is None
+    saved = store.get("snap").pull
+    assert saved.enabled is False and saved.next_run is None
+    assert saved.last_rows == 5 and saved.last_message == "最近写入 5 行"
+    assert saved.response_path == "data.changed_by_other_client"
+    assert saved.auth["key_ref"] == "shared_source_key"

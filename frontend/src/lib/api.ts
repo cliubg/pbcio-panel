@@ -4689,6 +4689,13 @@ export const api = {
       { method: 'PUT', body: JSON.stringify(body) },
     ),
 
+  /** 修改自动更新开关，使用后端当前保存的拉取配置。 */
+  extDataPullEnabled: (id: string, enabled: boolean) =>
+    request<{ status: string; pull: PullConfig }>(
+      `/api/ext-data/${encodeURIComponent(id)}/pull`,
+      { method: 'PATCH', body: JSON.stringify({ enabled }) },
+    ),
+
   /** 查询拉取接口 API Key 状态 (脱敏, 不返回明文) */
   extDataApiKey: (id: string) =>
     request<{ key_set: boolean; masked_key: string }>(
