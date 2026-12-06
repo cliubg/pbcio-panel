@@ -2923,8 +2923,13 @@ export const api = {
       new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),
   pbcioBasis: (params: Record<string, string>) =>
-    request<{ rows: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio/futures-basis?' + new URLSearchParams(params)),
-  pbcioFuturesMatrix: (product: string, as_of: string) => request<{ rows: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio/futures-matrix?' + new URLSearchParams({ product, as_of })),
+    request<{ rows: import('./pbcioTypes').ResearchRow[]; generation?: number; reason?: string }>(
+      '/api/custom/pbcio/futures-basis?' + new URLSearchParams(params),
+    ),
+  pbcioFuturesMatrix: (product: string, as_of: string) =>
+    request<{ rows: import('./pbcioTypes').ResearchRow[]; generation?: number }>(
+      '/api/custom/pbcio/futures-matrix?' + new URLSearchParams({ product, as_of }),
+    ),
   pbcioFavorites: () => request<{ symbols: string[] }>('/api/custom/pbcio/favorites'),
   pbcioFavorite: (symbol: string, enabled: boolean) =>
     request('/api/custom/pbcio/favorites', { method: 'POST', body: JSON.stringify({ symbol, enabled }) }),

@@ -295,30 +295,55 @@ function FuturesBasis() {
   const end = params.get('end') || dates.end
   const spot: Record<string, string> = { IF: '000300.SH', IH: '000016.SH', IC: '000905.SH', IM: '000852.SH' }
   const request = { contract, expiry_date: expiry, spot: spot[product], start_date: start, end_date: end }
-  const contracts = useQuery({ queryKey: QK.pbcioObservations('futures_contracts', {}), queryFn: () => api.pbcioObservations('futures_contracts') })
   const matrix = useQuery({ queryKey: ['pbcio', 'futuresMatrix', product, asOf], queryFn: () => api.pbcioFuturesMatrix(product, asOf) })
   const basis = useQuery({ queryKey: QK.pbcioBasis(request), queryFn: () => api.pbcioBasis(request), enabled: !!contract && !!expiry })
-  const items = (contracts.data?.rows ?? []).filter(row =>
-    String(row.symbol).startsWith(product) && (!row.list_date || String(row.list_date) <= asOf) &&
-    String(row.last_trade_date ?? row.delist_date ?? '') >= asOf,
-  )
+  const lastBasis = basis.data?.rows.at(-1)
+  const currentQuote = contract ? lastBasis || matrix.data?.rows.find(row => row.symbol === contract) : matrix.data?.rows[0]
   usePageContext({
     page: '资产研究 / 股票 / 指数 / 股指期货基差', domain: '资产研究', asset_type: 'future',
     market: 'CN', symbol: contract, symbols: contract ? [contract, spot[product]] : [], start_date: start, end_date: end,
-    dataset: 'futures_daily', filters: { product, contract, spot: spot[product], expiry_date: expiry, as_of: asOf },
+    dataset: 'futures_daily', generation: basis.data?.generation ?? matrix.data?.generation,
+    filters: { product, contract, spot: spot[product], expiry_date: expiry, as_of: asOf,
+      future_source: contract ? String(currentQuote?.future_source || '') : '', spot_source: String(currentQuote?.spot_source || '') },
   })
   return <section className="space-y-4">
     <Tabs value={product} choices={['IF', 'IH', 'IC', 'IM'].map(id => [id, id])} onChange={value => update({ product: value, contract: '', expiry: '' })} />
     <label className="text-sm">查看当日挂牌合约 <input type="date" className={inputClass} value={asOf} onChange={event => update({ date: event.target.value, end: event.target.value, contract: '', expiry: '' })} /></label>
-    <Notice error={matrix.error} loading={matrix.isLoading} />
+    <Notice error={matrix.error} loading={matrix.isLoading}
+      empty={matrix.data?.rows.length === 0 ? '所选日期暂无可核对的挂牌合约，可从数据源同步合约档案。' : undefined} />
     <p className="text-xs text-secondary">非交易日显示当时最近的有效收盘日，按该行情日计算剩余天数。期现日期不一致时暂停计算。</p>
     <p className="text-xs text-secondary">简单年化按基差率×365÷剩余自然日折算；不足5天不显示。该指标未纳入预期分红、资金成本和交易费用。</p>
-    <Records rows={(matrix.data?.rows ?? items).map(row => ({ ...row, expiry_date: row.expiry_date ?? row.last_trade_date ?? row.delist_date, basis_pct: typeof row.basis_ratio === 'number' ? (row.basis_ratio * 100).toFixed(3) + '%' : '—', annual_pct: typeof row.annualized_ratio === 'number' ? (row.annualized_ratio * 100).toFixed(3) + '%' : '—' }))} columns={[['symbol', '实际合约'], ['date', '行情日'], ['basis', '基差点'], ['basis_pct', '基差率'], ['annual_pct', '简单年化'], ['expiry_date', '最后交易日'], ['status', '校验']]} onSelect={row => update({ contract: String(row.symbol), expiry: String(row.expiry_date) })} />
-    <details className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium">期现价格、结算与流动性明细</summary><div className="mt-3"><Records rows={matrix.data?.rows ?? []} columns={[['symbol', '实际合约'], ['date', '行情日'], ['future_close', '期货收盘'], ['settlement', '日结算'], ['spot_close', '现货收盘'], ['volume', '成交量（张）'], ['open_interest', '持仓量（张）']]} /></div></details>
+    <Records rows={(matrix.data?.rows ?? []).map(row => ({
+      ...row,
+      basis_pct: typeof row.basis_ratio === 'number' ? (row.basis_ratio * 100).toFixed(3) + '%' : '—',
+      annual_pct: typeof row.annualized_ratio === 'number' ? (row.annualized_ratio * 100).toFixed(3) + '%' : '—',
+    }))} columns={[
+      ['symbol', '实际合约'], ['date', '行情日'], ['basis', '基差点'], ['basis_pct', '基差率'],
+      ['annual_pct', '简单年化'], ['expiry_date', '最后交易日'], ['status', '校验'],
+    ]} onSelect={row => update({ contract: String(row.symbol), expiry: String(row.expiry_date) })} />
+    <details className="rounded-lg border border-border p-4">
+      <summary className="cursor-pointer text-sm font-medium">期现价格、结算与流动性明细</summary>
+      <div className="mt-3"><Records rows={matrix.data?.rows ?? []} columns={[
+        ['symbol', '实际合约'], ['date', '期货日期'], ['future_close', '期货收盘'], ['settlement', '日结算'],
+        ['spot_date', '现货日期'], ['spot_close', '现货收盘'], ['future_source', '期货来源'], ['spot_source', '现货来源'],
+        ['volume', '成交量（张）'], ['open_interest', '持仓量（张）'],
+      ]} /></div>
+    </details>
     <div className="flex flex-wrap gap-2"><input aria-label="期指合约" className={inputClass} placeholder="合约代码" value={contract} onChange={event => update({ contract: event.target.value })} /><input type="date" aria-label="最后交易日" className={inputClass} value={expiry} onChange={event => update({ expiry: event.target.value })} /></div>
-    <Notice error={basis.error ?? contracts.error} loading={basis.isLoading} />
+    <Notice error={basis.error} loading={basis.isLoading} empty={basis.data?.reason} />
     <DateRange start={start} end={end} onChange={update} />
     <LineChart rows={basis.data?.rows ?? []} field="basis" scope={contract + '-basis'} unit="指数点" />
-    <details className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium">最近基差观测与复算输入</summary><div className="mt-3"><Records rows={(basis.data?.rows ?? []).slice(-12).reverse().map(row => ({ ...row, basis_pct: typeof row.basis_ratio === 'number' ? (row.basis_ratio * 100).toFixed(3) + '%' : '—', annual_pct: typeof row.annualized_ratio === 'number' ? (row.annualized_ratio * 100).toFixed(3) + '%' : '—' }))} columns={[['date', '交易日'], ['future_close', '期货收盘'], ['spot_close', '现货收盘'], ['basis', '基差点'], ['basis_pct', '基差率'], ['annual_pct', '简单年化']]} /></div></details>
+    <details className="rounded-lg border border-border p-4">
+      <summary className="cursor-pointer text-sm font-medium">最近基差观测与复算输入</summary>
+      <div className="mt-3"><Records rows={(basis.data?.rows ?? []).slice(-12).reverse().map(row => ({
+        ...row,
+        basis_pct: typeof row.basis_ratio === 'number' ? (row.basis_ratio * 100).toFixed(3) + '%' : '—',
+        annual_pct: typeof row.annualized_ratio === 'number' ? (row.annualized_ratio * 100).toFixed(3) + '%' : '—',
+      }))} columns={[
+        ['date', '交易日'], ['future_close', '期货收盘'], ['settlement', '日结算'], ['spot_close', '现货收盘'],
+        ['basis', '基差点'], ['basis_pct', '基差率'], ['annual_pct', '简单年化'],
+        ['future_source', '期货来源'], ['spot_source', '现货来源'],
+      ]} /></div>
+    </details>
   </section>
 }

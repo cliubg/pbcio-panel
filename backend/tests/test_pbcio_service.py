@@ -6,6 +6,47 @@ from app.custom.pbcio import assistant_tools
 from app.custom.pbcio.service import ResearchService
 
 
+def test_futures_basis_requires_its_reference_index_and_publishes_the_matching_input(tmp_path):
+    service = ResearchService(tmp_path)
+    contract = 'IF2512.CFX'
+    first, second, expiry = '2025-12-01', '2025-12-02', '2025-12-19'
+    service.store.publish('futures_contracts', 'derivatives', [
+        {'symbol': contract, 'list_date': '2025-09-22', 'last_trade_date': expiry},
+    ])
+    service.store.publish('futures_daily', 'derivatives', [
+        {'symbol': contract, 'date': first, 'close': 3980, 'settle': 3992},
+        {'symbol': contract, 'date': second, 'close': 0, 'settle': 3989},
+    ])
+    service.store.publish('daily', 'indices', [
+        {'symbol': '000300.SH', 'date': first, 'close': 4000, 'price_basis': 'price_index'},
+        {'symbol': '000300.SH', 'date': second, 'close': 4010, 'price_basis': 'price_index'},
+        {'symbol': '000905.SH', 'date': first, 'close': 5900, 'price_basis': 'price_index'},
+    ])
+    with pytest.raises(ValueError, match='IF.*000300.SH'):
+        service.basis(contract, '000905.SH', expiry, first, first)
+    result = service.basis(contract, '000300.SH', expiry, first, second)
+    assert result['generation'] == service.store.manifest()['generation']
+    assert len(result['rows']) == 1
+    row = result['rows'][0]
+    assert (row['date'], row['basis'], row['basis_ratio'], row['remaining_days']) == (first, -20.0, -.005, 18)
+    assert (row['spot_source'], row['future_source'], row['settlement']) == ('indices', 'derivatives', 3992)
+
+    matrix = service.futures_matrix('IF', first)
+    assert matrix['generation'] == result['generation'] and matrix['rows'][0]['basis'] == -20.0
+    assert matrix['rows'][0]['spot_date'] == first
+    unavailable = service.futures_matrix('IF', second)['rows'][0]
+    assert unavailable['settlement'] == 3989 and 'basis' not in unavailable
+
+
+def test_futures_basis_holds_calculation_until_the_actual_contract_has_an_official_expiry(tmp_path):
+    service = ResearchService(tmp_path)
+    day = '2025-12-01'
+    service.store.publish('futures_daily', 'sample', [{'symbol': 'IH2512.CFX', 'date': day, 'close': 2590}])
+    service.store.publish('daily', 'sample', [{'symbol': '000016.SH', 'date': day, 'close': 2600}])
+    result = service.basis('IH2512.CFX', '000016.SH', '2025-12-19', day, day)
+    assert result['rows'] == [] and '合约' in result['reason']
+
+
 def test_catalog_reuses_native_frames_and_rebuilds_after_published_or_native_changes(tmp_path, monkeypatch):
     import polars as pl
 

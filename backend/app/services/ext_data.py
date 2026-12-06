@@ -257,7 +257,7 @@ class PullConfig:
         self.last_status = last_status      # "success" | "error"
         self.last_message = last_message
         self.last_rows = last_rows
-        self.next_run = next_run            # 下次预计运行 (ISO, 调度器写入)
+        self.next_run = next_run if enabled else None
         self.time_window_start = time_window_start  # 每日拉取窗口起始 "HH:MM", None=不限
         self.time_window_end = time_window_end      # 每日拉取窗口结束 "HH:MM", None=不限
         # 接口按日期查询的参数名 (如 "date"): 非 None 时请求

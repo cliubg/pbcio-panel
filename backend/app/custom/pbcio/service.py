@@ -38,6 +38,26 @@ from .jobs import ResearchJobs
 from .standard_tables import FundHoldingsTable, FundManagerTable, YieldCurveTable
 from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
 
+_FUTURES_BENCHMARKS = {"IF": "000300.SH", "IH": "000016.SH", "IC": "000905.SH", "IM": "000852.SH"}
+_ACTUAL_FUTURES_CONTRACT = re.compile(r"(IF|IH|IC|IM)\d{4}\.CFX")
+
+
+def _basis_inputs(future: dict, spot: dict, expiry: date) -> dict:
+    if not future.get("date") or future["date"] != spot.get("date"):
+        return {}
+    if future.get("price_basis") not in (None, "", "raw") or spot.get("price_basis") not in (None, "", "raw", "price_index"):
+        return {}
+    if any(quote.get("currency") not in (None, "", "CNY") for quote in (future, spot)):
+        return {}
+    future_close, spot_close = future.get("close"), spot.get("close")
+    if not all(type(value) in (int, float) and math.isfinite(value) and value > 0 for value in (future_close, spot_close)):
+        return {}
+    remaining = (expiry - date.fromisoformat(future["date"])).days
+    if remaining < 0:
+        return {}
+    return futures_basis(future_close, spot_close, remaining)
+
+
 _INDEX_SEEDS = [
     ("SPX.US", "标普500", "US", "^GSPC", "宽基"),
     ("DJI.US", "道琼斯工业指数", "US", "^DJI", "宽基"),
@@ -871,50 +891,77 @@ class ResearchService:
                 **({} if values else {"reason": "当前区间没有同日、同来源、同编制方且收益率口径一致的记录。"})}
 
     def futures_matrix(self, product: str, as_of: str) -> dict:
-        benchmarks = {"IF": "000300.SH", "IH": "000016.SH", "IC": "000905.SH", "IM": "000852.SH"}
-        if product not in benchmarks:
+        product = product.strip().upper()
+        if product not in _FUTURES_BENCHMARKS:
             raise ValueError("仅支持 IF、IH、IC、IM")
-        spot_symbol = benchmarks[product]
+        manifest = self.store.manifest()
+        with self.store.read_snapshot(manifest):
+            return self._futures_matrix(product, as_of, manifest["generation"])
+
+    def _futures_matrix(self, product: str, as_of: str, generation: int) -> dict:
+        spot_symbol = _FUTURES_BENCHMARKS[product]
         spot_rows = self.observations("daily", spot_symbol, end=as_of, limit=1)["rows"]
-        spot = spot_rows[-1] if spot_rows else None
-        contracts = [row for row in self.observations("futures_contracts", "", limit=1000)["rows"]
-                     if re.fullmatch(product + r"\d{4}\.CFX", row["symbol"])
+        spot = spot_rows[-1] if spot_rows else {}
+        contracts = [row for row in self.observations("futures_contracts", "", end=as_of, limit=100000)["rows"]
+                     if _ACTUAL_FUTURES_CONTRACT.fullmatch(row["symbol"]) and row["symbol"].startswith(product)
                      and str(row.get("list_date") or row.get("date") or "") <= as_of
                      and str(row.get("last_trade_date") or "") >= as_of]
         output = []
         for contract in sorted(contracts, key=lambda row: row["last_trade_date"])[:4]:
+            expiry = date.fromisoformat(contract["last_trade_date"])
             quotes = self.observations("futures_daily", contract["symbol"], end=as_of, limit=1)["rows"]
             future = quotes[-1] if quotes else {}
-            record = {"symbol": contract["symbol"], "name": contract.get("name"), "expiry_date": contract["last_trade_date"],
-                      "date": future.get("date"), "future_close": future.get("close"), "settlement": future.get("settle"),
-                      "volume": future.get("volume"), "open_interest": future.get("oi"), "spot_symbol": spot_symbol,
-                      "spot_close": spot.get("close") if spot else None, "status": "期现行情尚缺或日期不一致"}
-            if spot and future.get("date") == spot["date"] and future.get("close") and spot.get("close"):
-                remaining = (date.fromisoformat(contract["last_trade_date"]) - date.fromisoformat(future["date"])).days
-                record.update(**futures_basis(future["close"], spot["close"], remaining), status="同日收盘已核算")
-            output.append(record)
-        return {"rows": output, "requested_date": as_of, "spot_symbol": spot_symbol}
+            values = _basis_inputs(future, spot, expiry)
+            output.append({
+                "symbol": contract["symbol"], "name": contract.get("name"), "expiry_date": expiry.isoformat(),
+                "date": future.get("date"), "future_close": future.get("close"), "settlement": future.get("settle"),
+                "future_source": future.get("source"), "volume": future.get("volume"), "open_interest": future.get("oi"),
+                "spot_symbol": spot_symbol, "spot_date": spot.get("date"), "spot_close": spot.get("close"),
+                "spot_source": spot.get("source"), **values,
+                "status": "同日收盘已核算" if values else "缺少口径一致的同日收盘",
+            })
+        return {"rows": output, "requested_date": as_of, "spot_symbol": spot_symbol, "generation": generation}
 
     def basis(self, contract: str, spot: str, expiry_date: str, start: str, end: str) -> dict:
-        definitions = self.observations("futures_contracts", contract, limit=10)["rows"]
-        if definitions and definitions[-1].get("last_trade_date") and definitions[-1]["last_trade_date"] != expiry_date:
-            raise ValueError("所填到期日与真实合约的最后交易日不一致")
-        future = self.observations("futures_daily", contract, start=start, end=end)["rows"]
-        spots = {row["date"]: row for row in self.observations("daily", spot, start=start, end=end)["rows"]}
-        rows = []
-        expiry = date.fromisoformat(expiry_date)
+        contract = contract.strip().upper()
+        spot = spot.strip().upper()
+        match = _ACTUAL_FUTURES_CONTRACT.fullmatch(contract)
+        if not match:
+            raise ValueError("请选择 IF、IH、IC 或 IM 的实际到期合约")
+        product = match.group(1)
+        expected_spot = _FUTURES_BENCHMARKS[product]
+        if spot != expected_spot:
+            raise ValueError(f"{product} 的现货基准为 {expected_spot}")
+        if start and end and start > end:
+            raise ValueError("起始日应早于或等于截止日")
+
+        manifest = self.store.manifest()
+        result = {"generation": manifest["generation"], "contract": contract, "spot_symbol": spot, "rows": []}
+        with self.store.read_snapshot(manifest):
+            definitions = self.observations("futures_contracts", contract, limit=10)["rows"]
+            definition = definitions[-1] if definitions else {}
+            official_expiry = definition.get("last_trade_date")
+            if not official_expiry:
+                return {**result, "reason": "缺少该合约的最后交易日，请先同步股指期货合约档案。"}
+            if official_expiry != expiry_date:
+                raise ValueError("所填到期日与真实合约的最后交易日不一致")
+            expiry = date.fromisoformat(official_expiry)
+            first_trade = str(definition.get("list_date") or definition.get("date") or "")
+            future = self.observations("futures_daily", contract, start=max(start, first_trade), end=end)["rows"]
+            spots = {row["date"]: row for row in self.observations("daily", spot, start=start, end=end)["rows"]}
+
         for row in future:
-            other = spots.get(row["date"])
-            if other:
-                remaining = (expiry - date.fromisoformat(row["date"])).days
-                if remaining < 0:
-                    continue
-                rows.append({
-                    "date": row["date"], "contract": contract, "spot": spot,
-                    **futures_basis(row["close"], other["close"], remaining),
-                    "future_close": row["close"], "spot_close": other["close"], "expiry_date": expiry_date,
+            other = spots.get(row["date"], {})
+            values = _basis_inputs(row, other, expiry)
+            if values:
+                result["rows"].append({
+                    "date": row["date"], "contract": contract, "spot": spot, **values,
+                    "future_close": row["close"], "settlement": row.get("settle"), "future_source": row.get("source"),
+                    "spot_close": other["close"], "spot_source": other.get("source"), "expiry_date": expiry.isoformat(),
                 })
-        return {"rows": rows}
+        if not result["rows"]:
+            result["reason"] = "当前区间缺少口径一致的同期现货与期货收盘。"
+        return result
 
     def favorite(self, symbol: str, enabled: bool) -> dict:
         with self._lock:

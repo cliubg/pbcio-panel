@@ -228,7 +228,7 @@ def schemas() -> list[dict[str, Any]]:
         ),
         (
             "research_analysis",
-            "调用页面相同算法做技术价位、指数比较、信用/等级/期限利差或期指贴水。当前四月份合约比较用futures_matrix，须给product(IF/IH/IC/IM)和as_of(YYYY-MM-DD)；单合约历史用futures_basis。yield输入小数、利差输出bp；期货同日收盘，年化需真实到期日。",
+            "调用页面相同算法做技术价位、指数比较、信用/等级/期限利差或期指贴水。挂牌合约比较用futures_matrix，须给product(IF/IH/IC/IM)和as_of(YYYY-MM-DD)。单合约历史用futures_basis，核对已归档的最后交易日和该品种对应的现货指数。期现需同日收盘。yield输入小数，利差输出bp。",
             {**common, "kind": {"type": "string", "enum": ["technical", "comparison", "credit_spread", "futures_basis", "futures_matrix", "financial_metrics", "fund_performance"]},
              "product": string, "as_of": string,
              "symbols": {"type": "array", "items": string, "maxItems": 8},

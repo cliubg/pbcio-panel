@@ -209,3 +209,10 @@ def test_switch_updates_schedule_state_without_resending_recipe_or_receipt(clien
     assert saved.last_rows == 5 and saved.last_message == "最近写入 5 行"
     assert saved.response_path == "data.changed_by_other_client"
     assert saved.auth["key_ref"] == "shared_source_key"
+
+
+def test_old_paused_plan_does_not_expose_an_obsolete_next_run():
+    state = {"enabled": False, "next_run": "2026-10-01T01:00:00Z", "last_run": "2026-09-30T01:00:00Z"}
+    plan = PullConfig.from_dict(state)
+    assert plan.next_run is None
+    assert plan.last_run == state["last_run"]
