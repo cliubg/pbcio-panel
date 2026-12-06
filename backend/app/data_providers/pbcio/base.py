@@ -36,11 +36,21 @@ class SourceError(RuntimeError):
         message: str,
         *,
         retry_after: float | None = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.source = source
         self.category = category
         self.retry_after = retry_after
+        self.details = details
+
+
+def fund_operation_type(value: Any) -> str | None:
+    """Accept explicit operation labels, independently of asset class or style."""
+    text = str(value or "").strip()
+    if text.upper() in {"ETF", "LOF"}:
+        return text.upper()
+    return text if text in {"开放式", "封闭式", "契约型开放式", "契约型封闭式"} else None
 
 
 @dataclass

@@ -59,3 +59,43 @@ def test_full_catalog_publication_retires_legacy_scope_without_deleting_objects(
     store.publish("catalog", "nasdaq", [{"symbol": "AAPL.US"}], {"scope": {"market": "US"}, "replace_source": True})
     assert [row["symbol"] for row in store.rows("catalog")] == ["AAPL.US"]
     assert old_path.is_file()
+def test_subject_snapshot_replaces_obsolete_manager_rows_without_touching_other_funds(tmp_path):
+    from app.custom.pbcio.store import ResearchStore
+
+    store = ResearchStore(tmp_path)
+    store.publish("fund_managers", "tushare", [
+        {"symbol": "001001.OF", "name": "旧任", "begin_date": "2020-01-01", "end_date": None},
+        {"symbol": "001002.OF", "name": "另一基金经理", "begin_date": "2020-01-01"},
+    ])
+    old_object = tmp_path / "pbcio" / store.manifest()["datasets"]["fund_managers"]["tushare"]["__all__"]["path"]
+    store.publish("fund_managers", "tushare", [
+        {"symbol": "001001.OF", "name": "旧任", "begin_date": "2020-01-01", "end_date": "2025-12-31"},
+        {"symbol": "001001.OF", "name": "新任", "begin_date": "2026-01-01"},
+    ], {"snapshot_scope": {"symbol": "001001.OF"}})
+    rows = store.rows("fund_managers")
+    assert len(rows) == 3
+    assert not any(row["symbol"] == "001001.OF" and row["name"] == "旧任" and row.get("end_date") is None for row in rows)
+    assert any(row["symbol"] == "001002.OF" for row in rows)
+    assert old_object.exists()
+
+
+def test_market_snapshot_prunes_only_the_selected_fund_population(tmp_path):
+    from app.custom.pbcio.store import ResearchStore
+
+    store = ResearchStore(tmp_path)
+    store.publish("fund_profiles", "tushare", [
+        {"symbol": "001001.SH", "fund_market": "E", "source_reported_status": "L"},
+        {"symbol": "001002.OF", "fund_market": "O", "source_reported_status": "L"},
+        {"symbol": "001003.OF", "fund_market": "O", "source_reported_status": "D"},
+    ])
+    store.publish("fund_profiles", "tushare", [{"symbol": "001004.SH", "fund_market": "E", "source_reported_status": "L"}], {"snapshot_scope": {"fund_market": "E", "source_reported_status": "L"}})
+    assert {row["symbol"] for row in store.rows("fund_profiles")} == {"001002.OF", "001003.OF", "001004.SH"}
+
+
+def test_partial_directory_never_discards_the_last_known_other_members(tmp_path):
+    from app.custom.pbcio.store import ResearchStore
+
+    store = ResearchStore(tmp_path)
+    store.publish("catalog", "sina", [{"symbol": "ONE.SZ"}, {"symbol": "TWO.SZ"}])
+    store.publish("catalog", "sina", [{"symbol": "ONE.SZ"}], {"partial": True, "replace_source": True})
+    assert {row["symbol"] for row in store.rows("catalog")} == {"ONE.SZ", "TWO.SZ"}

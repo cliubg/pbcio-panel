@@ -175,11 +175,16 @@ export function CatalogLayout({ selected, catalog, children, onClear, focusDetai
   </div>
 }
 
-export function CatalogEntries({ rows, symbol, onSelect }: { rows: ResearchRow[]; symbol: string; onSelect: (row: ResearchRow) => void }) {
+export function securityTypeLabel(row: ResearchRow): string {
   const typeNames: Record<string, string> = { stock: '股票', common: '普通股', adr: 'ADR', reit: 'REIT', unclassified: '类型待核' }
+  const label = typeNames[String(row.type)] || String(row.type || '')
+  return row.issuer_type === 'reit' && row.type !== 'reit' ? label + ' · REIT' : label
+}
+
+export function CatalogEntries({ rows, symbol, onSelect }: { rows: ResearchRow[]; symbol: string; onSelect: (row: ResearchRow) => void }) {
   return <div className="pbcio-catalog-list">{rows.map(row => <button type="button" key={String(row.symbol)} aria-current={row.symbol === symbol} className="pbcio-catalog-item" onClick={() => onSelect(row)}>
     <span className="pbcio-catalog-name">{String(row.name || row.symbol)}</span>
-    <span className="pbcio-catalog-meta"><span className="pbcio-catalog-code">{String(row.symbol)}</span><span>{String(row.category || typeNames[String(row.type)] || '')}</span>{typeof row.day_change_pct === 'number' && Number.isFinite(row.day_change_pct) && <span className="pbcio-catalog-code">{row.day_change_pct > 0 ? '+' : ''}{row.day_change_pct.toFixed(2)}%</span>}</span>
+    <span className="pbcio-catalog-meta"><span className="pbcio-catalog-code">{String(row.symbol)}</span><span>{String(row.category || securityTypeLabel(row))}</span>{typeof row.day_change_pct === 'number' && Number.isFinite(row.day_change_pct) && <span className="pbcio-catalog-code">{row.day_change_pct > 0 ? '+' : ''}{row.day_change_pct.toFixed(2)}%</span>}</span>
   </button>)}</div>
 }
 

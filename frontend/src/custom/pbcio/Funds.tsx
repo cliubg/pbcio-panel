@@ -47,7 +47,12 @@ export function Funds() {
   const extra = useQuery({ queryKey: QK.pbcioObservations(extraDataset, extraQuery), queryFn: () => api.pbcioObservations(extraDataset, extraQuery), enabled: !!symbol && ['holdings', 'assets', 'filings'].includes(view), refetchInterval: 15000 })
   const classification = useQuery({ queryKey: QK.pbcioObservations('fund_classifications', selectedQuery), queryFn: () => api.pbcioObservations('fund_classifications', selectedQuery), enabled: !!symbol })
   const sync = useMutation({
-    mutationFn: () => api.pbcioSync(['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || 'tushare' : profile.data?.source || 'tushare', extraDataset, { symbol, start_date: start, end_date: end, ...(view === 'filings' ? { category: 'manager' } : {}) }, 0),
+    mutationFn: () => api.pbcioSync(['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || 'tushare' : profile.data?.source || 'tushare', extraDataset, {
+      symbol,
+      ...(['nav', 'dividends', 'filings'].includes(view) ? { start_date: start, end_date: end } : {}),
+      ...(view === 'holdings' && holdingPeriod ? { period_end: holdingPeriod } : {}),
+      ...(view === 'filings' ? { category: 'manager' } : {}),
+    }, 0),
     onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioRoot }), onError: actionError,
   })
   const syncJob = useQuery({ queryKey: ['pbcio', 'fundSync', sync.data?.job?.id], queryFn: () => api.pbcioJob(sync.data!.job!.id), enabled: !!sync.data?.job?.id,
@@ -63,7 +68,8 @@ export function Funds() {
   const historicalManagers = (managers.data?.rows ?? []).filter(row => !currentManagers.includes(row))
     .sort((a, b) => String(b.begin_date ?? '').localeCompare(String(a.begin_date ?? '')))
   const managerColumns = [['name', '基金经理'], ['begin_date', '任职日'], ['end_date', '离任日'], ['announcement_date', '公告日']] as const
-  const fields = [{ label: '细分类', value: classification.data?.rows.at(-1)?.category ?? known?.category }, ...PROFILE_FIELDS.map(([key, label]) => ({ label, value: latest?.[key] ?? known?.[key] }))]
+  const reportedOperation = ['ETF', 'LOF', '开放式', '封闭式', '契约型开放式', '契约型封闭式'].includes(String(latest?.operation_type)) ? latest?.operation_type : undefined
+  const fields = [{ label: '细分类', value: classification.data?.rows.at(-1)?.category ?? known?.category }, ...PROFILE_FIELDS.map(([key, label]) => ({ label, value: key === 'operation_type' ? known ? known.operation_type : reportedOperation : latest?.[key] ?? known?.[key] }))]
   const navRows: ResearchRow[] = (nav.data?.rows ?? []).map(row => ({ ...row, value: row.unit_nav ?? row.net_asset_value ?? row.nav ?? row.value }))
   const holdingPeriods = [...new Set((extra.data?.rows ?? []).map(row => String(row.period_end || '')).filter(Boolean))].sort().reverse()
   const holdingPeriod = params.get('report_period') || holdingPeriods[0] || ''

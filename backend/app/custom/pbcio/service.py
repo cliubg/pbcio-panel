@@ -21,6 +21,7 @@ from .analytics import (
     holdings_summary,
     observation_summary,
 )
+from .catalog_metadata import fund_operations, issuer_attributes
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
 from .store import ResearchStore, read_json, write_json
@@ -197,7 +198,7 @@ class ResearchService:
             result = self._collect(request)
         except Exception as exc:
             if source in {spec["name"] for spec in self.source_specs()}:
-                self._source_health(source, dataset, {"status": "failed", "error_category": exc.category if isinstance(exc, SourceError) else type(exc).__name__, "error": str(exc)[:300] if isinstance(exc, (SourceError, ValueError)) else "取数或发布未成功，保留上次有效数据", **trace})
+                self._source_health(source, dataset, {"status": "failed", "error_category": exc.category if isinstance(exc, SourceError) else type(exc).__name__, "error": str(exc)[:300] if isinstance(exc, (SourceError, ValueError)) else "取数或发布未成功，保留上次有效数据", **({"details": exc.details} if isinstance(exc, SourceError) and exc.details else {}), **trace})
             raise
         if not result.get("queued_jobs"):
             receipt = read_json(self.store.root / "source_health" / f"{source}.json", {}).get(dataset)
@@ -296,13 +297,21 @@ class ResearchService:
             raise SourceError(source, "configuration_changed", "来源配置在取数期间改变，本次未发布，保留上次有效数据；请按当前配置重试")
         if request["dataset"] == "futures_daily" and params.get("actual_equity_contracts"):
             result.rows = [row for row in result.rows if re.fullmatch(r"(?:IF|IH|IC|IM)\d{4}\.CFX", str(row.get("symbol", "")))]
+        failures = [{key: item[key] for key in ("symbol", "category", "message", "retry_after") if key in item} for item in result.metadata.get("failed_symbols", []) if isinstance(item, dict)]
+        blocking = [item for item in failures if item.get("category") not in {"empty", "no_data"}]
+        if not result.rows and (blocking or (result.metadata.get("partial") and not failures)):
+            from app.data_providers.pbcio import SourceError
+
+            categories = {str(item.get("category") or "upstream") for item in blocking}
+            category = next(iter(categories)) if len(categories) == 1 else "partial"
+            raise SourceError(source, category, f"该批次全部标的未成功（{category}），保留上次有效数据", details={"partial": True, "failed_symbols": failures})
         if not result.rows and params.get("date"):
             self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "observation_date": params["date"], "error": "来源在该日暂无发布，保留上次有效数据"})
             return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0, "reason": "该日暂无发布，未改变数据版本"}
         if not result.rows:
             from app.data_providers.pbcio import SourceError
 
-            raise SourceError(source, "empty", "请求窗口未返回可发布记录，已保留上次有效数据；需核对来源实际最新日期，空结果不证明窗口完整")
+            raise SourceError(source, "empty", "请求窗口未返回可发布记录，已保留上次有效数据；需核对来源实际最新日期，空结果不证明窗口完整", details={"failed_symbols": failures} if failures else None)
         if request["dataset"] == "daily":
             normal, revision_jobs = self._validate_price_revision(source, params, result.rows, int(request.get("priority", 1)))
             result.rows = normal
@@ -321,6 +330,8 @@ class ResearchService:
         if dataset == "catalog" and source == "nasdaq" and not any(params.get(key) for key in ("symbol", "symbols", "limit", "offset")):
             metadata["replace_source"] = True
         if dataset in {"catalog", "issuer_reference"}:
+            if any(params.get(key) for key in ("symbol", "symbols", "limit", "offset", "q", "name")):
+                metadata["incremental"] = True
             scope = {key: params[key] for key in ("market", "asset_type", "level", "industry_type") if key in params}
             if scope:
                 metadata["scope"] = scope
@@ -428,7 +439,7 @@ class ResearchService:
     def _published_catalog(self) -> list[dict]:
         datasets = self.store.manifest()["datasets"]
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-        keys = ("catalog", "fund_profiles", "fund_classifications", "fund_managers")
+        keys = ("catalog", "fund_profiles", "fund_classifications", "fund_managers", "company_profiles")
         identity = (today, repr({key: datasets.get(key, {}) for key in keys}))
         with self._lock:
             if identity == self._catalog_key:
@@ -447,7 +458,8 @@ class ResearchService:
                     continue
                 managers.setdefault(row["symbol"], []).append(str(row.get("name") or row.get("manager_name") or ""))
             output = []
-            operations = {row["symbol"].split(".")[0]: row["operation_type"] for row, _ in rows if row.get("operation_type")}
+            operations = fund_operations(rows)
+            issuers = {row["symbol"]: row for row in self.store.rows("company_profiles", source="sec", limit=1000000)}
             for original, dataset in rows:
                 row = dict(original)
                 if row.get("asset_type") == "fund":
@@ -459,10 +471,12 @@ class ResearchService:
                         row.update(category=fine, classification_source=classification.get("source"), classification_status="detailed_published")
                     else:
                         row.update(category=row.get("category") or row.get("fund_type") or "待分类", classification_status="broad_only")
-                    operation = operations.get(row["symbol"].split(".")[0])
-                    if operation:
-                        row["operation_type"] = operation
+                    if row.get("operation_type"):
+                        row["source_reported_operation_type"] = row["operation_type"]
+                    row.update(operations.get(row["symbol"], {"operation_type": None}))
                     row["manager"] = "、".join(dict.fromkeys(managers.get(row["symbol"], [])))
+                elif row.get("asset_type") == "stock" and row.get("market") == "US":
+                    row.update(issuer_attributes(row["symbol"], issuers.get(row["symbol"], {})))
                 output.append(row)
             self._catalog_rows, self._catalog_key = output, identity
             return output
@@ -482,7 +496,7 @@ class ResearchService:
         keyword = q.casefold()
         selected = [
             row for row in merged.values()
-            if (not keyword or keyword in f"{row.get('symbol', '')} {row.get('name', '')} {row.get('source_name', '')} {row.get('manager', '')} {row.get('management', '')}".casefold())
+            if (not keyword or keyword in f"{row.get('symbol', '')} {row.get('native_symbol', '')} {row.get('name', '')} {row.get('source_name', '')} {row.get('manager', '')} {row.get('management', '')}".casefold())
             and (not market or row.get("market") == market)
             and (not asset_type or row.get("asset_type") == asset_type)
             and (not category or row.get("category") == category or row.get("fund_type") == category)
@@ -490,11 +504,11 @@ class ResearchService:
             and (not investment or (investment == "QDII" and str(row.get("category", "")).startswith("QDII")))
             and (not invest_type or row.get("invest_type") == invest_type)
             and (not exchange or row.get("exchange") == exchange)
-            and (not security_type or row.get("type") == security_type)
+            and (not security_type or row.get("type") == security_type or (security_type == "reit" and row.get("issuer_type") == "reit"))
             and (not common_only or row["symbol"] in _COMMON_INDICES)
             and (row.get("asset_type") != "fund" or not row.get("date") or row["date"] <= datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())
         ]
-        selected.sort(key=lambda row: (row.get("market", ""), row["symbol"]))
+        selected.sort(key=lambda row: (0 if keyword and keyword in {str(row.get("symbol", "")).casefold(), str(row.get("native_symbol", "")).casefold()} else 1, row.get("market", ""), row["symbol"]))
         page = selected[offset:offset + limit]
         if asset_type == "index" and limit <= 100:
             prices = self.store.manifest()["datasets"].get("daily", {})
@@ -513,7 +527,11 @@ class ResearchService:
         categories = sorted({str(row.get(key) or "") for row in merged.values() if not asset_type or row.get("asset_type") == asset_type for key in category_fields} - {""})
         exchanges = sorted({str(row.get("exchange") or "") for row in merged.values() if (not asset_type or row.get("asset_type") == asset_type) and (not market or row.get("market") == market)} - {""})
         investment_types = sorted({str(row["invest_type"]) for row in merged.values() if row.get("asset_type") == "fund" and row.get("invest_type") and (not row.get("date") or row["date"] <= datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())})
-        return {"items": page, "total": len(selected), "categories": categories, "exchanges": exchanges, "investment_types": investment_types}
+        stock_universe = [row for row in merged.values() if row.get("asset_type") == "stock" and row.get("market") == "US"]
+        issuer_classification = {"total": len(stock_universe), "profiles_available": sum(bool(row.get("issuer_profile_verified")) for row in stock_universe),
+                                 "classification_available": sum(bool(row.get("issuer_profile_verified") and row.get("issuer_industry")) for row in stock_universe),
+                                 "sec_reits": sum(row.get("issuer_type") == "reit" for row in stock_universe), "name_reit_labels": sum(row.get("type") == "reit" for row in stock_universe)}
+        return {"items": page, "total": len(selected), "categories": categories, "exchanges": exchanges, "investment_types": investment_types, "issuer_classification": issuer_classification}
 
     def observations(self, dataset: str, symbol: str, *, source: str = "", start: str = "", end: str = "", limit: int = 5000, filters: dict | None = None) -> dict:
         routes = self.config()["routes"]

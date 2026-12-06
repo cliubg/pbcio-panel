@@ -39,6 +39,69 @@ def test_specs_have_stable_factory_contract():
             assert {"name", "label", "secret", "required", "default"} <= field.keys()
 
 
+def test_fund_asset_class_is_not_an_operation_type():
+    row = normalize_fund({"ts_code": "000001.OF", "fund_type": "股票型", "type": "股票型", "invest_type": "增强指数型"})
+    assert row["operation_type"] is None
+    assert row["source_reported_type"] == "股票型"
+    assert row["invest_type"] == "增强指数型"
+
+
+def test_only_complete_fund_requests_declare_a_replaceable_population():
+    def handler(request):
+        api = json.loads(request.content)["api_name"]
+        if api == "fund_basic":
+            return httpx.Response(200, json={"code": 0, "data": {"fields": ["ts_code", "market", "status", "fund_type", "type"], "items": [["001001.OF", "O", "L", "股票型", "契约型开放式"]]}})
+        return httpx.Response(200, json={"code": 0, "data": {"fields": ["ts_code", "name", "begin_date"], "items": [["001001.OF", "经理甲", "20200101"]]}})
+
+    source = create_provider("tushare", {"token": "test", "min_interval": 0}, client=client(handler))
+    assert source.fetch("fund_profiles", {"market": "O"}).metadata["snapshot_scope"] == {"fund_market": "O", "source_reported_status": "L"}
+    assert "snapshot_scope" not in source.fetch("fund_profiles", {"market": "O", "limit": 1}).metadata
+    assert source.fetch("fund_managers", {"symbol": "001001.OF"}).metadata["snapshot_scope"] == {"symbol": "001001.OF"}
+    assert "snapshot_scope" not in source.fetch("fund_managers", {"symbol": "001001.OF", "limit": 1}).metadata
+
+
+def test_tushare_fund_holdings_uses_the_selected_report_period():
+    requests = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        return httpx.Response(200, json={"code": 0, "data": {"fields": ["ts_code", "end_date", "ann_date", "symbol"],
+                                                               "items": [["001001.OF", "20260331", "20260420", "600000.SH"]]}})
+
+    source = create_provider("tushare", {"token": "test", "min_interval": 0}, client=client(handler))
+    result = source.fetch("fund_holdings", {"symbol": "001001.OF", "period_end": "2026-03-31"})
+    assert requests[0]["params"]["ts_code"] == "001001.OF"
+    assert requests[0]["params"]["period"] == "20260331"
+    assert "period_end" not in requests[0]["params"]
+    assert result.rows[0]["period_end"] == "2026-03-31"
+
+
+def test_sec_profile_batch_is_bounded_cached_and_keeps_identity_failures():
+    queried = []
+
+    def handler(request):
+        queried.append(request.url.path)
+        if request.url.path.endswith("company_tickers_exchange.json"):
+            return httpx.Response(200, json={"fields": ["cik", "name", "ticker", "exchange"], "data": [[1, "One", "ONE", "NYSE"], [2, "Bad", "BAD", "NYSE"]]})
+        if request.url.path.endswith("CIK0000000001.json"):
+            return httpx.Response(200, json={"cik": 1, "name": "One", "tickers": ["ONE"], "sic": "6798", "sicDescription": "Real Estate Investment Trusts"})
+        if request.url.path.endswith("CIK0000000002.json"):
+            return httpx.Response(200, json={"cik": 2, "name": "Changed", "tickers": ["OTHER"]})
+        return httpx.Response(200, json={"hits": {"hits": []}})
+
+    source = create_provider("sec", {"min_interval": 0}, client=client(handler))
+    result = source.fetch("company_profiles", {"symbols": ["ONE.US", "BAD.US"]})
+    assert [row["symbol"] for row in result.rows] == ["ONE.US"]
+    assert result.rows[0]["observed_at"]
+    assert result.metadata["failed_symbols"] == [{"symbol": "BAD.US", "category": "identity"}]
+    assert result.metadata["partial"] is True
+    assert sum(path.endswith("company_tickers_exchange.json") for path in queried) == 1
+    with pytest.raises(SourceError) as error:
+        source.fetch("company_profiles", {"symbols": ["ONE.US"] * 26})
+    assert error.value.category == "input"
+
+
 def test_csi_snapshot_date_is_not_individual_constituent_effective_date():
     rows = [{
         "日期Date": "20261204", "指数代码 Index Code": "000300", "指数名称 Index Name": "沪深300",

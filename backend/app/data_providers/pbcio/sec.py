@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from datetime import UTC, datetime
 from typing import Any
 
 from .base import FetchResult, ResearchProvider, SourceError
@@ -330,6 +331,17 @@ class SecProvider(ResearchProvider):
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
         params = dict(params or {})
+        if dataset == "company_profiles" and "symbols" in params:
+            symbols = params.pop("symbols")
+            if not isinstance(symbols, list) or not 1 <= len(symbols) <= 25 or any(not isinstance(symbol, str) or not symbol or len(symbol) > 80 for symbol in symbols):
+                raise SourceError(self.name, "input", "SEC发行人档案每批请选择一至二十五个代码")
+            rows, failures = [], []
+            for symbol in dict.fromkeys(symbols):
+                try:
+                    rows.extend(self.fetch(dataset, {**params, "symbol": symbol}).rows)
+                except SourceError as error:
+                    failures.append({"symbol": symbol, "category": error.category})
+            return self.result(rows, failed_symbols=failures, partial=bool(failures), count_basis="official_ticker_verified_issuer_profiles")
         if dataset == "catalog":
             rows = self._catalog()
             if params.get("symbols"):
@@ -351,6 +363,7 @@ class SecProvider(ResearchProvider):
                 "entity_type": profile.get("entityType"),
                 "tickers": profile.get("tickers"), "exchanges": profile.get("exchanges"),
                 "fiscal_year_end": profile.get("fiscalYearEnd"), "market": "US",
+                "observed_at": datetime.now(UTC).isoformat(),
                 "source_url": f"https://data.sec.gov/submissions/CIK{cik}.json",
                 "record_id": f"{symbol}|profile|{cik}",
             }], cik=cik, identifier_verified=True)

@@ -6,6 +6,16 @@ from app.custom.pbcio import assistant_tools
 from app.custom.pbcio.service import ResearchService
 
 
+def test_catalog_finds_native_codes_and_prioritizes_exact_identity(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "sample", [
+        {"symbol": "ALPHA.US", "native_symbol": "BRK/B", "name": "样本发行人", "market": "US", "asset_type": "stock"},
+        {"symbol": "AAA.US", "native_symbol": "AAA", "name": "提到 BRK/B 的其他公司", "market": "US", "asset_type": "stock"},
+        {"symbol": "BRK/B.EXTRA.US", "name": "另一条匹配", "market": "US", "asset_type": "stock"},
+    ])
+    assert service.catalog(q="brk/b", asset_type="stock", limit=1)["items"][0]["symbol"] == "ALPHA.US"
+
+
 def test_fund_classification_join_keeps_management_and_current_manager(tmp_path):
     service = ResearchService(tmp_path)
     service.store.publish("fund_profiles", "tushare", [
@@ -45,6 +55,72 @@ def test_fund_investment_type_is_a_separate_exact_source_filter(tmp_path, monkey
     monkeypatch.setattr(assistant_tools, "_service", lambda ctx: service)
     answer = assistant_tools.research_catalog({"asset_type": "fund", "market": "CN", "category": "股票型", "invest_type": "增强指数型"}, None)
     assert [row["symbol"] for row in answer["items"]] == ["001001.OF"]
+
+
+def test_explicit_fund_operations_survive_generic_profiles_without_crossing_registration_codes(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "tickflow_free", [{"symbol": "510300.SH", "name": "样本ETF", "asset_type": "fund", "operation_type": "ETF"}])
+    service.store.publish("catalog", "sina", [{"symbol": "161725.SZ", "name": "样本LOF", "asset_type": "fund", "operation_type": "LOF"}])
+    service.store.publish("fund_profiles", "tushare", [
+        {"symbol": "510300.SH", "name": "场内档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型"},
+        {"symbol": "510300.OF", "name": "同码另一档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型"},
+        {"symbol": "161725.SZ", "name": "LOF档案", "date": "2020-01-01", "fund_type": "股票型", "operation_type": "股票型"},
+    ])
+    assert [row["symbol"] for row in service.catalog(asset_type="fund", operation="ETF")["items"]] == ["510300.SH"]
+    assert [row["symbol"] for row in service.catalog(asset_type="fund", operation="LOF")["items"]] == ["161725.SZ"]
+    records = {row["symbol"]: row for row in service.catalog(asset_type="fund")["items"]}
+    assert records["510300.OF"].get("operation_type") is None
+    assert records["510300.SH"]["operation_type_provenance"]["source"] == "tickflow_free"
+    assert service.store.rows("fund_profiles", symbol="510300.SH")[0]["operation_type"] == "股票型"
+
+
+def test_reit_issuer_property_does_not_replace_common_share_form(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "nasdaq", [
+        {"symbol": "ONE.US", "name": "普通股样本", "market": "US", "asset_type": "stock", "type": "common"},
+        {"symbol": "TWO.US", "name": "另一普通股", "market": "US", "asset_type": "stock", "type": "common"},
+    ])
+    service.store.publish("company_profiles", "sec", [{"symbol": "ONE.US", "sic": "6798", "industry": "Real Estate Investment Trusts", "tickers": ["ONE"], "observed_at": "2026-12-04T12:00:00+00:00"}])
+    reits = service.catalog(market="US", asset_type="stock", security_type="reit")
+    assert [row["symbol"] for row in reits["items"]] == ["ONE.US"]
+    assert reits["items"][0]["type"] == "common"
+    assert reits["items"][0]["issuer_type"] == "reit"
+    assert reits["items"][0]["issuer_type_provenance"]["source"] == "sec"
+    assert service.catalog(market="US", asset_type="stock", security_type="common")["total"] == 2
+    assert reits["issuer_classification"]["total"] == 2
+    assert reits["issuer_classification"]["classification_available"] == 1
+    service.store.publish("company_profiles", "sec", [{"symbol": "TWO.US", "industry": "Real Estate Investment Trusts", "tickers": ["DIFFERENT"]}])
+    assert service.catalog(market="US", asset_type="stock", security_type="reit")["total"] == 1
+
+
+def test_limited_directory_probe_preserves_other_members_of_the_same_scope(tmp_path, monkeypatch):
+    from app.data_providers.pbcio.base import FetchResult
+
+    service = ResearchService(tmp_path)
+    scope = {"market": "SSE", "asset_type": "index"}
+    service.store.publish("catalog", "tushare", [{"symbol": "ONE.SH", "asset_type": "index"}, {"symbol": "TWO.SH", "asset_type": "index"}], {"scope": scope})
+    service.configure_source("tushare", {}, True)
+    monkeypatch.setattr("app.data_providers.pbcio.create_provider", lambda *a, **kw: SimpleNamespace(fetch=lambda *a, **kw: FetchResult([{"symbol": "ONE.SH", "asset_type": "index"}], "tushare")))
+    service.collect({"source": "tushare", "dataset": "catalog", "params": {**scope, "symbol": "ONE.SH", "limit": 1}})
+    assert {row["symbol"] for row in service.store.rows("catalog", source="tushare")} == {"ONE.SH", "TWO.SH"}
+
+
+@pytest.mark.parametrize(("category", "status"), [("permission", "failed"), ("network", "queued")])
+def test_empty_failed_batch_is_not_a_no_publication_day(tmp_path, monkeypatch, category, status):
+    from app.data_providers.pbcio.base import FetchResult
+
+    service = ResearchService(tmp_path)
+    service.store.publish("daily", "tushare", [{"symbol": "ONE.SH", "date": "2026-12-03", "close": 10}])
+    service.configure_source("tushare", {}, True)
+    failures = [{"symbol": "ONE.SH", "category": category}, {"symbol": "TWO.SH", "category": category}]
+    monkeypatch.setattr("app.data_providers.pbcio.create_provider", lambda *a, **kw: SimpleNamespace(fetch=lambda *a, **kw: FetchResult([], "tushare", {"partial": True, "failed_symbols": failures})))
+    job = service.submit("tushare", "daily", {"symbols": ["ONE.SH", "TWO.SH"], "date": "2026-12-04"})["job"]
+    result = service.jobs.run_one(job["id"])
+    assert result["status"] == status
+    assert result["error_category"] == category
+    assert result["result"]["metadata"]["failed_symbols"] == failures
+    assert service.store.manifest()["generation"] == 1
+    assert service.store.rows("daily", symbol="ONE.SH")[0]["close"] == 10
 
 
 def test_future_announcements_are_archived_but_not_shown_as_current(tmp_path):

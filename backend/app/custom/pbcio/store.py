@@ -61,6 +61,12 @@ def _row_key(row: dict) -> str:
     return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _snapshot_matches(row: dict, scope: dict) -> bool:
+    values = {**row, "source_reported_status": row.get("source_reported_status", row.get("status")),
+              "fund_market": row.get("fund_market", row.get("source_market"))}
+    return all(key in values and values[key] == value for key, value in scope.items())
+
+
 class ResearchStore:
     def __init__(self, data_dir: Path):
         self.root = Path(data_dir) / "pbcio"
@@ -139,15 +145,22 @@ class ResearchStore:
             grouped[entity].append(row)
         with self._publish_guard():
             manifest = copy.deepcopy(self.manifest())
-            if dataset == "catalog" and (metadata or {}).get("replace_source"):
+            complete = not (metadata or {}).get("partial") and not (metadata or {}).get("incremental")
+            if dataset == "catalog" and (metadata or {}).get("replace_source") and complete:
                 manifest["datasets"].setdefault(dataset, {})[source] = {}
             entries = manifest["datasets"].setdefault(dataset, {}).setdefault(source, {})
             written = 0
             for entity, incoming in grouped.items():
                 existing = entries.get(entity)
-                previous = self._read_object(existing) if existing and not (metadata or {}).get("replace_entities") else []
+                previous = self._read_object(existing) if existing and not ((metadata or {}).get("replace_entities") and complete) else []
+                scopes = list((metadata or {}).get("snapshot_scopes") or [])
+                if "snapshot_scope" in (metadata or {}):
+                    scopes.append(metadata["snapshot_scope"])
+                if complete and dataset in {"fund_profiles", "fund_managers", "fund_holdings"} and scopes:
+                    previous = [row for row in previous if not any(_snapshot_matches(row, scope) for scope in scopes)]
                 if dataset in {"catalog", "issuer_reference"}:
-                    merged = {row["symbol"]: row for row in incoming}
+                    merged = {row["symbol"]: row for row in previous} if not complete else {}
+                    merged.update({row["symbol"]: row for row in incoming})
                 elif dataset in {"fund_profiles", "fund_classifications"}:
                     merged = {row["symbol"]: row for row in previous}
                     merged.update({row["symbol"]: row for row in incoming})

@@ -182,6 +182,8 @@ class ResearchJobs:
             job.update(status="failed", error=message, error_type=type(exc).__name__)
             if isinstance(exc, SourceError):
                 job["error_category"] = exc.category
+                if exc.details:
+                    job["result"] = {"source": job["request"].get("source"), "dataset": job["request"].get("dataset"), "metadata": exc.details}
                 if exc.category in {"network", "timeout", "rate_limit", "http", "upstream", "transport"} and job["attempts"] < 3:
                     delay = max(30 * 2 ** (job["attempts"] - 1), min(float(exc.retry_after or 0), 3600))
                     job.update(status="queued", retry_at=(datetime.now(UTC) + timedelta(seconds=delay)).isoformat())

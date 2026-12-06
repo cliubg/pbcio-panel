@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from .base import FetchResult, ResearchProvider, SourceError, iso_date, numeric, resolve_secret
+from .base import (
+    FetchResult,
+    ResearchProvider,
+    SourceError,
+    fund_operation_type,
+    iso_date,
+    numeric,
+    resolve_secret,
+)
 
 
 def _request_params(params: dict[str, Any]) -> dict[str, Any]:
@@ -34,6 +42,8 @@ def normalize_fund(row: dict[str, Any], *, as_of: str | None = None) -> dict[str
     code = str(row.get("ts_code") or "")
     cutoff = as_of or date.today().isoformat()
     inception = iso_date(row.get("found_date"))
+    reported_type = row.get("source_reported_type", row.get("type"))
+    operation = fund_operation_type(reported_type)
     return {
         **row,
         "symbol": code,
@@ -45,8 +55,9 @@ def normalize_fund(row: dict[str, Any], *, as_of: str | None = None) -> dict[str
         "currency_basis": "source_field" if row.get("currency") else "not_reported",
         "type": row.get("fund_type"),
         "manager_company": row.get("management"),
-        "operation_type": row.get("type"),
-        "operation_type_basis": "Tushare fund_basic type field",
+        "source_reported_type": reported_type,
+        "operation_type": operation,
+        "operation_type_basis": "Tushare fund_basic type field" if operation else None,
         "investment_type": row.get("invest_type"),
         "investment_channel": "QDII" if row.get("fund_type") == "QDII" else None,
         "investment_channel_basis": "Tushare fund_type field" if row.get("fund_type") == "QDII" else None,
@@ -58,6 +69,19 @@ def normalize_fund(row: dict[str, Any], *, as_of: str | None = None) -> dict[str
         "temporal_status": "future_inception_unverified" if inception and inception > cutoff else "effective_or_historical",
         "temporal_as_of": cutoff, "source_reported_status": row.get("status"),
     }
+
+
+def _fund_snapshot(params: dict[str, Any], markets: list[str] | None = None) -> dict:
+    if any(params.get(key) is not None for key in ("limit", "offset")) or any(params.get(key) for key in ("symbols", "name", "q", "date", "start_date", "end_date", "ann_date", "as_of")):
+        return {}
+    if params.get("symbol"):
+        return {"snapshot_scope": {"symbol": str(params["symbol"])}}
+    scope = {}
+    if markets is not None:
+        scope["source_reported_status"] = str(params.get("status") or "L")
+        if len(markets) == 1:
+            scope["fund_market"] = markets[0]
+    return {"snapshot_scope": scope}
 
 
 def normalize_daily(
@@ -186,6 +210,7 @@ class TushareProvider(ResearchProvider):
                 rows.extend(normalize_fund(row, as_of=params.get("as_of")) for row in raw)
             return self.result(
                 rows, count_basis="fund_share_classes",
+                **_fund_snapshot(params, markets),
                 future_record_count=sum(row["temporal_status"] == "future_inception_unverified" for row in rows),
                 source_max_date=max((row["date"] for row in rows if row.get("date")), default=None),
                 observed_until=max((row["date"] for row in rows
@@ -233,6 +258,7 @@ class TushareProvider(ResearchProvider):
             return self.result(
                 rows,
                 future_announcement_count=sum(row["temporal_status"] == "future_announcement_unverified" for row in rows),
+                **_fund_snapshot(params),
                 future_appointment_count=sum(row["temporal_status"] == "announced_future_appointment" for row in rows),
                 source_max_date=max((row["date"] for row in rows if row.get("date")), default=None),
                 observed_until=max((row["date"] for row in rows
@@ -282,6 +308,9 @@ class TushareProvider(ResearchProvider):
                 rows = rows[offset:offset + limit if limit is not None else None]
             return self.result(rows, dividend_unit_basis="Tushare fund_div div_cash is yuan per fund share, not per ten shares")
         if dataset == "fund_holdings":
+            period = params.get("period_end") or params.get("period")
+            if period:
+                values["period"] = str(period).replace("-", "")
             raw = self.call("fund_portfolio", values, limit=limit, offset=offset)
             return self.result([{
                 **row, "symbol": row.get("ts_code"), "holding_symbol": row.get("symbol"),

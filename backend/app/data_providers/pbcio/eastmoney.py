@@ -85,6 +85,7 @@ class EastmoneyProvider(ResearchProvider):
         return self.result(
             rows, holdings_scope="published_top_equity_holdings",
             source_url=url, publication_date_available=False,
+            **({"snapshot_scopes": [{"symbol": symbol, "period_end": value} for value in sorted({row["period_end"] for row in rows if row.get("period_end")})]} if not params.get("limit") and not params.get("offset") else {}),
         )
 
     def _filings(self, params: dict[str, Any]) -> FetchResult:

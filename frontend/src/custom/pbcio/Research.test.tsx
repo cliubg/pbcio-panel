@@ -78,6 +78,43 @@ it('keeps the source investment type independent from the fund category in queri
   expect(getResearchContext()?.filters?.invest_type).toBe('被动指数型')
 })
 
+it('uses the explicit catalog operation in a legacy fund profile', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: '510300.SH', name: '样本ETF', market: 'CN', asset_type: 'fund', category: '指数型-股票', operation_type: 'ETF' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: '510300.SH', dataset, source: 'tushare', rows: dataset === 'fund_profiles' ? [{ symbol: '510300.SH', name: '样本ETF', operation_type: '股票型' }] : [], summary: {}, generation: 1 }))
+  await mount(<Funds />, '/research/funds?symbol=510300.SH')
+  const terms = [...host.querySelectorAll('dt')]
+  const operation = terms.find(term => term.textContent === '运作类型')!
+  expect(operation.nextElementSibling?.textContent).toBe('ETF')
+})
+
+it.each([
+  ['profile', 'fund_profiles', 'tushare', {}],
+  ['managers', 'fund_managers', 'tushare', {}],
+  ['assets', 'fund_assets', 'eastmoney', {}],
+  ['holdings', 'fund_holdings', 'eastmoney', { period_end: '2026-03-31' }],
+  ['nav', 'fund_nav', 'tushare', { start_date: '2026-01-01', end_date: '2026-06-30' }],
+  ['dividends', 'fund_dividends', 'tushare', { start_date: '2026-01-01', end_date: '2026-06-30' }],
+  ['filings', 'fund_filings', 'eastmoney', { start_date: '2026-01-01', end_date: '2026-06-30', category: 'manager' }],
+] as const)('refreshes fund %s with its actual snapshot or observation scope', async (view, dataset, source, scope) => {
+  vi.mocked(api.pbcioObservations).mockImplementation(async requested => ({ symbol: '000001.OF', dataset: requested,
+    source: ['fund_holdings', 'fund_assets', 'fund_filings'].includes(requested) ? 'eastmoney' : 'tushare',
+    generation: 1, summary: {}, rows: requested === 'fund_holdings' ? [{ symbol: '000001.OF', period_end: '2026-03-31' }] : [],
+  }))
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job: null } as unknown as Awaited<ReturnType<typeof api.pbcioSync>>)
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '样本', reason: '样本无净值' })
+  await mount(<Funds />, `/research/funds?symbol=000001.OF&view=${view}&start=2026-01-01&end=2026-06-30&report_period=2026-03-31`)
+  const refresh = [...host.querySelectorAll('button')].find(button => button.textContent === '同步当前资料')!
+  await act(async () => refresh.click())
+  expect(sync).toHaveBeenCalledExactlyOnceWith(source, dataset, { symbol: '000001.OF', ...scope }, 0)
+})
+
+it('shows the separate REIT issuer property and its classification coverage', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: 'ONE.US', name: '样本公司', market: 'US', asset_type: 'stock', type: 'common', issuer_type: 'reit' }], total: 1, issuer_classification: { total: 2, profiles_available: 1, classification_available: 1, sec_reits: 1, name_reit_labels: 0 } })
+  await mount(<Stocks />, '/research/stocks?tab=stock&market=US&security_type=reit')
+  expect(host.textContent).toContain('普通股 · REIT')
+  expect(host.textContent).toContain('SEC行业属性已取得 1 / 2')
+})
+
 it('resolves the legacy policy-bond code and keeps spread benchmarks in the same compiler', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
     { symbol: 'CFETS_CDB.CN', name: 'CFETS 国开债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },
@@ -173,7 +210,7 @@ it('submits a real holdings sync action for the selected fund', async () => {
   await mount(<Funds />, '/research/funds?symbol=000001.OF&view=holdings&start=2026-01-01&end=2026-12-04')
   const button = [...host.querySelectorAll('button')].find(item => item.textContent === '同步当前资料')!
   await act(async () => button.click())
-  expect(api.pbcioSync).toHaveBeenCalledWith('eastmoney', 'fund_holdings', { symbol: '000001.OF', start_date: '2026-01-01', end_date: '2026-12-04' }, 0)
+  expect(api.pbcioSync).toHaveBeenCalledWith('eastmoney', 'fund_holdings', { symbol: '000001.OF' }, 0)
   expect(getResearchContext()).toMatchObject({ symbol: '000001.OF', dataset: 'fund_holdings' })
 })
 

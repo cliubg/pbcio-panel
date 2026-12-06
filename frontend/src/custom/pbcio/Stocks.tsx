@@ -11,7 +11,7 @@ import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { PriceReminderForm } from './Reminders'
 import {
-  AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader,
+  AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
   Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, signedNumber, usePageContext, useSelection,
 } from './ui'
 
@@ -206,6 +206,7 @@ export function Stocks() {
   const selectedQuery = { q: symbol, limit: 20 }
   const selected = useQuery({ queryKey: QK.pbcioCatalog(selectedQuery), queryFn: () => api.pbcioCatalog(selectedQuery), enabled: !!symbol })
   const entity = selected.data?.items.find(row => row.symbol === symbol)
+  const issuerCoverage = directory.data?.issuer_classification
   const quoteParams = { symbol, limit: 2 }
   const latestQuote = useQuery({ queryKey: QK.pbcioObservations('daily', quoteParams), queryFn: () => api.pbcioObservations('daily', quoteParams), enabled: !!symbol, refetchInterval: 60000 })
   const quote = latestQuote.data?.rows.at(-1)
@@ -243,10 +244,11 @@ export function Stocks() {
           {tab === 'index' && <Button onClick={() => update({ tab: 'basis', symbol: '' })}>股指期货基差</Button>}
           {tab === 'stock' && market === 'CN' && <a className="text-sm text-accent underline" href="/financials">在用财报列表与批量同步 ↗</a>}
         </div>
+        {market === 'US' && tab === 'stock' && issuerCoverage && <p className="text-xs text-secondary">SEC行业属性已取得 {issuerCoverage.classification_available} / {issuerCoverage.total}；REIT筛选结合明确证券名称与SEC行业属性，普通股形式与REIT属性可重叠。</p>}
         <CatalogLayout selected={symbol} focusDetail={params.get('view') === 'financial'} onClear={() => update({ symbol: '', view: '', period: '', period_start: '', currency: '', accession: '' })} catalog={<section className="min-w-0 space-y-3">
             <div className="text-sm text-secondary">目录 {directory.data?.total ?? 0} 项 · 第 {offset / 40 + 1} 页</div>
             <Notice error={directory.error} loading={directory.isLoading} empty={!directory.isLoading && !directory.data?.items.length ? '当前筛选没有匹配标的，可调整市场、分类或关键词。' : undefined} />
-            {symbol ? <CatalogEntries rows={directory.data?.items ?? []} symbol={symbol} onSelect={select} /> : <div className="pbcio-directory-full"><Records rows={directory.data?.items ?? []} columns={tab === 'index' || tab === 'sector' ? [['name', '名称'], ['symbol', '原代码'], ['compiler', '编制方'], ['category', '分类'], ['day_change_pct', '较上次值（%）'], ['latest_date', '有效日期']] : [['name', '名称'], ['symbol', '代码'], ['type', '类型']]} onSelect={select} /></div>}
+            {symbol ? <CatalogEntries rows={directory.data?.items ?? []} symbol={symbol} onSelect={select} /> : <div className="pbcio-directory-full"><Records rows={directory.data?.items ?? []} renderers={{ type: securityTypeLabel }} columns={tab === 'index' || tab === 'sector' ? [['name', '名称'], ['symbol', '原代码'], ['compiler', '编制方'], ['category', '分类'], ['day_change_pct', '较上次值（%）'], ['latest_date', '有效日期']] : [['name', '名称'], ['symbol', '代码'], ['type', '类型']]} onSelect={select} /></div>}
             <div className="flex gap-2"><Button disabled={!offset} onClick={() => update({ offset: String(Math.max(0, offset - 40)) })}>上一页</Button><Button disabled={offset + 40 >= (directory.data?.total ?? 0)} onClick={() => update({ offset: String(offset + 40) })}>下一页</Button></div>
           </section>}>
           <section className="min-w-0 space-y-4">
