@@ -17,10 +17,18 @@ DATA_LABELS = {
 
 SOURCE_TITLES = {
     'nasdaq': 'Nasdaq', 'sec': 'SEC', 'tushare': 'Tushare', 'alpaca': 'Alpaca',
-    'yahoo': 'Yahoo', 'fred': 'FRED', 'treasury': '美国财政部', 'chinabond': '中债',
+    'yahoo': 'Yahoo', 'fred': 'FRED', 'fed_h10': '美联储 H.10', 'eia': '美国能源信息署', 'treasury': '美国财政部', 'chinabond': '中债',
     'chinamoney': '中国货币网', 'choice': 'Choice', 'eastmoney': '东方财富公开数据',
     'shenwan': '申万宏源', 'hsi': '恒生指数', 'tickflow_free': 'TickFlow 美股及港股',
     'ifind': '同花顺 iFinD', 'csi': '中证指数', 'sina': '新浪财经',
+}
+
+SOURCE_TERMS = {
+    'tushare': ('个人服务协议限非商业用途。机构使用需核对自己的合同和数据范围。', 'https://tushare.pro/document/1?doc_id=405'),
+    'fred': ('通用服务条款涵盖个人非商业用途，各序列还可能有单独规定。', 'https://fred.stlouisfed.org/legal/terms/'),
+    'fed_h10': ('使用时请注明数据由美联储理事会发布。', 'https://www.federalreserve.gov/disclaimer.htm'),
+    'eia': ('使用时请注明数据由美国能源信息署发布。', 'https://www.eia.gov/about/copyrights_reuse.php'),
+    'sec': ('公开披露接口有访问频率和联系标识要求。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
 }
 
 
@@ -40,7 +48,9 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['daily'] = '美股日线'
             elif name in {'hsi', 'shenwan'}:
                 labels['daily'] = '指数日线'
+            terms = SOURCE_TERMS.get(name)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
+                           **({'usage_note': terms[0], 'terms_url': terms[1]} if terms else {}),
                            'dataset_labels': labels, 'routes': state['routes'],
                            'update_plans': [plan for plan in state['schedules'] if plan.get('request', {}).get('source') == name]})
         return tuple(output)

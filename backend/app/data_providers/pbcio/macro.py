@@ -298,6 +298,38 @@ def parse_h10_cny_history(content: str) -> tuple[str, dict[str, float]]:
     return release_date.isoformat(), history
 
 
+class FederalReserveH10Provider(ResearchProvider):
+    name = "fed_h10"
+    datasets = ("catalog", "series")
+    minimum_interval = 1.0
+
+    def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
+        params = params or {}
+        symbol = str(params.get("symbol") or "DEXCHUS")
+        identifier = params.get("series_id") or symbol
+        if symbol != "DEXCHUS" or identifier not in (symbol, H10_CNY_BOARD_ID):
+            raise SourceError(self.name, "identity", "当前只登记了纽约中午的人民币汇率序列 DEXCHUS")
+        name, unit, frequency, currency = FRED_SERIES[symbol]
+        definition = {
+            "symbol": symbol, "native_symbol": H10_CNY_BOARD_ID, "name": name,
+            "unit": unit, "frequency": frequency, "currency": currency, "market": "US",
+            "asset_type": "series", "source_url": H10_CNY_URL,
+            "publication_source": "Federal Reserve Board H.10", "board_series_id": H10_CNY_BOARD_ID,
+        }
+        if dataset == "catalog":
+            return self.result([definition])
+        if dataset != "series":
+            raise SourceError(self.name, "unsupported", "该接口提供人民币汇率目录和日序列")
+        end = date.fromisoformat(str(params.get("end_date") or params.get("date") or date.today()))
+        start = date.fromisoformat(str(params.get("start_date") or params.get("date") or (end - timedelta(days=min(366, end.toordinal() - 1)))))
+        if end < start:
+            raise SourceError(self.name, "input", "人民币汇率历史的起止日期无效")
+        release, history = parse_h10_cny_history(self.request("GET", H10_CNY_URL).text)
+        rows = [{**definition, "date": stamp, "value": value, "source_release_date": release}
+                for stamp, value in sorted(history.items()) if start.isoformat() <= stamp <= end.isoformat()]
+        return self.result(rows, source_release_date=release, board_series_id=H10_CNY_BOARD_ID)
+
+
 CHINABOND_CURVES = {
     "中债国债收益率曲线": ("CGB.CN", "国债", None),
     "中债商业银行普通债收益率曲线(AAA)": ("BANK_AAA.CN", "商业银行普通债", "AAA"),

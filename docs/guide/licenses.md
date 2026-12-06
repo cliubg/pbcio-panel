@@ -18,4 +18,6 @@
 
 公开页面可访问、API Key 可用和有权在银行工作中使用，是不同条件。按供应商及数据集核对用途、调用额度、历史留存、衍生使用和分享或再分发范围。使用免费来源时也核对其条款。
 
+Tushare 的个人服务协议及 FRED 的通用服务条款均有限定个人非商业用途的规定。其连接和取数回执不能作为机构使用依据；如已有机构合同，核对它覆盖的数据和用途。部分政府原始数据可直接从发布方读取。见 [Tushare 服务协议](https://tushare.pro/document/1?doc_id=405)、[FRED 条款](https://fred.stlouisfed.org/legal/terms/)、[美联储数据使用说明](https://www.federalreserve.gov/disclaimer.htm)及 [EIA 数据复用说明](https://www.eia.gov/about/copyrights_reuse.php)。
+
 研究页面保留数据的来源和口径；项目仓库与公开站点只使用通用说明、合成或经审查可公开的示例。个人凭据、私有策略源码、模型、真实持仓和工作输出留在本机。

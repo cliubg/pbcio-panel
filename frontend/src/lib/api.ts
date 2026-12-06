@@ -2179,6 +2179,8 @@ export interface ManagedDataSourceItem extends DataSourceItem {
   catalog_id: string
   extension_id: string
   description?: string
+  usage_note?: string
+  terms_url?: string
   dataset_labels?: Record<string, string>
   enabled: boolean
   configured: boolean

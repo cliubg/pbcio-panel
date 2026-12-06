@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import logging
 import re
+from urllib.parse import urlsplit
 
 from app.extensions import BACKEND_EXTENSION_API_VERSION, DataSourceCatalogContext
 
 logger = logging.getLogger(__name__)
 _NAME = re.compile(r'^[a-z0-9]+(?:[._-][a-z0-9]+)*$')
-_FIELDS = {'name', 'display_name', 'description', 'datasets', 'dataset_labels', 'enabled', 'configured',
+_FIELDS = {'name', 'display_name', 'description', 'usage_note', 'terms_url', 'datasets', 'dataset_labels', 'enabled', 'configured',
            'config_fields', 'config', 'credential_storage', 'connection_test', 'health', 'coverage', 'issues', 'update_plans', 'routes'}
 
 
@@ -25,6 +26,17 @@ def list_managed_sources(registry, context: DataSourceCatalogContext) -> tuple[l
                     raise ValueError('invalid or duplicate source name')
                 seen.add(name)
                 item = {key: value for key, value in original.items() if key in _FIELDS}
+                if 'usage_note' in item and (not isinstance(item['usage_note'], str) or len(item['usage_note']) > 1000):
+                    item.pop('usage_note')
+                terms_url = item.get('terms_url')
+                if terms_url is not None:
+                    try:
+                        parsed = urlsplit(terms_url) if isinstance(terms_url, str) and len(terms_url) <= 2048 else None
+                        valid = parsed and parsed.scheme == 'https' and parsed.hostname and not (parsed.username or parsed.password)
+                    except ValueError:
+                        valid = False
+                    if not valid:
+                        item.pop('terms_url', None)
                 fields = [dict(field) for field in item.get('config_fields', [])]
                 config = dict(item.get('config') or {})
                 private = {'api_key', 'api_secret', 'token', 'secret', 'secret_key', 'password', 'authorization'}

@@ -15,9 +15,10 @@ from .chinamoney import ChinamoneyProvider
 from .choice import ChoiceProvider
 from .csi import CsiProvider
 from .eastmoney import EastmoneyProvider
+from .eia import EiaSpotProvider
 from .hsi import HsiProvider
 from .ifind import IfindProvider
-from .macro import TREASURY_CURVE_SYMBOL, ChinabondProvider, FredProvider, TreasuryProvider
+from .macro import TREASURY_CURVE_SYMBOL, ChinabondProvider, FederalReserveH10Provider, FredProvider, TreasuryProvider
 from .market import AlpacaProvider, YahooProvider
 from .nasdaq import NasdaqProvider
 from .sec import SecProvider
@@ -42,6 +43,8 @@ def probe_request(name: str) -> dict[str, Any]:
         'alpaca': ('daily', {'symbol': 'AAPL.US', **window}),
         'yahoo': ('daily', {'symbol': 'AAPL.US', **window}),
         'fred': ('series', {'symbol': 'DGS10', **window}),
+        'fed_h10': ('series', {'symbol': 'DEXCHUS', **window}),
+        'eia': ('series', {'symbol': 'DCOILWTICO', **window}),
         'treasury': ('yield_curve', {'symbol': TREASURY_CURVE_SYMBOL, **window}),
         'chinabond': ('yield_curve', {'symbol': 'CGB.CN', **window}),
         'chinamoney': ('yield_curve', {'symbol': 'CFETS_CGB.CN', **window}),
@@ -61,7 +64,8 @@ def probe_request(name: str) -> dict[str, Any]:
 _PROVIDERS: dict[str, type[ResearchProvider]] = {
     provider.name: provider for provider in (
         NasdaqProvider, SecProvider, TushareProvider, AlpacaProvider,
-        YahooProvider, FredProvider, TreasuryProvider, ChinabondProvider,
+        YahooProvider, FredProvider, FederalReserveH10Provider, TreasuryProvider, ChinabondProvider,
+        EiaSpotProvider,
         ChinamoneyProvider, ChoiceProvider, EastmoneyProvider, ShenwanProvider, HsiProvider,
         TickflowFreeProvider,
         IfindProvider,
@@ -141,6 +145,14 @@ def provider_specs() -> list[dict[str, Any]]:
                 _field("api_key_keychain_service", "API Key 钥匙串服务"),
                 _field("api_key_keychain_account", "API Key 钥匙串账户"),
             ],
+        ),
+        "fed_h10": (
+            "美联储 H.10", "美联储理事会直接发布的纽约中午美元兑人民币汇率，无需 API Key",
+            [],
+        ),
+        "eia": (
+            "美国能源信息署", "EIA 原始发布的 WTI 库欣和 Brent 欧洲日度现货，无需 API Key",
+            [],
         ),
         "treasury": (
             "美国财政部", "官方每日国债平价收益率曲线，按年月查询历史",

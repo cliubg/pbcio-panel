@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app.data_providers.pbcio.base import SourceError
-from app.data_providers.pbcio.macro import FredProvider
+from app.data_providers.pbcio.macro import FederalReserveH10Provider, FredProvider
 
 
 def _transport(cny_for_7jan='6.7150'):
@@ -48,3 +48,12 @@ def test_h10_conflict_never_overwrites_a_fred_observation():
         provider = FredProvider({'api_key': 'test', 'official_h10_gap_fill': True, 'min_interval': 0}, client=client)
         with pytest.raises(SourceError, match='重叠日期'):
             provider.fetch('series', {'symbol': 'DEXCHUS', 'start_date': '2026-01-06', 'end_date': '2026-01-09'})
+
+
+def test_board_series_uses_the_original_h10_without_fred_credentials():
+    with httpx.Client(transport=_transport()) as client:
+        result = FederalReserveH10Provider(client=client).fetch('series', {
+            'symbol': 'DEXCHUS', 'start_date': '2026-01-07', 'end_date': '2026-01-09',
+        })
+    assert [row['date'] for row in result.rows] == ['2026-01-07', '2026-01-09']
+    assert all(row['board_series_id'] == 'RXI_N.B.CH' and row['unit'] == 'CNY/USD' for row in result.rows)

@@ -25,8 +25,10 @@ def test_original_source_list_includes_registered_sources_and_redacts_credential
         def list_sources(self, context):
             contexts.append(context)
             return ({'name': 'funds', 'display_name': '基金数据', 'datasets': ['fund_nav'],
+                     'usage_note': '查看已签订的数据协议。', 'terms_url': 'https://example.test/usage',
                      'config_fields': [{'name': 'token', 'secret': True, 'default': 'synthetic-default-secret'}],
-                     'config': {'token': 'synthetic-secret'}, 'credential_refs': {'token': 'private-reference'}},)
+                     'config': {'token': 'synthetic-secret'}, 'credential_refs': {'token': 'private-reference'}},
+                    {'name': 'alternate', 'display_name': '其他来源', 'terms_url': 'https://user:private-link@example.test'})
 
     app = FastAPI()
     app.state.extension_registry = SimpleNamespace(data_source_catalogs=lambda: (
@@ -43,6 +45,10 @@ def test_original_source_list_includes_registered_sources_and_redacts_credential
     assert source['source_name'] == 'funds'
     assert source['extension_id'] == 'sample.extension'
     assert source['config']['token'] == '********'
+    assert source['usage_note'] == '查看已签订的数据协议。'
+    assert source['terms_url'] == 'https://example.test/usage'
+    assert 'terms_url' not in body['managed'][1]
+    assert 'private-link' not in response.text
     assert 'credential_refs' not in source
     assert 'synthetic-secret' not in response.text
     assert 'synthetic-default-secret' not in response.text
@@ -120,8 +126,15 @@ def test_pbcio_sources_are_registered_in_the_host_catalog(tmp_path):
     registry.freeze()
     sources, errors = list_managed_sources(registry, source_catalog_context(tmp_path))
     assert not errors
-    assert len(sources) == 17
-    tushare = next(row for row in sources if row['source_name'] == 'tushare')
+    cards = {row['source_name']: row for row in sources}
+    assert set(cards) == {
+        'nasdaq', 'sec', 'tushare', 'alpaca', 'yahoo', 'fred', 'treasury', 'chinabond',
+        'chinamoney', 'choice', 'eastmoney', 'shenwan', 'hsi', 'tickflow_free', 'ifind',
+        'csi', 'sina', 'fed_h10', 'eia',
+    }
+    assert 'series' in cards['fed_h10']['datasets'] and cards['fed_h10']['terms_url'].startswith('https://www.federalreserve.gov/')
+    assert 'series' in cards['eia']['datasets'] and cards['eia']['terms_url'].startswith('https://www.eia.gov/')
+    tushare = cards['tushare']
     assert tushare['name'] == 'pbcio.research:tushare'
     assert tushare['dataset_labels']['fund_nav'] == '基金净值'
     assert tushare['dataset_labels']['fund_assets'] == '基金份额'

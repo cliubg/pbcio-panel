@@ -37,6 +37,9 @@ export function SourceDetail({ source, refresh }: { source: ManagedDataSourceIte
   </label>
   return <section className="space-y-5 rounded-card border border-border bg-surface p-5" aria-label={source.display_name + '设置'}>
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-medium">{source.display_name}</h2><p className="mt-2 text-sm text-secondary">{source.description}</p></div><Button onClick={() => setShowUsage(true)}>套用</Button></div>
+    {source.usage_note && <p className="text-xs leading-relaxed text-secondary">{source.usage_note}
+      {source.terms_url && <a className="ml-2 text-accent underline" href={source.terms_url} target="_blank" rel="noreferrer">查看官方使用说明</a>}
+    </p>}
     <section className="space-y-3"><h3 className="text-sm font-medium">连接设置</h3>
       <div className="pbcio-form-grid">{source.config_fields.filter(field => PRIMARY.has(field.name)).map(renderField)}</div>
       {!source.config_fields.some(field => PRIMARY.has(field.name)) && <p className="text-sm text-secondary">无需填写密钥，可直接测试连接和同步数据。</p>}
