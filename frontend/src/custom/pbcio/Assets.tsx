@@ -75,7 +75,7 @@ export function Assets() {
     <ResearchHeader title={title} path={'资产研究 / ' + title} context={{
       domain: '资产研究', asset_type: kind, symbol: tab === 'spread' ? credit : symbol, start_date: start, end_date: end,
       symbols: compareSymbols, dataset: kind === 'bonds' ? 'yield_curve' : 'series', filters: { tab, term_years: term, curve_date: curveDate, benchmark_symbol: spreadParams.benchmark_symbol, benchmark_term_years: baseTerm, spread_kind: spreadKind, source: String((tab === 'spread' ? spread.data?.rows.at(-1)?.source : latestObservation?.source) || '') },
-      generation: observations.data?.generation,
+      generation: tab === 'spread' ? spread.data?.generation : observations.data?.generation,
     }} />
     <div className="pbcio-body space-y-5">
       {kind === 'bonds' && <Tabs value={tab} choices={[['curve', '利率曲线'], ['spread', '信用利差'], ['bond', '个券查询']]} onChange={value => update({ tab: value })} />}
@@ -99,9 +99,9 @@ export function Assets() {
         </div>
         {spreadKind !== 'term' && !benchmarkCompatible && <div className="flex flex-wrap items-center gap-3 text-sm text-secondary"><span>当前两端口径不兼容，请选择同编制方、同币种的基准。</span><Button onClick={() => update({ benchmark: spreadKind === 'rating' ? benchmarks.find(([id]) => id !== credit)?.[0] || credit : defaultBenchmark })}>使用同源基准</Button></div>}
         <WindowSummary summary={spread.data?.summary} unit="bp" />
-        <Notice error={spread.error} loading={spread.isLoading} empty={!spread.isLoading && !spread.data?.rows.length ? '当前曲线、基准和期限尚无共同的已发布数据。' : undefined} />
+        <Notice error={spread.error} loading={spread.isLoading} empty={!spread.isLoading && !spread.data?.rows.length ? spread.data?.reason || '当前曲线、基准和期限尚无共同的已发布数据。' : undefined} />
         <LineChart rows={spread.data?.rows ?? []} scope={credit + benchmark + term} unit="利差（bp）" />
-        <Records rows={(spread.data?.rows ?? []).slice(-30).reverse().map(row => ({ ...row, credit_pct: typeof row.credit_yield === 'number' ? (row.credit_yield * 100).toFixed(4) + '%' : '—', benchmark_pct: typeof row.benchmark_yield === 'number' ? (row.benchmark_yield * 100).toFixed(4) + '%' : '—' }))} columns={[['date', '日期'], ['value', '利差（bp）'], ['credit_pct', '信用收益率'], ['benchmark_pct', '基准收益率'], ['source', '来源']]} />
+        <Records rows={(spread.data?.rows ?? []).slice(-30).reverse().map(row => ({ ...row, credit_pct: typeof row.credit_yield === 'number' ? (row.credit_yield * 100).toFixed(4) + '%' : '—', benchmark_pct: typeof row.benchmark_yield === 'number' ? (row.benchmark_yield * 100).toFixed(4) + '%' : '—' }))} columns={[['date', '日期'], ['value', '利差（bp）'], ['credit_pct', '研究收益率'], ['benchmark_pct', '基准收益率'], ['curve_provider', '编制方']]} />
       </> : kind === 'bonds' && tab === 'bond' ? <BondSearch /> : <>
         <div className="pbcio-controls"><label>研究序列 <select className={inputClass} value={symbol} onChange={event => update({ symbol: event.target.value, date: '' })}>
           {(kind === 'bonds' ? curves : kind === 'fx' ? FX : COMMODITIES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}

@@ -106,7 +106,7 @@ def provider_specs() -> list[dict[str, Any]]:
         "sec": (
             "SEC EDGAR", "美国上市公司申报目录及 US GAAP、IFRS 已披露财务字段",
             [
-                _field("user_agent", "SEC 联系信息 User-Agent", default="PBCIO research data client"),
+                _field("user_agent", "应用名与联系邮箱（SEC 请求标识）", default="PBCIO research data client"),
                 _field("allow_identifier_mirror", "主目录不可用时使用候选映射并向 SEC 核验", default=True),
                 _field("issuer_pdf_fallback", "可选低频补充：核验台积电 FY2025 官网同份 20-F PDF", default=False),
                 _field("cik_map", "已核实的发行人代码映射", default={}),

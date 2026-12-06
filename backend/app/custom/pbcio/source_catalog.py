@@ -28,7 +28,7 @@ SOURCE_TERMS = {
     'fred': ('通用服务条款涵盖个人非商业用途，各序列还可能有单独规定。', 'https://fred.stlouisfed.org/legal/terms/'),
     'fed_h10': ('使用时请注明数据由美联储理事会发布。', 'https://www.federalreserve.gov/disclaimer.htm'),
     'eia': ('使用时请注明数据由美国能源信息署发布。', 'https://www.eia.gov/about/copyrights_reuse.php'),
-    'sec': ('公开披露接口有访问频率和联系标识要求。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
+    'sec': ('按 SEC 的访问说明填写应用名和项目联系邮箱。该字段随取数请求发送给 SEC。接口拒绝访问时，可在任务中查看失败环节。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
 }
 SOURCE_SERIES = {
     'fed_h10': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}],

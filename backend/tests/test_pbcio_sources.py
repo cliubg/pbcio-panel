@@ -121,6 +121,23 @@ def test_sec_archived_locator_is_reused_and_revalidated_before_discovery(ticker,
     assert sum(path.endswith("company_tickers_exchange.json") for path in paths) == catalog_calls
 
 
+def test_sec_batch_stops_at_the_first_rate_limit_and_preserves_the_retry_delay():
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        return httpx.Response(429, headers={'Retry-After': '90'})
+
+    source = create_provider('sec', {'min_interval': 0, 'retries': 0, 'cik_hints': {'ONE': '1', 'TWO': '2'}}, client=client(handler))
+    with pytest.raises(SourceError) as error:
+        source.fetch('financials', {'symbols': ['ONE.US', 'TWO.US']})
+    assert error.value.category == 'rate_limit'
+    assert error.value.retry_after == 90
+    assert error.value.details['failed_symbols'] == [{'symbol': 'ONE.US', 'category': 'rate_limit', 'access_stage': '发行人档案'}]
+    assert error.value.details['deferred_symbols'] == ['TWO.US']
+    assert paths == ['/submissions/CIK0000000001.json']
+
+
 def test_csi_snapshot_date_is_not_individual_constituent_effective_date():
     rows = [{
         "日期Date": "20261204", "指数代码 Index Code": "000300", "指数名称 Index Name": "沪深300",

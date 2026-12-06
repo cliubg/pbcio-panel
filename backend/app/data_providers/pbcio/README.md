@@ -24,6 +24,7 @@ result = source.fetch("daily", {
 - 宏观和曲线字段为 `value/unit/frequency`。曲线再带 `term_years/curve_provider/rating/yield_type`。百分数收益率只在明确标注的源边界除以 100，标准曲线 `unit=ratio`。
 - 每行 `source` 与 `source_url` 保留来源。财报、曲线、多次公告等使用 `record_id` 区分报告期、备案、期限、修订，不只按日期去重。
 - `FetchResult.metadata` 可含 `earliest_date/observed_until/coverage_count/failed_symbols/partial/symbol_metadata`。空结果不证明指定窗口完整。原始最新日与请求结束日不同必须保留。
+- `FetchResult.entity_metadata` 记录发布标的各自的观察范围与来源回执。SEC 批次用它保留所属发行人的三表覆盖和原披露链接。同一批次的失败清单仍在任务回执查询。
 - `SourceError.category` 区分网络、限流、缺权、额度、日期、单位、身份、分页等错误。异常不回显认证头、响应正文或含密钥 URL。HTTPX 日志最低为 WARNING，避免 INFO URL 泄漏。
 - Yahoo、Alpaca、恒生、TickFlow 日线最多每批 25 个代码。各标的失败分别记录，成功结果保留。分页、请求超时、重试和各源最小请求间隔均有界。应用仍需协调跨进程、跨来源账户的总额度。
 
@@ -32,7 +33,7 @@ result = source.fetch("daily", {
 | provider | 数据集 | 核心边界 |
 |---|---|---|
 | nasdaq | catalog, trading_status, daily | 官方挂牌目录、当前停牌RSS及网站历史报价。日线起止日期须 ISO，最多每批25证券、每证券5000条，核对响应代码及总行数。股票历史复权口径未明时标 source_adjustment_basis_unverified。目录剔除已证实非普通证券，未定型继续保留报告。 |
-| sec | catalog, company_profiles, financials, filings | EDGAR submissions 与 companyfacts，US GAAP/IFRS。catalog 是发行人定位参考，不替代当期 Nasdaq 挂牌分母。旧公开 CIK 镜像仅作候选，使用前向官方当前 ticker 核验；新证券可用官方 EFTS 搜索再核验。 |
+| sec | catalog, company_profiles, financials, filings | EDGAR submissions 与 companyfacts，US GAAP/IFRS。档案、财报和申报最多每批 25 个代码。每家保留单独的发行人和报表覆盖。访问拒绝或限流时停止剩余标的。catalog 用于定位发行人，市场覆盖以挂牌目录为分母。旧 CIK 候选须经 SEC 当前证券列表核实。 |
 | tushare | catalog, daily, fund_profiles, fund_managers, fund_nav, fund_dividends, fund_holdings, fund_assets, adj_factor, futures_contracts, futures_daily, price_limits, yield_curve, series, etf_profiles | 所有接口按现有真实权益查询。官方接口存在不等于账户有权。标准化保留原字段。 |
 | alpaca | daily | 现有 Key 的 IEX/SIP 权益，明确 feed、交易所时区和复权设置。 |
 | yahoo | catalog, daily, series | 原美股、原指数、ICE DXY。规范版本 `yahoo-daily-v2`，默认 OHLC 已拆股调整；`adjusted` 再含分红调整。保留 `raw_quote_ohlc` 及其口径。firstTradeDate 是源方首交易日元数据，不能单独当官方 IPO 确认。 |

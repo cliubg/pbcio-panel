@@ -10,6 +10,8 @@ from typing import Any
 from .base import FetchResult, ResearchProvider, SourceError
 from .sec_pdf import ISSUER_PAGE, discover_tsmc_pdf, parse_tsmc_pdf
 
+_PAUSE_BATCH = {"network", "permission", "rate_limit", "timeout"}
+
 # Preference order is explicit because issuers use different valid XBRL concepts.
 FINANCIAL_FIELDS = {
     "us-gaap": {
@@ -246,8 +248,8 @@ class SecProvider(ResearchProvider):
         url = "https://www.sec.gov/files/company_tickers_exchange.json"
         try:
             data = self.get_json(url)
-        except SourceError:
-            if not self.config.get("allow_identifier_mirror", True):
+        except SourceError as exc:
+            if exc.category == "rate_limit" or not self.config.get("allow_identifier_mirror", True):
                 raise
             # This archived snapshot is a locator only. Each current ticker is
             # verified against the official issuer submission before use.
@@ -297,14 +299,18 @@ class SecProvider(ResearchProvider):
                 if hint.isdigit():
                     try:
                         candidate = self._submission(hint.zfill(10))
-                    except SourceError:
+                    except SourceError as exc:
+                        if exc.category in _PAUSE_BATCH:
+                            raise
                         candidate = {}
                     current = {str(item).replace("-", ".").upper() for item in candidate.get("tickers") or []}
                     if symbol.replace("-", ".").upper() in current:
                         return hint.zfill(10)
                 try:
                     catalog = self._catalog()
-                except SourceError:
+                except SourceError as exc:
+                    if exc.category == "rate_limit":
+                        raise
                     catalog = []
                 lookup = {row["native_symbol"].replace("-", "."): row["cik"] for row in catalog}
                 cik = lookup.get(symbol.replace("-", "."), "")
@@ -333,24 +339,66 @@ class SecProvider(ResearchProvider):
                     return match.group(1)
         return ""
 
+    def _edgar_document(self, path: str, label: str) -> dict[str, Any]:
+        try:
+            document = self.get_json(f"https://data.sec.gov/{path}")
+            if not isinstance(document, dict):
+                raise SourceError(self.name, "invalid_data", "返回格式不正确")
+        except SourceError as exc:
+            raise SourceError(self.name, exc.category, f"{label}读取失败，{exc}", retry_after=exc.retry_after,
+                              details={**(exc.details or {}), "access_stage": label}) from None
+        return document
+
     def _submission(self, cik: str) -> dict[str, Any]:
         if cik not in self._submissions:
-            self._submissions[cik] = self.get_json(f"https://data.sec.gov/submissions/CIK{cik}.json")
+            self._submissions[cik] = self._edgar_document(f"submissions/CIK{cik}.json", "发行人档案")
         return self._submissions[cik]
+
+    def _fetch_batch(self, dataset: str, params: dict[str, Any]) -> FetchResult:
+        symbols = params.pop("symbols")
+        if (not isinstance(symbols, list) or not 1 <= len(symbols) <= 25
+                or any(not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 80 for symbol in symbols)):
+            raise SourceError(self.name, "input", "SEC 每批请选择一至二十五个代码")
+        symbols = list(dict.fromkeys(symbols))
+        if params.get("cik") and len(symbols) != 1:
+            raise SourceError(self.name, "input", "指定发行人 CIK 时每次只查询一个代码")
+
+        rows, failures = [], []
+        entity_metadata = {}
+        deferred = []
+        for index, symbol in enumerate(symbols):
+            try:
+                selected = self.fetch(dataset, {**params, "symbol": symbol})
+            except SourceError as exc:
+                failure = {"symbol": symbol, "category": exc.category}
+                if stage := (exc.details or {}).get("access_stage"):
+                    failure["access_stage"] = stage
+                failures.append(failure)
+                if exc.category in _PAUSE_BATCH:
+                    deferred = symbols[index + 1:]
+                    if not rows:
+                        raise SourceError(self.name, exc.category, str(exc), retry_after=exc.retry_after,
+                                          details={"failed_symbols": failures, "deferred_symbols": deferred}) from None
+                    break
+                continue
+            if not selected.rows:
+                failures.append({"symbol": symbol, "category": "empty"})
+                continue
+            rows.extend(selected.rows)
+            entity_metadata[symbol] = selected.metadata
+        result = self.result(
+            rows, failed_symbols=failures, deferred_symbols=deferred, partial=bool(failures) or any(
+                metadata.get("partial") for metadata in entity_metadata.values()
+            ), count_basis={"company_profiles": "official_ticker_verified_issuer_profiles",
+                            "financials": "statement_period_and_accession", "filings": "filing"}[dataset],
+        )
+        result.entity_metadata = entity_metadata
+        return result
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
         params = dict(params or {})
-        if dataset == "company_profiles" and "symbols" in params:
-            symbols = params.pop("symbols")
-            if not isinstance(symbols, list) or not 1 <= len(symbols) <= 25 or any(not isinstance(symbol, str) or not symbol or len(symbol) > 80 for symbol in symbols):
-                raise SourceError(self.name, "input", "SEC发行人档案每批请选择一至二十五个代码")
-            rows, failures = [], []
-            for symbol in dict.fromkeys(symbols):
-                try:
-                    rows.extend(self.fetch(dataset, {**params, "symbol": symbol}).rows)
-                except SourceError as error:
-                    failures.append({"symbol": symbol, "category": error.category})
-            return self.result(rows, failed_symbols=failures, partial=bool(failures), count_basis="official_ticker_verified_issuer_profiles")
+        if dataset in {"company_profiles", "financials", "filings"} and "symbols" in params:
+            return self._fetch_batch(dataset, params)
         if dataset == "catalog":
             rows = self._catalog()
             if params.get("symbols"):
@@ -377,7 +425,7 @@ class SecProvider(ResearchProvider):
                 "record_id": f"{symbol}|profile|{cik}",
             }], cik=cik, identifier_verified=True)
         if dataset == "financials":
-            data = self.get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json")
+            data = self._edgar_document(f"api/xbrl/companyfacts/CIK{cik}.json", "结构化财务数据")
             if str(data.get("cik") or "").lstrip("0") != cik.lstrip("0"):
                 raise SourceError(self.name, "identity", "SEC 财务响应与请求发行人不一致")
             rows = normalize_companyfacts(data, symbol, as_of=params.get("as_of"))
@@ -444,7 +492,7 @@ class SecProvider(ResearchProvider):
                     continue
                 if params.get("start_date") and entry.get("filingTo", "") < params["start_date"]:
                     continue
-                pages.append(self.get_json(f"https://data.sec.gov/submissions/{filename}"))
+                pages.append(self._edgar_document(f"submissions/{filename}", "历史申报目录"))
         rows = []
         requested_forms = set(params.get("forms") or FORMS | {"8-K"})
         for page in pages:

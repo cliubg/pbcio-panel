@@ -2918,7 +2918,7 @@ export const api = {
       '/api/custom/pbcio/compare', { method: 'POST', body: JSON.stringify({ symbols, start_date, end_date, dataset }) },
     ),
   pbcioSpread: (params: Record<string, string | number>) =>
-    request<{ rows: import('./pbcioTypes').ResearchRow[]; summary?: import('./pbcioTypes').ResearchRow }>(
+    request<{ rows: import('./pbcioTypes').ResearchRow[]; summary?: import('./pbcioTypes').ResearchRow; generation?: number; reason?: string }>(
       '/api/custom/pbcio/credit-spread?' +
       new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),

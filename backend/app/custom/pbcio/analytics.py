@@ -65,6 +65,35 @@ def credit_spread(credit_yield: float, benchmark_yield: float) -> float:
     return round((credit - benchmark) * 10_000, 4)
 
 
+_DIRECT_CURVE_DEFINITIONS = {
+    "chinabond": ("ChinaBond", "CNY", "ytm"),
+    "chinamoney": ("CFETS", "CNY", "ytm"),
+    "treasury": ("US Treasury", "USD", "par_yield"),
+}
+
+
+def spread_curve_points(rows: list[dict]) -> dict[str, tuple[tuple[str, str, str, str], float]]:
+    """Return unambiguous daily yields that identify their convention and compiler."""
+    points = {}
+    conflicted = set()
+    for row in rows:
+        day, source, value = row.get("date"), row.get("source"), row.get("value")
+        if (not day or not source or row.get("unit") != "ratio"
+                or isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)):
+            continue
+        compiler, currency, yield_type = _DIRECT_CURVE_DEFINITIONS.get(source, (None, None, None))
+        # A direct publisher has a fixed convention in older archived data.
+        # A vendor feed still needs to identify its compiler and convention.
+        basis = (source, row.get("curve_provider") or compiler,
+                 row.get("currency") or currency, row.get("yield_type") or yield_type)
+        if not all(isinstance(field, str) and field.strip() for field in basis):
+            continue
+        point = (basis, value)
+        if points.setdefault(day, point) != point:
+            conflicted.add(day)
+    return {day: point for day, point in points.items() if day not in conflicted}
+
+
 def futures_basis(future_close: float, spot_close: float, remaining_days: int) -> dict:
     future = _finite(future_close, "期货收盘")
     spot = _finite(spot_close, "现货收盘")

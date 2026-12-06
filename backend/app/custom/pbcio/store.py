@@ -149,7 +149,8 @@ class ResearchStore:
         finally:
             _READ_SNAPSHOT.reset(token)
 
-    def publish(self, dataset: str, source: str, rows: list[dict], metadata: dict | None = None) -> dict:
+    def publish(self, dataset: str, source: str, rows: list[dict], metadata: dict | None = None,
+                *, entity_metadata: dict[str, dict] | None = None) -> dict:
         """Commit immutable objects first, then atomically publish their pointers."""
         snapshot = _READ_SNAPSHOT.get()
         if snapshot is not None and snapshot[0] == str(self.root.resolve()):
@@ -174,6 +175,8 @@ class ResearchStore:
             if dataset in {"catalog", "issuer_reference"} and metadata and metadata.get("scope"):
                 entity += "_" + hashlib.sha256(str(metadata["scope"]).encode()).hexdigest()[:16]
             grouped[entity].append(row)
+        if entity_metadata and entity_metadata.keys() - grouped.keys():
+            raise ValueError("标的回执引用了本批未发布的标的")
         with self._publish_guard():
             manifest = copy.deepcopy(self.manifest())
             complete = not (metadata or {}).get("partial") and not (metadata or {}).get("incremental")
@@ -220,7 +223,7 @@ class ResearchStore:
                     "latest_observed_date": max(usable_dates) if usable_dates else None,
                     "symbols": len({row["symbol"] for row in ordered}),
                     "future_dated_rows": sum(day > datetime.now(UTC).date().isoformat() for day in dates),
-                    "updated_at": now_iso(), "metadata": metadata or {},
+                    "updated_at": now_iso(), "metadata": (entity_metadata or {}).get(entity, metadata or {}),
                 }
                 written += len(incoming)
             manifest["generation"] += 1

@@ -29,6 +29,7 @@ from .analytics import (
     futures_basis,
     holdings_summary,
     observation_summary,
+    spread_curve_points,
 )
 from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
@@ -383,7 +384,8 @@ class ResearchService:
             raise SourceError(source, "configuration_changed", "来源配置在取数期间改变，本次未发布，保留上次有效数据；请按当前配置重试")
         if request["dataset"] == "futures_daily" and params.get("actual_equity_contracts"):
             result.rows = [row for row in result.rows if re.fullmatch(r"(?:IF|IH|IC|IM)\d{4}\.CFX", str(row.get("symbol", "")))]
-        failures = [{key: item[key] for key in ("symbol", "category", "message", "retry_after") if key in item} for item in result.metadata.get("failed_symbols", []) if isinstance(item, dict)]
+        failures = [{key: item[key] for key in ("symbol", "category", "message", "retry_after", "access_stage") if key in item}
+                    for item in result.metadata.get("failed_symbols", []) if isinstance(item, dict)]
         blocking = [item for item in failures if item.get("category") not in {"empty", "no_data"}]
         if not result.rows and (blocking or (result.metadata.get("partial") and not failures)):
             from app.data_providers.pbcio import SourceError
@@ -421,7 +423,7 @@ class ResearchService:
             scope = {key: params[key] for key in ("market", "asset_type", "level", "industry_type") if key in params}
             if scope:
                 metadata["scope"] = scope
-        committed = self.store.publish(dataset, source, result.rows, metadata)
+        committed = self.store.publish(dataset, source, result.rows, metadata, entity_metadata=result.entity_metadata)
         issues_path = self.store.root / "source_issues.json"
         with self.store._publish_guard():
             issues = read_json(issues_path, [])
@@ -806,22 +808,34 @@ class ResearchService:
                 "comparison_rows": comparison["comparison_rows"], "current_rows": current}
 
     def spread(self, credit_symbol: str, benchmark_symbol: str, term_years: float, start: str, end: str, benchmark_term: float | None = None) -> dict:
-        credit = self.observations("yield_curve", credit_symbol, start=start, end=end)["rows"]
-        benchmark = self.observations("yield_curve", benchmark_symbol, start=start, end=end)["rows"]
-        credit = [row for row in credit if float(row.get("term_years", -1)) == term_years]
         benchmark_term = term_years if benchmark_term is None else benchmark_term
-        reference = {row["date"]: row for row in benchmark if float(row.get("term_years", -1)) == benchmark_term}
+        manifest = self.store.manifest()
+        result = {"credit_symbol": credit_symbol, "benchmark_symbol": benchmark_symbol, "generation": manifest["generation"]}
+        if credit_symbol != benchmark_symbol and term_years != benchmark_term:
+            return {**result, "rows": [], "summary": observation_summary([], relative=False),
+                    "reason": "两条曲线使用同一到期期限时才能比较信用或等级利差。"}
+        with self.store.read_snapshot(manifest):
+            credit = self.observations("yield_curve", credit_symbol, start=start, end=end, limit=1000000,
+                                       filters={"term_years": term_years})["rows"]
+            benchmark = self.observations("yield_curve", benchmark_symbol, start=start, end=end, limit=1000000,
+                                          filters={"term_years": benchmark_term})["rows"]
+        credit_points = spread_curve_points(credit)
+        benchmark_points = spread_curve_points(benchmark)
         values = []
-        for row in credit:
-            other = reference.get(row["date"])
-            if other and row["source"] == other["source"] and row.get("unit") == other.get("unit"):
-                values.append({
-                    "date": row["date"], "value": credit_spread(row["value"], other["value"]),
-                    "credit_yield": row["value"], "benchmark_yield": other["value"],
-                    "source": row["source"], "unit": "bp", "term_years": term_years,
-                    "benchmark_term_years": benchmark_term,
-                })
-        return {"rows": values, "summary": observation_summary(values, relative=False), "credit_symbol": credit_symbol, "benchmark_symbol": benchmark_symbol}
+        for day in sorted(credit_points.keys() & benchmark_points.keys()):
+            basis, credit_value = credit_points[day]
+            benchmark_basis, benchmark_value = benchmark_points[day]
+            if basis != benchmark_basis:
+                continue
+            source, compiler, currency, yield_type = basis
+            values.append({
+                "date": day, "value": credit_spread(credit_value, benchmark_value),
+                "credit_yield": credit_value, "benchmark_yield": benchmark_value,
+                "source": source, "curve_provider": compiler, "currency": currency, "yield_type": yield_type,
+                "unit": "bp", "term_years": term_years, "benchmark_term_years": benchmark_term,
+            })
+        return {**result, "rows": values, "summary": observation_summary(values, relative=False),
+                **({} if values else {"reason": "当前区间没有同日、同来源、同编制方且收益率口径一致的记录。"})}
 
     def futures_matrix(self, product: str, as_of: str) -> dict:
         benchmarks = {"IF": "000300.SH", "IH": "000016.SH", "IC": "000905.SH", "IM": "000852.SH"}

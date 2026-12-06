@@ -156,6 +156,54 @@ def test_sec_collection_reuses_only_requested_archived_locators_without_saving_t
     assert "cik_hints" not in service.config()["sources"]["sec"]["config"]
 
 
+def test_sec_batch_publishes_each_issuer_with_its_own_coverage_and_keeps_failed_history(tmp_path, monkeypatch):
+    import httpx
+
+    from app.data_providers.pbcio.sec import SecProvider
+
+    service = ResearchService(tmp_path)
+    issuers = {1: ('ONE', '2025-12-31'), 2: ('TWO', '2025-09-30'), 3: ('EMPTY', '2025-12-31')}
+    service.store.publish('issuer_reference', 'sec', [
+        {'symbol': ticker + '.US', 'native_symbol': ticker, 'cik': str(cik)}
+        for cik, (ticker, _) in issuers.items()
+    ])
+    service.store.publish('financials', 'sec', [{
+        'symbol': 'EMPTY.US', 'record_id': 'previous', 'date': '2024-12-31', 'period_end': '2024-12-31',
+        'table': 'balance_sheet', 'field': 'assets', 'value': 10, 'currency': 'USD',
+    }], {'structured_through': '2024-12-31'})
+    service.configure_source('sec', {'user_agent': 'synthetic test'}, True)
+
+    def handler(request):
+        cik = int(request.url.path.split('CIK')[-1].split('.')[0])
+        ticker, period = issuers[cik]
+        if request.url.path.startswith('/submissions/'):
+            return httpx.Response(200, json={'cik': cik, 'tickers': [ticker], 'filings': {'recent': {
+                'form': ['10-K'], 'reportDate': [period], 'filingDate': ['2026-02-01'],
+                'accessionNumber': [f'{cik:010d}-26-000001'],
+            }}})
+        tags = {'Assets': {'units': {'USD': [{
+            'end': period, 'filed': '2026-02-01', 'form': '10-K', 'val': cik * 100, 'accn': f'{cik:010d}-26-000001',
+        }]}}} if cik != 3 else {}
+        return httpx.Response(200, json={'cik': cik, 'facts': {'us-gaap': tags}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr('app.data_providers.pbcio.create_provider',
+                        lambda _name, config: SecProvider({**config, 'min_interval': 0}, client=client))
+    job = service.submit('sec', 'financials', {'symbols': ['ONE.US', 'TWO.US', 'EMPTY.US']})['job']
+    result = service.jobs.run_one(job['id'])
+    assert result['status'] == 'partial'
+    assert result['result']['rows_received'] == 2
+    assert result['result']['metadata']['failed_symbols'] == [{'symbol': 'EMPTY.US', 'category': 'empty'}]
+    for symbol, cik, period in [('ONE.US', 1, '2025-12-31'), ('TWO.US', 2, '2025-09-30')]:
+        observations = service.observations('financials', symbol, source='sec')
+        assert [row['total_assets'] for row in observations['rows']] == [cik * 100]
+        assert observations['metadata']['cik'] == f'{cik:010d}'
+        assert observations['metadata']['financial_gap']['period_end'] == period
+    old = service.observations('financials', 'EMPTY.US', source='sec')
+    assert old['metadata']['structured_through'] == '2024-12-31'
+    assert [row['record_id'] for row in old['rows']] == ['previous']
+
+
 def test_limited_directory_probe_preserves_other_members_of_the_same_scope(tmp_path, monkeypatch):
     from app.data_providers.pbcio.base import FetchResult
 
@@ -267,6 +315,29 @@ def test_credit_spread_requires_common_compiler_and_dates(tmp_path):
     service.store.publish("yield_curve", "chinamoney", [{"symbol": "AAA.CN", "date": "2026-01-01", "term_years": 3, "value": 0.02, "unit": "ratio"}])
     assert service.spread("AAA.CN", "CGB.CN", 3, "", "")["rows"] == []
     assert service.observations("yield_curve", "CGB.CN", filters={"term_years": 3})["rows"][0]["value"] == 0.01
+
+
+def test_credit_spread_rejects_incompatible_or_ambiguous_curve_values_from_the_same_feed(tmp_path):
+    service = ResearchService(tmp_path)
+    standard = {'currency': 'CNY', 'curve_provider': 'Example Compiler', 'yield_type': 'ytm', 'unit': 'ratio'}
+    dates = [f'2026-01-0{day}' for day in range(1, 7)]
+    differences = [{}, {'curve_provider': 'Other Compiler'}, {'currency': 'USD'}, {'yield_type': 'spot'}, {'unit': 'percent'}, {}]
+    reference = [{**standard, 'symbol': 'GOV.CN', 'date': day, 'term_years': 3, 'value': .015}
+                 for day in dates]
+    reference[4]['unit'] = 'percent'
+    reference.append({**standard, 'symbol': 'GOV.CN', 'date': dates[0], 'term_years': 10, 'value': .018})
+    credit = [{**standard, **delta, 'symbol': 'CREDIT.CN', 'date': day, 'term_years': 3, 'value': .02}
+              for day, delta in zip(dates, differences, strict=True)]
+    credit.append({**credit[-1], 'value': .021, 'record_id': 'conflicting_same_observation'})
+    service.store.publish('yield_curve', 'example', reference + credit)
+    spread = service.spread('CREDIT.CN', 'GOV.CN', 3, '', '')
+    assert [(row['date'], row['value']) for row in spread['rows']] == [('2026-01-01', 50.0)]
+    assert spread['rows'][0]['curve_provider'] == 'Example Compiler'
+    assert spread['rows'][0]['currency'] == 'CNY'
+    assert spread['generation'] == 1
+    assert service.spread('CREDIT.CN', 'GOV.CN', 3, '', '', 10)['rows'] == []
+    term_spread = service.spread('GOV.CN', 'GOV.CN', 10, '', '', 3)
+    assert [(row['date'], row['value']) for row in term_spread['rows']] == [('2026-01-01', 30.0)]
 
 
 def test_fund_performance_uses_adjusted_nav_and_common_dates_not_accumulated_nav(tmp_path):

@@ -58,6 +58,7 @@ class FetchResult:
     rows: list[dict[str, Any]]
     source: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    entity_metadata: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def iso_date(value: Any) -> str | None:
