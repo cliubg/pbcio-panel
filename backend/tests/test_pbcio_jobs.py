@@ -1,0 +1,102 @@
+from app.custom.pbcio.jobs import ResearchJobs
+
+
+def test_duplicate_pending_request_reuses_job_and_success_is_persisted(tmp_path):
+    executed = []
+
+    def collect(request):
+        executed.append(request)
+        return {"rows_received": 2}
+
+    worker = ResearchJobs(tmp_path, collect, lambda: [])
+    first = worker.submit({"source": "test", "dataset": "daily", "params": {"symbol": "X"}})
+    same = worker.submit({"source": "test", "dataset": "daily", "params": {"symbol": "X"}})
+    assert first["id"] == same["id"]
+    worker.run_one(first["id"])
+    worker.run_one(first["id"])
+    assert len(executed) == 1
+    assert ResearchJobs(tmp_path, collect, lambda: []).get(first["id"])["result"]["rows_received"] == 2
+
+
+def test_failure_is_visible_and_retry_is_a_new_attempt(tmp_path):
+    def unavailable(_request):
+        raise ValueError("缺少授权")
+
+    worker = ResearchJobs(tmp_path, unavailable, lambda: [])
+    original = worker.submit({"dataset": "financials"})
+    failed = worker.run_one(original["id"])
+    assert failed["status"] == "failed"
+    assert failed["error"] == "缺少授权"
+    retried = worker.retry(original["id"])
+    assert retried["id"] != original["id"]
+    assert retried["status"] == "queued"
+
+
+def test_transient_failure_is_delayed_and_quota_is_not_retried(tmp_path):
+    from app.data_providers.pbcio import SourceError
+
+    def collect(request):
+        raise SourceError("test", request["category"], "可复核失败")
+
+    worker = ResearchJobs(tmp_path, collect, lambda: [])
+    transient = worker.run_one(worker.submit({"category": "network"})["id"])
+    assert transient["status"] == "queued"
+    assert transient["retry_at"] > transient["finished_at"]
+    assert worker.run_one(transient["id"])["attempts"] == 1
+    permanent = worker.run_one(worker.submit({"category": "quota"})["id"])
+    assert permanent["status"] == "failed"
+    assert permanent["error_category"] == "quota"
+
+
+def test_second_process_owner_does_not_start_a_competing_worker(tmp_path):
+    from app.services.mining_process_lock import MiningProcessLock
+
+    owner = MiningProcessLock(tmp_path / "worker")
+    owner.acquire()
+    try:
+        assert ResearchJobs(tmp_path, lambda _: {}, lambda: []).start() is False
+    finally:
+        owner.release()
+
+
+def test_a_dispatched_batch_is_not_duplicated_while_its_children_are_running(tmp_path):
+    from app.custom.pbcio.store import write_json
+
+    request = {"source": "sample", "dataset": "daily", "params": {"all_symbols": True}}
+    worker = None
+
+    def execute(task):
+        if task.get("params", {}).get("all_symbols"):
+            child = worker.submit({"source": "sample", "dataset": "daily", "params": {"symbol": "ONE"}})
+            return {"queued_jobs": 1, "child_job_ids": [child["id"]]}
+        return {"rows_received": 1}
+
+    worker = ResearchJobs(tmp_path, execute, lambda: [{"enabled": True, "interval_minutes": 5, "request": request}])
+    parent = worker.submit(request)
+    result = worker.run_one(parent["id"])
+    result["created_at"] = "2020-01-01T00:00:00+00:00"
+    write_json(worker.root / (parent["id"] + ".json"), result)
+    assert worker.get(parent["id"])["child_progress"]["active"] == 1
+    assert worker.submit(request)["id"] == parent["id"]
+    worker._schedule_due()
+    assert len(worker.list()) == 2
+    worker.run_one(result["result"]["child_job_ids"][0])
+    assert worker.get(parent["id"])["child_progress"]["active"] == 0
+    worker._schedule_due()
+    assert len(worker.list()) == 3
+
+
+def test_low_disk_defers_low_priority_data_without_executing_or_losing_job(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import app.custom.pbcio.jobs as module
+
+    monkeypatch.setattr(module.shutil, "disk_usage", lambda _: SimpleNamespace(free=5 * 1024 ** 3))
+    calls = []
+    worker = ResearchJobs(tmp_path, lambda request: calls.append(request) or {}, lambda: [])
+    foreign = worker.submit({"source": "yahoo", "dataset": "daily"}, priority=2)
+    assert worker.run_one(foreign["id"])["error_category"] == "capacity"
+    assert calls == []
+    domestic = worker.submit({"source": "tushare", "dataset": "daily"}, priority=0)
+    assert worker.run_one(domestic["id"])["status"] == "succeeded"
+    assert len(calls) == 1

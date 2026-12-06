@@ -39,6 +39,17 @@ class HistoryMessage(BaseModel):
 class AssistantContext(BaseModel):
     page: str = Field(default="", max_length=100)
     symbol: str = Field(default="", max_length=32)
+    domain: str = Field(default="", max_length=50)
+    market: str = Field(default="", max_length=16)
+    asset_type: str = Field(default="", max_length=32)
+    symbols: list[str] = Field(default_factory=list, max_length=20)
+    start_date: str = Field(default="", max_length=10)
+    end_date: str = Field(default="", max_length=10)
+    report_period: str = Field(default="", max_length=80)
+    currency: str = Field(default="", max_length=16)
+    dataset: str = Field(default="", max_length=64)
+    filters: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    generation: int | None = None
 
 
 class ChatRequest(BaseModel):

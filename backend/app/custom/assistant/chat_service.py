@@ -17,6 +17,7 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 from app.custom.assistant import actions as assistant_actions
@@ -197,6 +198,14 @@ async def chat_stream(
         capabilities=capabilities,
         financial_scheduler=financial_scheduler,
     )
+    if data_dir and (context or {}).get("domain"):
+        from app.custom.pbcio.service import get_service
+
+        research = get_service(Path(data_dir), repo)
+        tool_ctx.research_snapshot = {**research.store.manifest(), "_research_config": research.config()}
+        generation = tool_ctx.research_snapshot["generation"]
+        yield _line({"type": "research_snapshot", "generation": generation})
+        req_messages[0]["content"] += f"\n本题研究查询固定在收到问题时的发布版本 {generation}，期间页面切换和自动更新不改变已发问题的对象。状态与动作回执仍报告实际执行进度。"
 
     queue: asyncio.Queue = asyncio.Queue()
     sentinel: object = object()
@@ -220,7 +229,7 @@ async def chat_stream(
         if (
             name in assistant_actions.ACTION_TOOLS
             and not assistant_actions.is_read_only_call(name, args)
-            and not assistant_actions.auto_approve_enabled()
+            and (name == "research_quant_acknowledge" or not assistant_actions.auto_approve_enabled())
         ):
             action = await assistant_actions.registry.register(call_id, name, args)
             meta = assistant_actions.ACTION_META.get(name, {"label": name, "risk": ""})

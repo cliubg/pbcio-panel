@@ -1,0 +1,488 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.auth import require_management
+from app.custom.pbcio_quant.routes import build_router
+from app.custom.pbcio_quant.service import QuantService, atomic_json, clean_result
+
+
+def configure(tmp_path: Path, script: str | None = None) -> QuantService:
+    service = QuantService(tmp_path)
+    runner = tmp_path / "private_runner.py"
+    runner.write_text(
+        script
+        or (
+            "import argparse,json\n"
+            "from pathlib import Path\n"
+            "p=argparse.ArgumentParser()\n"
+            "for key in ('strategy','mode','date','output','tsp-data-dir','start-date','end-date','candidate'):\n"
+            "    p.add_argument('--'+key)\n"
+            "a=p.parse_args()\n"
+            "result={'strategy_id':a.strategy,'input_as_of':a.date,'health':'HEALTHY',"
+            "'signals':[{'symbol':'600000.SH','score':0.125}],"
+            "'paper':{'cash':1000,'positions':[]},'model_version':'fixture-v1'}\n"
+            "if a.mode=='train':\n"
+            "    result.update(signals=[],health='CANDIDATE',candidate={'model':'model.pkl','sha256':'a'*64},validation={'status':'passed'})\n"
+            "Path(a.output,'result.json').write_text(json.dumps(result))\n"
+        ),
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "manifest.json"
+    atomic_json(manifest, {"as_of": "2026-12-04"})
+    atomic_json(
+        service.config_path,
+        {
+            "schema_version": 1,
+            "strategies": [
+                {
+                    "id": "V3",
+                    "python": sys.executable,
+                    "runner": str(runner),
+                    "input_manifest": str(manifest),
+                    "schedule": {"enabled": False, "hour": 18, "minute": 45},
+                }
+            ],
+        },
+    )
+    return service
+
+
+def test_six_registry_entries_have_explicit_configuration_state(tmp_path):
+    rows = QuantService(tmp_path).list_strategies()
+    assert {row["id"] for row in rows} == {"V3", "V6", "T5", "DPM", "STR", "ETF_MACD"}
+    assert all(row["status"] == "unconfigured" and row["reason"] for row in rows)
+
+
+def test_process_result_is_persisted_and_duplicate_submission_is_reused(tmp_path):
+    service = configure(tmp_path)
+    request = {"strategy_id": "V3", "mode": "infer", "date": "2026-12-04"}
+    first = service.submit(request)
+    assert service.submit(request)["id"] == first["id"]
+    assert service.tick()["status"] == "succeeded"
+    restored = QuantService(tmp_path)
+    assert restored.get_run(first["id"])["result"]["signals"][0]["score"] == 0.125
+    assert restored.submit(request)["status"] == "succeeded"
+    assert len(restored.list_runs()) == 1
+
+
+def test_runtime_manifest_change_rejects_old_queued_code_version(tmp_path):
+    service = configure(tmp_path)
+    manifest = tmp_path / "private_code_versions.json"
+    atomic_json(manifest, {"revision": "first"})
+    config = json.loads(service.config_path.read_text())
+    config["strategies"][0]["runtime_manifest"] = str(manifest)
+    atomic_json(service.config_path, config)
+    old = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    atomic_json(manifest, {"revision": "second"})
+    new = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    assert old["id"] != new["id"]
+    assert service.tick()["status"] == "failed"
+    assert "版本已更新" in service.get_run(old["id"])["error"]
+    assert service.tick()["status"] == "succeeded"
+
+
+def test_relative_third_party_outputs_stay_inside_the_private_task_directory(tmp_path):
+    service = configure(tmp_path)
+    runner = tmp_path / "private_runner.py"
+    runner.write_text(
+        "from pathlib import Path\nPath('quant-isolated-cwd-proof.txt').write_text('fixture')\n" + runner.read_text()
+    )
+    task = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    assert service.tick()["status"] == "succeeded"
+    assert (service.root / "runs" / task["id"] / "quant-isolated-cwd-proof.txt").read_text() == "fixture"
+    assert not (tmp_path / "quant-isolated-cwd-proof.txt").exists()
+
+
+def test_failed_task_can_retry_and_preserves_last_successful_signals(tmp_path):
+    service = configure(tmp_path)
+    good = service.submit({"strategy_id": "V3", "date": "2026-12-03"})
+    assert service.tick()["status"] == "succeeded"
+    bad = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    runner = tmp_path / "private_runner.py"
+    runner.write_text("raise RuntimeError('private-value-must-stay-local')\n")
+    assert service.tick()["status"] == "failed"
+    assert "private-value" not in service.get_run(bad["id"])["error"]
+    strategy = service.get_strategy("V3")
+    assert strategy["latest_signals"][0]["score"] == 0.125
+    assert strategy["latest_run"]["id"] == bad["id"]
+    assert strategy["input_as_of"] == good["request"]["date"]
+    assert service.retry(bad["id"])["status"] == "queued"
+
+
+def test_invalid_result_cannot_be_published():
+    with pytest.raises(ValueError, match="无效数值"):
+        clean_result({"score": float("nan")})
+
+
+def test_unknown_strategy_or_path_request_is_rejected(tmp_path):
+    service = configure(tmp_path)
+    with pytest.raises(ValueError, match="未知量化策略"):
+        service.submit({"strategy_id": "../outside"})
+    with pytest.raises(ValueError, match="任务编号"):
+        service.get_run("../../outside")
+
+
+def test_only_one_worker_can_own_the_runtime_directory(tmp_path):
+    first, second = configure(tmp_path), QuantService(tmp_path)
+    try:
+        assert first.start()
+        assert not second.start()
+        owner = json.loads((first.root / "worker_owner.json").read_text())
+        assert owner["state"] == "running"
+        second.stop()
+        assert json.loads((first.root / "worker_owner.json").read_text()) == owner
+    finally:
+        second.stop()
+        first.stop()
+
+
+def test_graceful_restart_requeues_active_task_and_recovers_it(tmp_path):
+    service = configure(tmp_path)
+    runner = tmp_path / "private_runner.py"
+    runner.write_text(
+        "import time\nfrom pathlib import Path\n"
+        "marker=Path(__file__).with_suffix('.started')\n"
+        "if not marker.exists():\n"
+        "    marker.touch()\n    time.sleep(60)\n" + runner.read_text()
+    )
+    task = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    assert service.start()
+    deadline = time.monotonic() + 5
+    while not runner.with_suffix(".started").exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert runner.with_suffix(".started").exists()
+    service.stop()
+    assert service.get_run(task["id"])["status"] == "queued"
+    restored = QuantService(tmp_path)
+    try:
+        assert restored.start()
+        deadline = time.monotonic() + 5
+        while restored.get_run(task["id"])["status"] != "succeeded" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert restored.get_run(task["id"])["status"] == "succeeded"
+    finally:
+        restored.stop()
+
+
+def test_api_lists_configuration_and_validates_run_request(tmp_path):
+    configure(tmp_path)
+    app = FastAPI()
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    app.include_router(build_router())
+    app.dependency_overrides[require_management] = lambda: None
+    with TestClient(app) as client:
+        data = client.get("/api/custom/pbcio-quant/strategies").json()
+        assert len(data["strategies"]) == 6
+        assert data["strategies"][0]["schedule"]["enabled"] is False
+        assert client.post(
+            "/api/custom/pbcio-quant/runs", json={"strategy_id": "V3", "mode": "live"}
+        ).status_code == 422
+        response = client.post(
+            "/api/custom/pbcio-quant/runs",
+            json={"strategy_id": "V3", "mode": "infer", "date": "2026-12-04"},
+        )
+        assert response.status_code == 200
+        run = response.json()["run"]
+        assert client.get("/api/custom/pbcio-quant/runs/" + run["id"]).status_code == 200
+
+
+def test_write_api_requires_management_session(tmp_path):
+    app = FastAPI()
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    app.include_router(build_router())
+    with TestClient(app) as client:
+        assert client.post(
+            "/api/custom/pbcio-quant/runs", json={"strategy_id": "V3"}
+        ).status_code == 403
+        assert client.post(
+            "/api/custom/pbcio-quant/strategies/V3/models/rollback"
+        ).status_code == 403
+
+
+def test_schedule_edit_keeps_same_task_identity(tmp_path):
+    service = configure(tmp_path)
+    first = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    service.set_schedule("V3", True, 21, 15)
+    assert service.submit({"strategy_id": "V3", "date": "2026-12-04"})["id"] == first["id"]
+
+
+def test_training_candidate_preserves_last_signal_and_can_be_selected(tmp_path):
+    service = configure(tmp_path)
+    service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    assert service.tick()["status"] == "succeeded"
+    trained = service.submit({"strategy_id": "V3", "mode": "train", "date": "2026-12-04"})
+    assert service.tick()["result"]["validation"]["status"] == "passed"
+    detail = service.get_strategy("V3")
+    assert detail["latest_signals"][0]["score"] == 0.125
+    assert detail["latest_training"]["id"] == trained["id"]
+    assert detail["model_candidates"][0]["sha256"] == "a" * 64
+    assert detail["status"] == "HEALTHY"
+    assert detail["latest_inference"]["mode"] == "infer"
+    activated = service.activate_model("V3", trained["id"])
+    assert activated["mode"] == "activate"
+    assert activated["request"]["candidate_run_id"] == trained["id"]
+
+
+def test_unvalidated_candidate_cannot_be_activated(tmp_path):
+    service = configure(tmp_path)
+    signal = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    service.tick()
+    with pytest.raises(ValueError, match="尚未通过验证"):
+        service.activate_model("V3", signal["id"])
+
+
+def test_monthly_training_schedule_runs_once_and_keeps_inference_identity(tmp_path):
+    service = configure(tmp_path)
+    original = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    service.set_training_schedule("V3", True, 1, 8, 5, "day_of_month")
+    assert service.submit({"strategy_id": "V3", "date": "2026-12-04"})["id"] == original["id"]
+    service._schedule(datetime(2026, 12, 7, 8, 6, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert len([run for run in service.list_runs() if run["mode"] == "train"]) == 1
+    service._schedule(datetime(2026, 12, 8, 9, 6, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert len([run for run in service.list_runs() if run["mode"] == "train"]) == 1
+
+
+def test_first_saturday_training_is_independent_of_weekday_inference(tmp_path):
+    service = configure(tmp_path)
+    service.set_schedule("V3", True, 7, 0)
+    service.set_training_schedule("V3", True, 1, 8, 5, "first_saturday")
+    service._schedule(datetime(2026, 12, 4, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert not [run for run in service.list_runs() if run["mode"] == "train"]
+    service._schedule(datetime(2026, 12, 5, 8, 4, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert not [run for run in service.list_runs() if run["mode"] == "train"]
+    service._schedule(datetime(2026, 12, 5, 8, 6, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert len([run for run in service.list_runs() if run["mode"] == "train"]) == 1
+    before = len([run for run in service.list_runs() if run["mode"] == "infer"])
+    service._schedule(datetime(2026, 12, 12, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert len([run for run in service.list_runs() if run["mode"] == "train"]) == 1
+    assert len([run for run in service.list_runs() if run["mode"] == "infer"]) == before
+
+
+def test_manual_training_does_not_consume_the_scheduled_first_saturday(tmp_path):
+    service = configure(tmp_path)
+    service.submit({"strategy_id": "V3", "mode": "train", "date": "2026-12-04"})
+    service.set_training_schedule("V3", True, 1, 8, 5, "first_saturday")
+    service._schedule(datetime(2026, 12, 5, 8, 6, tzinfo=ZoneInfo("Asia/Shanghai")))
+    service._schedule(datetime(2026, 12, 5, 9, 6, tzinfo=ZoneInfo("Asia/Shanghai")))
+    training = [run for run in service.list_runs() if run["mode"] == "train"]
+    assert len(training) == 2
+    assert len([run for run in training if run["request"].get("schedule_period")]) == 1
+
+
+def test_inference_runs_after_persistent_refresh_dependency(tmp_path):
+    service = configure(tmp_path)
+    config = json.loads(service.config_path.read_text())
+    config["strategies"][0]["refresh_before_infer"] = True
+    atomic_json(service.config_path, config)
+    inference = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    dependency = inference["request"]["refresh_run_id"]
+    assert service.tick()["id"] == dependency
+    assert service.get_run(dependency)["status"] == "succeeded"
+    completed = service.tick()
+    assert completed["id"] == inference["id"]
+    assert completed["status"] == "succeeded"
+
+
+def test_completed_refresh_can_fetch_again_while_active_refresh_is_shared(tmp_path):
+    service = configure(tmp_path)
+    request = {"strategy_id": "V3", "mode": "refresh", "date": "2026-12-04"}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        submitted = list(pool.map(lambda _: service.submit(request), range(4)))
+    assert len({row["id"] for row in submitted}) == 1
+    first = submitted[0]
+    assert service.tick()["status"] == "succeeded"
+    second = service.submit(request)
+    assert second["id"] != first["id"]
+    assert second["status"] == "queued"
+    assert service.get_run(first["id"])["status"] == "succeeded"
+
+
+def test_repeated_active_inference_shares_dependency_and_finished_run_gets_fresh_data(tmp_path):
+    service = configure(tmp_path)
+    config = json.loads(service.config_path.read_text())
+    config["strategies"][0]["refresh_before_infer"] = True
+    atomic_json(service.config_path, config)
+    request = {"strategy_id": "V3", "mode": "infer"}
+    first = service.submit(request)
+    assert service.submit(request)["id"] == first["id"]
+    assert service.tick()["mode"] == "refresh"
+    assert service.submit(request)["id"] == first["id"]
+    assert len(service.list_runs()) == 2
+    assert service.tick()["id"] == first["id"]
+    second = service.submit(request)
+    assert second["id"] != first["id"]
+    assert second["request"]["refresh_run_id"] != first["request"]["refresh_run_id"]
+    assert len(service.list_runs()) == 4
+
+
+def test_daily_schedule_runs_once_and_does_not_reuse_previous_days_refresh(tmp_path):
+    service = configure(tmp_path)
+    config = json.loads(service.config_path.read_text())
+    config["strategies"][0].update(
+        refresh_before_infer=True, schedule={"enabled": True, "hour": 23, "minute": 5},
+    )
+    atomic_json(service.config_path, config)
+    friday = datetime(2026, 12, 4, 23, 5, tzinfo=ZoneInfo("Asia/Shanghai"))
+    service._schedule(friday)
+    assert len(service.list_runs()) == 2
+    first = next(row for row in service.list_runs() if row["mode"] == "infer")
+    assert first["request"]["schedule_period"] == "daily:2026-12-04"
+    service.tick()
+    service.tick()
+    service._schedule(friday + timedelta(minutes=20))
+    assert len(service.list_runs()) == 2
+    service._schedule(friday + timedelta(days=3))
+    assert len(service.list_runs()) == 4
+    latest = next(row for row in service.list_runs() if row["mode"] == "infer")
+    assert latest["request"]["schedule_period"] == "daily:2026-12-07"
+    assert latest["request"]["refresh_run_id"] != first["request"]["refresh_run_id"]
+
+
+def test_failed_refresh_halts_inference_without_starting_strategy_process(tmp_path):
+    service = configure(tmp_path)
+    config = json.loads(service.config_path.read_text())
+    config["strategies"][0]["refresh_before_infer"] = True
+    atomic_json(service.config_path, config)
+    inference = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    with service._db() as db:
+        db.execute(
+            "UPDATE runs SET status='failed',error='fixture source failed' WHERE id=?",
+            (inference["request"]["refresh_run_id"],),
+        )
+    finished = service.tick()
+    assert finished["status"] == "succeeded"
+    assert finished["result"]["health"] == "HALT"
+    assert finished["result"]["paper"]["keep_existing_positions"] is True
+    assert not (service.root / "runs" / inference["id"] / "process.log").exists()
+
+
+def test_transient_failed_task_retries_with_bounded_backoff(tmp_path):
+    service = configure(tmp_path)
+    task = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    now = datetime.now(UTC)
+    with service._db() as db:
+        db.execute("UPDATE runs SET status='failed',attempts=1,finished_at=? WHERE id=?", (now.isoformat(), task["id"]))
+    service._recover_failures(now + timedelta(seconds=30))
+    assert service.get_run(task["id"])["status"] == "failed"
+    service._recover_failures(now + timedelta(seconds=61))
+    assert service.get_run(task["id"])["status"] == "queued"
+    assert service.tick()["status"] == "succeeded"
+    with service._db() as db:
+        db.execute("UPDATE runs SET status='failed',attempts=3,finished_at=? WHERE id=?", (now.isoformat(), task["id"]))
+    service._recover_failures(now + timedelta(hours=1))
+    assert service.get_run(task["id"])["status"] == "failed"
+
+
+def configured_dpm(tmp_path):
+    service = configure(tmp_path)
+    config = json.loads(service.config_path.read_text())
+    config["strategies"][0]["id"] = "DPM"
+    atomic_json(service.config_path, config)
+    task = service.submit({"strategy_id": "DPM", "date": "2026-12-04"})
+    assert service.tick()["status"] == "succeeded"
+    return service, task
+
+
+def test_manual_acknowledgement_binds_real_signals_and_never_trades(tmp_path):
+    service, task = configured_dpm(tmp_path)
+    before = service.get_run(task["id"])
+    receipt = service.acknowledge("DPM", {
+        "run_id": task["id"], "decision": "confirm", "selected_symbols": ["600000.SH"],
+        "note": "fixture decision", "test_only": True,
+    })
+    assert receipt["effect"] == "record_only_no_execution"
+    assert receipt["model_version"] == "fixture-v1"
+    assert receipt["signal_hash"] and receipt["input_version"]
+    assert receipt["selected_signal_rows"][0]["score"] == 0.125
+    assert service.get_run(task["id"]) == before
+    assert len(service.list_runs()) == 1
+    assert service.get_acknowledgement(receipt["id"]) == receipt
+    assert service.list_acknowledgements("DPM")["latest_user_decision"] is None
+
+
+def test_manual_acknowledgement_rejects_forged_symbols_and_halted_inputs(tmp_path):
+    service, task = configured_dpm(tmp_path)
+    with pytest.raises(ValueError, match="以外"):
+        service.acknowledge("DPM", {"run_id": task["id"], "decision": "confirm", "selected_symbols": ["999999.SH"]})
+    result = service.get_run(task["id"])["result"]
+    result["health"] = "HALT"
+    with service._db() as db:
+        db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), task["id"]))
+    with pytest.raises(ValueError, match="真实推理"):
+        service.acknowledge("DPM", {"run_id": task["id"], "decision": "defer"})
+
+
+def test_manual_acknowledgement_idempotency_is_safe_under_concurrent_retry(tmp_path):
+    service, task = configured_dpm(tmp_path)
+    request = {"run_id": task["id"], "decision": "defer", "client_request_id": "fixture-request-1", "test_only": True}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(lambda _: service.acknowledge("DPM", request), range(2)))
+    assert replies[0] == replies[1]
+    assert len(service.list_acknowledgements("DPM")["acknowledgements"]) == 1
+    with pytest.raises(ValueError, match="不同"):
+        service.acknowledge("DPM", {**request, "decision": "reject"})
+
+
+def test_manual_acknowledgement_and_its_notes_require_management(tmp_path):
+    app = FastAPI()
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    app.include_router(build_router())
+    with TestClient(app) as client:
+        assert client.post("/api/custom/pbcio-quant/strategies/DPM/acknowledgements", json={
+            "run_id": "a" * 24, "decision": "defer",
+        }).status_code == 403
+        assert client.get("/api/custom/pbcio-quant/strategies/DPM/acknowledgements").status_code == 403
+
+
+def test_history_filters_and_counts_the_full_parquet_table(tmp_path):
+    import polars as pl
+    service = configure(tmp_path)
+    task = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    assert service.tick()["status"] == "succeeded"
+    rows = [{"date": "2026-12-03" if number < 1100 else "2026-12-04",
+             "symbol": "600000.SH" if number % 2 == 0 else "000001.SZ", "score": number / 10000} for number in range(2200)]
+    path = service.root / "runs" / task["id"] / "signals_history.parquet"
+    pl.DataFrame(rows).write_parquet(path)
+    result = service.get_run(task["id"])["result"]
+    result.update(records=rows[:2], record_count=2200, records_truncated=True,
+                  history_artifacts={"signals": {"file": path.name, "rows": 2200, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}})
+    with service._db() as db:
+        db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), task["id"]))
+    actual = service.history(task["id"], "signals", "2026-12-04", "2026-12-04", "000001.SZ", 5, 7)
+    assert actual["total"] == 550 and len(actual["rows"]) == 7
+    assert actual["rows"][0]["score"] == 1111 / 10000
+    assert actual["has_more"] and actual["complete_source"]
+    assert actual["run_status"] == "succeeded"
+
+
+def test_history_rejects_path_escape_and_changed_artifacts(tmp_path):
+    import polars as pl
+    service = configure(tmp_path)
+    task = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    service.tick()
+    path = service.root / "runs" / task["id"] / "signals_history.parquet"
+    pl.DataFrame([{"date": "2026-12-04", "symbol": "600000.SH"}]).write_parquet(path)
+    result = service.get_run(task["id"])["result"]
+    result["history_artifacts"] = {"signals": {"file": "../outside.parquet", "sha256": "a" * 64}}
+    with service._db() as db:
+        db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), task["id"]))
+    with pytest.raises(ValueError, match="位置"):
+        service.history(task["id"])
+    result["history_artifacts"]["signals"]["file"] = path.name
+    with service._db() as db:
+        db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), task["id"]))
+    with pytest.raises(ValueError, match="校验"):
+        service.history(task["id"])

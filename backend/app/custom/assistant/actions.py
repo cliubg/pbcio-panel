@@ -21,15 +21,41 @@ from typing import Any
 
 # 须确认才能执行的工具名(工具实现在 tools.py / tool_catalog)。
 ACTION_TOOLS: frozenset[str] = frozenset({
+    "research_source_toggle", "research_schedule_update", "research_retry_job",
+    "research_route_apply", "research_route_rollback",
+    "research_quant_acknowledge",
+    "research_reminder",
     "create_signal_strategy",
     "create_strategy",
     "run_backtest",
     "add_to_watchlist",
     "sync_data",
+    "research_sync",
+    "research_favorite",
+    "research_quant_run",
 })
 
 # 确认卡展示元数据: label=动作名, risk=一句话影响说明。
 ACTION_META: dict[str, dict[str, str]] = {
+    "research_source_toggle": {"label": "启停已配置的数据源", "risk": "停用会暂停该来源直接更新，相关策略可能暂停买卖；原数据和凭据保留"},
+    "research_schedule_update": {"label": "调整研究数据更新计划", "risk": "将按指定计划修改启停或更新间隔"},
+    "research_retry_job": {"label": "重试研究取数任务", "risk": "将按原参数重试并保留执行回执，在途批次不会重复"},
+    "research_route_apply": {"label": "切换研究页面主源与更新安排", "risk": "按已预览范围切换整段历史来源，并按选择创建或跟随自动更新，保留恢复记录"},
+    "research_route_rollback": {"label": "恢复上次研究数据来源", "risk": "恢复指定范围原读取来源，并暂停该次切换创建的自动计划"},
+    "research_quant_acknowledge": {"label": "记录 DPM 人工决定", "risk": "将记录本人对当期研究信号的决定与选定标的，只形成确认记录，不生成任何成交"},
+    "research_reminder": {"label": "设置研究资产日线提醒", "risk": "按当前币种和价格口径保存提醒，实际日线更新后检查并在监控中心留痕"},
+    "research_quant_run": {
+        "label": "运行本地量化研究",
+        "risk": "将按选定策略、输入与日期提交推理、回放或候选训练任务，并保留执行记录",
+    },
+    "research_sync": {
+        "label": "同步研究数据",
+        "risk": "将从选定数据源提交试拉或补数任务，结果进入共享研究数据",
+    },
+    "research_favorite": {
+        "label": "修改跨市场关注",
+        "risk": "将按选定标的更新工作台关注列表",
+    },
     "create_signal_strategy": {
         "label": "创建自定义信号",
         "risk": "将在信号库写入一个新的信号定义并清空策略/指标缓存",

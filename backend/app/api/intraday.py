@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
@@ -240,7 +241,13 @@ async def quote_stream(request: Request):
 def data_versions(request: Request):
     """补齐数据版本的只读出口，供重连/漏事件校准，不创建取数任务。"""
     qs = _get_quote_service(request)
-    return {"versions": qs.data_versions() if qs else {}}
+    versions = qs.data_versions() if qs else {}
+    for name, provider in getattr(request.app.state, "data_version_providers", {}).items():
+        try:
+            versions[name] = str(provider())
+        except (OSError, ValueError, RuntimeError):
+            logging.getLogger(__name__).warning("扩展数据版本暂不可读：%s", name)
+    return {"versions": versions}
 
 
 @router.post("/refresh")

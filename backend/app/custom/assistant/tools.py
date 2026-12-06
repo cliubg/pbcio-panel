@@ -164,6 +164,7 @@ class ToolContext:
     data_dir: Path | None = None
     capabilities: Any = None
     financial_scheduler: Any = None
+    research_snapshot: dict | None = None
 
     @classmethod
     def build(
@@ -1642,7 +1643,9 @@ def _local_tool_schemas() -> list[dict[str, Any]]:
 
 def build_tool_schemas() -> list[dict[str, Any]]:
     """核心工具目录(因子/策略/能力/回测) + 本模块的页面查询工具。"""
-    return [*tool_catalog.build_tool_schemas(), *_local_tool_schemas()]
+    from app.custom.pbcio.assistant_tools import schemas
+
+    return [*tool_catalog.build_tool_schemas(), *_local_tool_schemas(), *schemas()]
 
 
 async def execute_assistant_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -1653,7 +1656,9 @@ async def execute_assistant_tool(name: str, args: dict[str, Any], ctx: ToolConte
     created / added / started, 模型要逐工具记住哪个字段表示"已生效"。统一补
     action_ok 后, 模型只需认一个字段 (原字段保留, 不破坏既有消费方)。
     """
-    handler = _LOCAL_TOOLS.get(name)
+    from app.custom.pbcio.assistant_tools import HANDLERS
+
+    handler = _LOCAL_TOOLS.get(name) or HANDLERS.get(name)
     if handler is not None:
         try:
             if asyncio.iscoroutinefunction(handler):

@@ -367,6 +367,7 @@ def _open_window(url: str) -> None:
     import webview  # type: ignore[import-not-found]
 
     from app.config import settings
+    from app.pbcio_runtime import persistent_build
 
     # 默认隐私模式会在退出后丢弃 localStorage；用户目录中的固定 profile 才能跨重启保留。
     storage_path = settings.data_dir / "webview"
@@ -375,7 +376,7 @@ def _open_window(url: str) -> None:
     # 配置备份导出、回测 CSV 等 <a download> 直链会点击无反应, 必须在 start() 前显式开启。
     webview.settings["ALLOW_DOWNLOADS"] = True
     window = webview.create_window(
-        _APP_NAME,
+        "PBCIO" if persistent_build() else _APP_NAME,
         url,
         width=1440,
         height=900,
@@ -425,6 +426,11 @@ def main() -> int:
         from app.plugins.tdxquant.probe import run_worker
 
         return run_worker()
+
+    from app.pbcio_runtime import launch_desktop, persistent_build
+
+    if persistent_build() or os.environ.get("PBCIO_SERVER") == "1":
+        return launch_desktop()
 
     instance_acquired = False
     listener = None

@@ -1,0 +1,252 @@
+from types import SimpleNamespace
+
+from app.custom.pbcio import assistant_tools
+from app.custom.pbcio.service import ResearchService
+
+
+def test_fund_classification_join_keeps_management_and_current_manager(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("fund_profiles", "tushare", [
+        {"symbol": "000001.OF", "name": "样本", "management": "真实管理人", "fund_type": "债券型", "invest_type": "成长型", "date": "2020-01-01", "asset_type": "fund"},
+        {"symbol": "999999.OF", "name": "尚未成立", "date": "2099-01-01"},
+    ])
+    service.store.publish("fund_classifications", "eastmoney", [{"symbol": "000001.OF", "category": "债券型-中短债"}])
+    service.store.publish("fund_managers", "tushare", [
+        {"symbol": "000001.OF", "date": "2020-01-01", "name": "共管甲", "begin_date": "2020-01-01"},
+        {"symbol": "000001.OF", "date": "2021-01-01", "name": "共管乙", "begin_date": "2021-01-01"},
+        {"symbol": "000001.OF", "date": "2022-01-01", "name": "已离任", "begin_date": "2022-01-01", "end_date": "2023-01-01"},
+        {"symbol": "000001.OF", "date": "2025-01-01", "name": "未来任职", "begin_date": "2099-01-01"},
+    ])
+    result = service.catalog(asset_type="fund", category="债券型-中短债", q="真实管理人")
+    assert result["total"] == 1
+    row = result["items"][0]
+    assert row["management"] == "真实管理人"
+    assert row["manager"] == "共管甲、共管乙"
+    assert service.catalog(asset_type="fund")["total"] == 1
+    assert "成长型" not in service.catalog(asset_type="fund")["categories"]
+    assert service.catalog(asset_type="fund", category="成长型")["total"] == 0
+    assert row["classification_status"] == "detailed_published"
+
+
+def test_future_announcements_are_archived_but_not_shown_as_current(tmp_path):
+    service = ResearchService(tmp_path)
+    rows = [
+        {"symbol": "000001.OF", "date": "2025-01-01", "ann_date": "20250102", "unit_nav": 1},
+        {"symbol": "000001.OF", "date": "2025-01-02", "announcement_date": "2099-01-01", "unit_nav": 2},
+    ]
+    service.store.publish("fund_nav", "tushare", rows)
+    assert len(service.store.rows("fund_nav")) == 2
+    assert [row["unit_nav"] for row in service.observations("fund_nav", "000001.OF")["rows"]] == [1]
+
+
+def test_source_selection_does_not_stitch_incompatible_price_bases(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("daily", "yahoo", [{"symbol": "AAPL.US", "date": "2026-01-01", "close": 10, "price_basis": "split_adjusted"}])
+    service.store.publish("daily", "tickflow_free", [{"symbol": "AAPL.US", "date": "2026-01-02", "close": 11, "price_basis": "raw"}])
+    ambiguous = service.observations("daily", "AAPL.US")
+    assert ambiguous["rows"] == []
+    assert set(ambiguous["available_sources"]) == {"yahoo", "tickflow_free"}
+    service.configure_source("yahoo", {}, True)
+    service.set_routes({"daily:AAPL.US": "yahoo"})
+    selected = service.observations("daily", "AAPL.US")
+    assert len(selected["rows"]) == 1
+    assert selected["rows"][0]["price_basis"] == "split_adjusted"
+
+
+def test_close_only_index_has_no_fabricated_candles_or_technical_levels(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("daily", "hsi", [{"symbol": "HSI.HK", "date": "2026-01-01", "close": 100, "open": None}])
+    assert service.technical("HSI.HK", "", "")["levels"] == {}
+    assert "收盘序列" in service.technical("HSI.HK", "", "")["summary"]
+
+
+def test_financial_filters_and_ai_share_exact_report_currency(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.store.publish("financials", "sec", [
+        {"symbol": "TSM.US", "date": "2025-12-31", "period_end": "2025-12-31", "table": "income", "currency": "TWD", "accession": "one", "revenue": 100, "net_profit": 25},
+        {"symbol": "TSM.US", "date": "2025-12-31", "period_end": "2025-12-31", "table": "income", "currency": "USD", "accession": "two", "revenue": 3, "net_profit": 1},
+    ])
+    monkeypatch.setattr(assistant_tools, "_service", lambda _ctx: service)
+    data = assistant_tools.research_data({"dataset": "financials", "symbol": "TSM.US", "period_end": "2025-12-31", "currency": "TWD", "table": "income", "accession": "one"}, SimpleNamespace())
+    assert len(data["rows"]) == 1
+    assert data["rows"][0]["revenue"] == 100
+    expected = service.financial_metrics("TSM.US", "2025-12-31", "TWD", "one")
+    actual = assistant_tools.research_analysis({"kind": "financial_metrics", "symbol": "TSM.US", "period_end": "2025-12-31", "currency": "TWD", "accession": "one"}, SimpleNamespace())
+    assert actual == expected
+    assert actual["rows"][0]["value"] == 25
+
+
+def test_credit_spread_requires_common_compiler_and_dates(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("yield_curve", "chinabond", [{"symbol": "CGB.CN", "date": "2026-01-01", "term_years": 3, "value": 0.01, "unit": "ratio"}])
+    service.store.publish("yield_curve", "chinamoney", [{"symbol": "AAA.CN", "date": "2026-01-01", "term_years": 3, "value": 0.02, "unit": "ratio"}])
+    assert service.spread("AAA.CN", "CGB.CN", 3, "", "")["rows"] == []
+    assert service.observations("yield_curve", "CGB.CN", filters={"term_years": 3})["rows"][0]["value"] == 0.01
+
+
+def test_fund_performance_uses_adjusted_nav_and_common_dates_not_accumulated_nav(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("fund_nav", "tushare", [
+        {"symbol": "000001.OF", "date": "2026-01-01", "unit_nav": 1, "adj_nav": 2, "accum_nav": 10},
+        {"symbol": "000001.OF", "date": "2026-01-02", "unit_nav": 0.8, "adj_nav": 2.2, "accum_nav": 100},
+        {"symbol": "000001.OF", "date": "2026-01-03", "unit_nav": 0.9, "adj_nav": None, "accum_nav": 101},
+    ])
+    service.store.publish("daily", "sample", [{"symbol": "INDEX", "date": f"2026-01-0{day}", "close": 100 + day} for day in (1, 2, 3)])
+    result = service.fund_performance("000001.OF", "INDEX", "2026-01-01", "2026-01-03")
+    assert result["fund_change_ratio"] == 0.1
+    assert result["missing_adjusted_nav"] == 1
+    assert result["count"] == 2
+    assert result["series"][0]["points"][-1]["value"] == 110.00000000000001
+
+
+def test_bad_adjusted_nav_halts_return_comparison_without_hiding_original_nav(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("fund_nav", "tushare", [
+        {"symbol": "161725.SZ", "date": "2026-06-01", "unit_nav": 1, "adj_nav": 4},
+        {"symbol": "161725.SZ", "date": "2026-06-02", "unit_nav": 0.985, "adj_nav": 1.04},
+    ])
+    result = service.fund_performance("161725.SZ", "INDEX", "", "")
+    assert result["series"] == []
+    assert result["quality_issues"][0]["date"] == "2026-06-02"
+    assert len(service.observations("fund_nav", "161725.SZ")["rows"]) == 2
+
+
+def test_fund_incremental_dispatch_is_bounded_to_business_dates_and_deduplicated(tmp_path):
+    service = ResearchService(tmp_path)
+    service.configure_source("tushare", {}, True)
+    request = {"source": "tushare", "dataset": "fund_nav", "params": {"latest_business_days": 3, "market": "O"}}
+    assert service.collect(request)["queued_jobs"] >= 7
+    service.collect(request)
+    jobs = service.jobs.list()
+    assert len(jobs) >= 7
+    from datetime import date
+
+    assert all(date.fromisoformat(job["request"]["params"]["date"]).weekday() < 5 for job in jobs)
+
+
+def test_ai_question_keeps_its_published_snapshot_during_a_background_update(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.store.publish("daily", "yahoo", [{"symbol": "AAPL.US", "date": "2026-01-01", "close": 100}])
+    ctx = SimpleNamespace(research_snapshot=service.store.manifest())
+    service.store.publish("daily", "yahoo", [{"symbol": "AAPL.US", "date": "2026-01-01", "close": 110}])
+    monkeypatch.setattr(assistant_tools, "_service", lambda _ctx: service)
+    result = assistant_tools.HANDLERS["research_data"]({"dataset": "daily", "symbol": "AAPL.US"}, ctx)
+    assert result["rows"][0]["close"] == 100
+    assert result["research_generation"] == 1
+    assert service.observations("daily", "AAPL.US")["rows"][0]["close"] == 110
+
+
+def test_ai_question_keeps_its_source_route_when_configuration_changes(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.store.publish("daily", "yahoo", [{"symbol": "AAPL.US", "date": "2026-01-01", "close": 100}])
+    service.store.publish("daily", "sina", [{"symbol": "AAPL.US", "date": "2026-01-01", "close": 120}])
+    service.set_routes({"daily:AAPL.US": "yahoo"})
+    ctx = SimpleNamespace(research_snapshot={**service.store.manifest(), "_research_config": service.config()})
+    service.set_routes({"daily:AAPL.US": "sina"})
+    monkeypatch.setattr(assistant_tools, "_service", lambda _ctx: service)
+    result = assistant_tools.HANDLERS["research_data"]({"dataset": "daily", "symbol": "AAPL.US"}, ctx)
+    assert result["source"] == "yahoo"
+    assert result["rows"][0]["close"] == 100
+    assert service.observations("daily", "AAPL.US")["rows"][0]["close"] == 120
+
+
+def test_ai_financial_data_preserves_the_published_structured_coverage_gap(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    metadata = {"structured_through": "2024-12-31", "financial_gap": {"period_end": "2025-12-31", "missing_tables": ["income"]}}
+    service.store.publish("financials", "sec", [{"symbol": "TSM.US", "date": "2025-12-31", "table": "shares", "total_shares": 100}], metadata)
+    monkeypatch.setattr(assistant_tools, "_service", lambda _ctx: service)
+    result = assistant_tools.research_data({"dataset": "financials", "symbol": "TSM.US"}, SimpleNamespace())
+    assert result["metadata"] == metadata
+
+
+def test_us_stock_market_route_preserves_index_sources_and_cn_fallback(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "nasdaq", [{"symbol": "AAPL.US", "asset_type": "stock"}])
+    service.store.publish("catalog", "fred", [{"symbol": "SECTOR.US", "asset_type": "index"}])
+    service.store.publish("daily", "yahoo", [{"symbol": "AAPL.US", "date": "2026-01-01", "close": 100}])
+    service.store.publish("daily", "fred", [{"symbol": "SECTOR.US", "date": "2026-01-01", "close": 200}])
+    service.set_routes({"daily:US": "yahoo"})
+    assert service.observations("daily", "AAPL.US")["source"] == "yahoo"
+    assert service.observations("daily", "SECTOR.US")["source"] == "fred"
+    assert service.observations("daily", "000001.SZ")["source"] == ""
+
+
+def test_official_halt_isolates_conflicting_vendor_quote_without_deleting_it(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("daily", "yahoo", [{"symbol": "SVA.US", "date": "2026-11-20", "close": 4}])
+    service.store.publish("trading_status", "nasdaq", [{"symbol": "SVA.US", "date": "2026-12-03", "observed_at": "2026-12-03T23:00:00Z", "halted": True, "halt_start_date": "2019-02-22"}])
+    result = service.observations("daily", "SVA.US")
+    assert result["rows"] == []
+    assert result["isolated_rows"] == 1
+    assert "停牌" in result["reason"]
+    assert service.store.rows("daily", symbol="SVA.US")[0]["close"] == 4
+    service.store.publish("trading_status", "nasdaq", [{"symbol": "SVA.US", "date": "2026-12-04", "halted": False}])
+    service.store.publish("daily", "yahoo", [{"symbol": "SVA.US", "date": "2026-12-04", "close": 5}])
+    # Not being in a later halt feed does not legitimize the old bad quote.
+    assert [row["close"] for row in service.observations("daily", "SVA.US")["rows"]] == [5]
+
+
+def test_daily_price_reminder_persists_one_event_per_day_and_respects_price_basis(tmp_path):
+    service = ResearchService(tmp_path)
+    row = {"symbol": "AAPL.US", "date": "2026-01-01", "close": 100, "price_basis": "split_adjusted", "currency": "USD"}
+    service.store.publish("daily", "yahoo", [row])
+    service.save_reminder("AAPL.US", 105, "gte")
+    assert service.evaluate_reminders({"AAPL.US"})["triggered"] == 0
+    service.store.publish("daily", "yahoo", [{**row, "date": "2026-01-02", "close": 106}])
+    assert service.evaluate_reminders({"AAPL.US"})["triggered"] == 1
+    assert service.evaluate_reminders({"AAPL.US"})["triggered"] == 0
+    assert ResearchService(tmp_path).reminders()["events"][0]["close"] == 106
+    service.store.publish("daily", "yahoo", [{**row, "date": "2026-01-03", "close": 110, "price_basis": "raw"}])
+    assert service.evaluate_reminders({"AAPL.US"})["triggered"] == 0
+
+
+def test_one_market_schedule_dispatches_current_universe_by_whole_source_route(tmp_path):
+    service = ResearchService(tmp_path)
+    service.configure_source("yahoo", {}, True)
+    service.configure_source("tickflow_free", {}, True)
+    service.store.publish("catalog", "nasdaq", [{"symbol": "AAPL.US", "asset_type": "stock", "market": "US"}, {"symbol": "OTHER.US", "asset_type": "stock", "market": "US"}])
+    service.set_routes({"daily:US": "yahoo", "daily:OTHER.US": "tickflow_free"})
+    request = {"source": "yahoo", "dataset": "daily", "params": {"all_symbols": True, "follow_routes": True, "market": "US", "asset_type": "stock", "rolling_days": 7}}
+    assert service.collect(request)["queued_jobs"] == 2
+    service.collect(request)
+    jobs = service.jobs.list()
+    assert len(jobs) == 2
+    assert {job["request"]["source"]: job["request"]["params"]["symbols"] for job in jobs} == {"yahoo": ["AAPL.US"], "tickflow_free": ["OTHER.US"]}
+
+
+def test_halt_feed_dispatch_uses_one_official_request_instead_of_daily_price_routes(tmp_path):
+    service = ResearchService(tmp_path)
+    service.configure_source("nasdaq", {}, True)
+    service.store.publish("catalog", "nasdaq", [{"symbol": f"TEST{index}.US", "asset_type": "stock", "market": "US"} for index in range(100)])
+    service.set_routes({"daily:US": "yahoo"})
+    result = service.collect({"source": "nasdaq", "dataset": "trading_status", "params": {"all_symbols": True, "follow_routes": True, "market": "US", "asset_type": "stock"}})
+    assert result["queued_jobs"] == 1
+    assert len(service.jobs.list()[0]["request"]["params"]["symbols"]) == 100
+
+
+def test_adjustment_revision_queues_whole_window_without_stitching_a_short_slice(tmp_path):
+    service = ResearchService(tmp_path)
+    old = [{"symbol": "AAPL.US", "date": day, "close": value, "price_basis": "split_adjusted"} for day, value in (("2025-01-01", 100), ("2025-12-01", 120))]
+    service.store.publish("daily", "yahoo", old)
+    incoming = [{"symbol": "AAPL.US", "date": "2025-12-01", "close": 60, "price_basis": "split_adjusted"}, {"symbol": "AAPL.US", "date": "2025-12-02", "close": 61, "price_basis": "split_adjusted"}]
+    normal, jobs = service._validate_price_revision("yahoo", {"rolling_days": 7}, incoming, 2)
+    assert normal == []
+    assert len(jobs) == 1
+    request = service.jobs.get(jobs[0]["job_id"])["request"]
+    assert request["params"]["start_date"] == "2025-01-01"
+    assert request["params"]["force_full_refresh"] is True
+    assert service.store.rows("daily", symbol="AAPL.US")[-1]["close"] == 120
+
+
+def test_macro_comparison_keeps_negative_source_values_and_only_aligns_real_dates(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("series", "fred", [{"symbol": "OIL", "date": "2020-04-17", "value": 20}, {"symbol": "OIL", "date": "2020-04-20", "value": -10}])
+    service.store.publish("series", "fred", [{"symbol": "FX", "date": "2020-04-17", "value": 7}, {"symbol": "FX", "date": "2020-04-20", "value": 7.1}])
+    result = service.compare(["OIL", "FX"], "", "", "series")
+    assert result["series"][0]["points"][-1]["value"] == -50
+
+
+def test_filing_announcement_date_remains_a_visible_filing_date_for_old_tables(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("filings", "sec", [{"symbol": "AAPL.US", "date": "2025-11-01", "announcement_date": "2025-11-01", "form": "10-K", "source_url": "https://www.sec.gov/example.htm"}])
+    assert service.observations("filings", "AAPL.US")["rows"][0]["filing_date"] == "2025-11-01"

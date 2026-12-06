@@ -88,6 +88,25 @@ async def _drive_chat(
     return events
 
 
+async def test_dpm_manual_decision_still_requires_confirmation_when_general_auto_approve_is_on(monkeypatch):
+    monkeypatch.setattr(assistant_actions, "auto_approve_enabled", lambda: True)
+
+    async def reject(action):
+        await assistant_actions.registry.resolve(action.call_id, False)
+        return "denied"
+
+    monkeypatch.setattr(assistant_actions.registry, "await_decision", reject)
+    executed = []
+
+    async def execute(name, args, ctx):
+        executed.append(name)
+        return {"ok": True}
+
+    events = await _drive_chat(monkeypatch, [{"id": "dpm", "name": "research_quant_acknowledge", "arguments": '{"run_id":"aaaaaaaaaaaaaaaaaaaaaaaa","decision":"confirm"}'}], execute)
+    assert any(event["type"] == "action_confirm" for event in events)
+    assert executed == []
+
+
 # round_end 的 tool_calls 是扁平结构 (id/name/arguments), 不是 OpenAI 的嵌套 function 对象
 CALL = [{"id": "c1", "name": "add_to_watchlist", "arguments": "{}"}]
 

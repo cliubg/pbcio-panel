@@ -1,0 +1,262 @@
+"""Versioned research tables using TSP's Parquet and atomic-file primitives."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+import threading
+import time
+from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from app.services.fs_utils import atomic_write_parquet, atomic_write_text
+from app.services.mining_process_lock import MiningProcessLock, MiningProcessLockError
+
+_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_DIRECTORIES = {"catalog", "issuer_reference", "fund_profiles", "fund_classifications", "fund_managers", "futures_contracts"}
+_VERSION_FIELDS = (
+    "record_id", "accession", "period_start", "period_end", "form", "table",
+    "field", "indicator", "term_years", "rating", "curve_id", "price_basis",
+    "begin_date", "end_date", "manager_id", "manager_name", "name", "currency", "unit",
+)
+_READ_SNAPSHOT: ContextVar[tuple[str, dict] | None] = ContextVar("pbcio_read_snapshot", default=None)
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def read_json(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, value: Any, *, private: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(
+        path, json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2),
+        mode=0o600 if private else None, durable=True,
+    )
+
+
+def _valid_name(value: str) -> str:
+    if not _NAME.fullmatch(value):
+        raise ValueError("无效的数据集或来源标识")
+    return value
+
+
+def _row_key(row: dict) -> str:
+    if row.get("record_id"):
+        return hashlib.sha256(f"{row['symbol']}|{row['record_id']}".encode()).hexdigest()
+    identity = [row.get("symbol", ""), row.get("date", "")]
+    identity.extend(row.get(field) for field in _VERSION_FIELDS)
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class ResearchStore:
+    def __init__(self, data_dir: Path):
+        self.root = Path(data_dir) / "pbcio"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.manifest_path = self.root / "manifest.json"
+        self._mutex = threading.RLock()
+        self._writer = MiningProcessLock(self.root / "publish")
+        self._manifest_cache: dict | None = None
+        self._manifest_stat: tuple | None = None
+        self._bulk_symbol_cache: dict[str, set[str]] = {}
+
+    @contextmanager
+    def _publish_guard(self):
+        with self._mutex:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    self._writer.acquire(role="pbcio-publish")
+                    break
+                except MiningProcessLockError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                self._writer.release()
+
+    def manifest(self) -> dict:
+        snapshot = _READ_SNAPSHOT.get()
+        if snapshot is not None and snapshot[0] == str(self.root.resolve()):
+            return snapshot[1]
+        with self._mutex:
+            try:
+                stat = self.manifest_path.stat()
+                identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+            except FileNotFoundError:
+                return {"schema": 1, "generation": 0, "datasets": {}}
+            if identity != self._manifest_stat:
+                self._manifest_cache = read_json(self.manifest_path, {})
+                self._manifest_stat = identity
+            return self._manifest_cache
+
+    @contextmanager
+    def read_snapshot(self, manifest: dict):
+        token = _READ_SNAPSHOT.set((str(self.root.resolve()), manifest))
+        try:
+            yield
+        finally:
+            _READ_SNAPSHOT.reset(token)
+
+    def publish(self, dataset: str, source: str, rows: list[dict], metadata: dict | None = None) -> dict:
+        """Commit immutable objects first, then atomically publish their pointers."""
+        snapshot = _READ_SNAPSHOT.get()
+        if snapshot is not None and snapshot[0] == str(self.root.resolve()):
+            raise RuntimeError("固定研究版本只允许读取")
+        _valid_name(dataset)
+        _valid_name(source)
+        if not rows:
+            raise ValueError("来源返回空数据，保留上次有效发布")
+        grouped: dict[str, list[dict]] = defaultdict(list)
+        bulk_nav = dataset in {"fund_nav", "trading_status"} and len({row.get("symbol") for row in rows}) > 1000
+        for original in rows:
+            row = dict(original)
+            row["source"] = source
+            symbol = str(row.get("symbol") or row.get("series_id") or row.get("code") or dataset)
+            row["symbol"] = symbol
+            row["date"] = str(row.get("date") or row.get("period_end") or row.get("nav_date") or "")
+            # Enforce serializability before touching a published snapshot.
+            json.dumps(row, allow_nan=False)
+            entity = "__all__" if dataset in _DIRECTORIES else symbol
+            if bulk_nav:
+                entity = "__all__" + row["date"]
+            if dataset in {"catalog", "issuer_reference"} and metadata and metadata.get("scope"):
+                entity += "_" + hashlib.sha256(str(metadata["scope"]).encode()).hexdigest()[:16]
+            grouped[entity].append(row)
+        with self._publish_guard():
+            manifest = copy.deepcopy(self.manifest())
+            if dataset == "catalog" and (metadata or {}).get("replace_source"):
+                manifest["datasets"].setdefault(dataset, {})[source] = {}
+            entries = manifest["datasets"].setdefault(dataset, {}).setdefault(source, {})
+            written = 0
+            for entity, incoming in grouped.items():
+                existing = entries.get(entity)
+                previous = self._read_object(existing) if existing and not (metadata or {}).get("replace_entities") else []
+                if dataset in {"catalog", "issuer_reference"}:
+                    merged = {row["symbol"]: row for row in incoming}
+                elif dataset in {"fund_profiles", "fund_classifications"}:
+                    merged = {row["symbol"]: row for row in previous}
+                    merged.update({row["symbol"]: row for row in incoming})
+                else:
+                    merged = {_row_key(row): row for row in previous}
+                    merged.update({_row_key(row): row for row in incoming})
+                ordered = sorted(merged.values(), key=lambda row: (row["date"], row["symbol"], _row_key(row)))
+                serialized = [
+                    {"symbol": row["symbol"], "date": row["date"], "payload": json.dumps(row, ensure_ascii=False, allow_nan=False)}
+                    for row in ordered
+                ]
+                fingerprint = hashlib.sha256(
+                    json.dumps(serialized, ensure_ascii=False, sort_keys=True).encode(),
+                ).hexdigest()
+                relative = Path("objects") / dataset / source / f"{fingerprint}.parquet"
+                target = self.root / relative
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    atomic_write_parquet(pl.DataFrame(serialized), target)
+                dates = [row["date"] for row in ordered if row["date"]]
+                usable_dates = [day for day in dates if day <= datetime.now(UTC).date().isoformat()]
+                entries[entity] = {
+                    "path": str(relative), "sha256": fingerprint,
+                    "rows": len(ordered), "first_date": min(dates) if dates else None,
+                    "last_date": max(dates) if dates else None,
+                    "latest_observed_date": max(usable_dates) if usable_dates else None,
+                    "symbols": len({row["symbol"] for row in ordered}),
+                    "future_dated_rows": sum(day > datetime.now(UTC).date().isoformat() for day in dates),
+                    "updated_at": now_iso(), "metadata": metadata or {},
+                }
+                written += len(incoming)
+            manifest["generation"] += 1
+            manifest["published_at"] = now_iso()
+            write_json(self.manifest_path, manifest)
+            return {"rows_received": written, "entities": len(grouped), "generation": manifest["generation"]}
+
+    def _read_object(self, entry: dict, *, symbol: str | None = None, start: str = "", end: str = "") -> list[dict]:
+        relative = Path(entry["path"])
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("发布索引包含无效路径")
+        frame = pl.scan_parquet(self.root / relative)
+        if symbol:
+            frame = frame.filter(pl.col("symbol") == symbol)
+        if start:
+            frame = frame.filter(pl.col("date") >= start)
+        if end:
+            frame = frame.filter(pl.col("date") <= end)
+        return [json.loads(value) for value in frame.select("payload").collect()["payload"]]
+
+    def rows(
+        self, dataset: str, *, symbol: str | None = None, source: str | None = None,
+        start: str = "", end: str = "", limit: int = 10000,
+    ) -> list[dict]:
+        _valid_name(dataset)
+        if source:
+            _valid_name(source)
+        providers = self.manifest()["datasets"].get(dataset, {})
+        records: list[dict] = []
+        for provider, entities in providers.items():
+            if source and provider != source:
+                continue
+            if symbol:
+                selected = ([entities[symbol]] if symbol in entities else []) + [entry for key, entry in entities.items() if key.startswith("__all__")]
+            else:
+                selected = list(entities.values())
+            for entry in sorted(selected, key=lambda item: item.get("updated_at", "")):
+                if start and entry.get("last_date") and entry["last_date"] < start:
+                    continue
+                if end and entry.get("first_date") and entry["first_date"] > end:
+                    continue
+                records.extend(self._read_object(entry, symbol=symbol, start=start, end=end))
+        records = list({(row.get("source"), _row_key(row)): row for row in records}.values())
+        records.sort(key=lambda row: (row["date"], row["symbol"]))
+        return records[-max(1, min(limit, 1000000)):]
+
+    def coverage(self) -> list[dict]:
+        output = []
+        for dataset, sources in self.manifest()["datasets"].items():
+            for source, entities in sources.items():
+                entries = list(entities.values())
+                symbols = {key for key in entities if not key.startswith("__all__")}
+                for key, entry in entities.items():
+                    if not key.startswith("__all__"):
+                        continue
+                    relative = Path(entry["path"])
+                    if relative.is_absolute() or ".." in relative.parts:
+                        raise ValueError("发布索引包含无效路径")
+                    cache_key = str(relative)
+                    with self._mutex:
+                        if cache_key not in self._bulk_symbol_cache:
+                            if len(self._bulk_symbol_cache) >= 16:
+                                self._bulk_symbol_cache.pop(next(iter(self._bulk_symbol_cache)))
+                            self._bulk_symbol_cache[cache_key] = set(pl.scan_parquet(self.root / relative).select("symbol").unique().collect()["symbol"])
+                        symbols.update(self._bulk_symbol_cache[cache_key])
+                first = [row["first_date"] for row in entries if row.get("first_date")]
+                last = [row.get("latest_observed_date", row.get("last_date")) for row in entries]
+                today = datetime.now(UTC).date().isoformat()
+                last = [day for day in last if day and day <= today]
+                output.append({
+                    "dataset": dataset, "source": source, "entities": len(entities),
+                    "symbols": len(symbols),
+                    "partition_symbol_instances": sum(row.get("symbols", 1) for row in entries),
+                    "rows": sum(row["rows"] for row in entries),
+                    "rows_count_basis": "当前发布分区累计记录，跨分区重叠未去重；单标的查询按记录身份去重",
+                    "future_dated_rows": sum(row.get("future_dated_rows", 0) for row in entries),
+                    "date_role": "档案或目录字段，非行情日期" if dataset in _DIRECTORIES else "实际观测日期",
+                    "first_date": min(first) if first else None,
+                    "last_date": max(last) if last else None,
+                    "oldest_entity_date": min(last) if last else None,
+                    "updated_at": max(row["updated_at"] for row in entries),
+                })
+        return output

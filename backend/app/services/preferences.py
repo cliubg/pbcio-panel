@@ -1365,6 +1365,8 @@ def set_nav_layout(value: dict | None, hidden: list[str] | None = None) -> dict 
             updates["nav_order"] = flat_nav_order(cleaned)
         if hidden is not None:
             updates["nav_hidden"] = list(dict.fromkeys(x for x in hidden if x != "/"))
+        if cleaned and any(node.get("id", "").startswith("group:pbcio-") for node in cleaned["items"]):
+            updates["ui_prefs"] = {**get_ui_prefs(), "pbcio_nav_v": "1"}
         save(updates)
     return cleaned
 
@@ -1503,6 +1505,7 @@ def set_dashboard_layout(value: dict | None) -> dict | None:
 # 改存 preferences.json 并与 localStorage 双向同步: 后端是权威副本 (跨端口/多端一致),
 # localStorage 保留为同步读取的本地缓存 (通知/语音/缩放等在非 React 路径即时读取)。
 _UI_PREFS_KEYS = (
+    "pbcio_nav_v",
     "alert_toast_enabled",
     "alert_toast_max",
     "alert_sound_enabled",
