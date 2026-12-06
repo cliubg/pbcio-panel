@@ -19,6 +19,7 @@ def research_catalog(args: dict, ctx) -> dict:
         asset_type=str(args.get("asset_type", "")), category=str(args.get("category", "")),
         operation=str(args.get("operation", "")),
         investment=str(args.get("investment", "")), exchange=str(args.get("exchange", "")), security_type=str(args.get("security_type", "")), common_only=bool(args.get("common_only", False)),
+        invest_type=str(args.get("invest_type", "")),
         limit=max(1, min(int(args.get("limit", 25)), 100)),
     )
 
@@ -213,8 +214,8 @@ def schemas() -> list[dict[str, Any]]:
         ("research_route_rollback", "恢复指定变更之前的读取来源，并暂停该变更新增的计划。若来源已再次改变会拒绝覆盖。", {"event_id": string}, ["event_id"]),
         (
             "research_catalog",
-            "查询PBCIO全部研究目录，支持美股个股/ADR/REIT、三地指数、公募基金和宏观序列。先取真实symbol和所属market，数据读取用research_data。",
-            {"query": string, "market": string, "asset_type": string, "category": string, "operation": string, "investment": string, "exchange": string, "security_type": string, "common_only": {"type": "boolean"}, "limit": {"type": "integer"}},
+            "查询PBCIO全部研究目录，支持美股个股/ADR/REIT、三地指数、公募基金和宏观序列。先取真实symbol和market，读取用research_data。基金源报投资方式可用invest_type等值筛选，选项见investment_types；增强指数型、被动指数型与含糊的增强型分开，不按名称推断，也不替代category细分类。",
+            {"query": string, "market": string, "asset_type": string, "category": string, "operation": string, "investment": string, "invest_type": string, "exchange": string, "security_type": string, "common_only": {"type": "boolean"}, "limit": {"type": "integer"}},
             [],
         ),
         (

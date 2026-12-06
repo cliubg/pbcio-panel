@@ -65,6 +65,19 @@ it('opens an index detail from the full directory and returns without losing its
   expect(getResearchContext()?.filters?.category).toBe('宽基')
 })
 
+it('keeps the source investment type independent from the fund category in queries and AI context', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [], total: 0, categories: ['指数型-股票'], investment_types: ['被动指数型', '增强指数型'] })
+  await mount(<Funds />, '/research/funds?category=指数型-股票&invest_type=增强指数型')
+  const select = host.querySelector('[aria-label="投资方式（源报）"]') as HTMLSelectElement
+  expect(select.value).toBe('增强指数型')
+  expect(api.pbcioCatalog).toHaveBeenCalledWith(expect.objectContaining({ category: '指数型-股票', invest_type: '增强指数型' }))
+  expect(getResearchContext()?.filters?.invest_type).toBe('增强指数型')
+  await act(async () => { select.value = '被动指数型'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(api.pbcioCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ category: '指数型-股票', invest_type: '被动指数型' }))
+  expect(getResearchContext()?.filters?.category).toBe('指数型-股票')
+  expect(getResearchContext()?.filters?.invest_type).toBe('被动指数型')
+})
+
 it('resolves the legacy policy-bond code and keeps spread benchmarks in the same compiler', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
     { symbol: 'CFETS_CDB.CN', name: 'CFETS 国开债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },

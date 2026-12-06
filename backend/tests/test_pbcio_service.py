@@ -30,6 +30,22 @@ def test_fund_classification_join_keeps_management_and_current_manager(tmp_path)
     assert row["classification_status"] == "detailed_published"
 
 
+def test_fund_investment_type_is_a_separate_exact_source_filter(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.store.publish("fund_profiles", "tushare", [
+        {"symbol": "001001.OF", "name": "样本甲", "market": "CN", "asset_type": "fund", "date": "2020-01-01", "fund_type": "股票型", "invest_type": "增强指数型"},
+        {"symbol": "001002.OF", "name": "名称含指数增强但源报被动", "market": "CN", "asset_type": "fund", "date": "2020-01-01", "fund_type": "股票型", "invest_type": "被动指数型"},
+        {"symbol": "001003.OF", "name": "样本丙", "market": "CN", "asset_type": "fund", "date": "2020-01-01", "fund_type": "股票型", "invest_type": "增强型"},
+    ])
+    result = service.catalog(asset_type="fund", market="CN", category="股票型", invest_type="增强指数型")
+    assert [row["symbol"] for row in result["items"]] == ["001001.OF"]
+    assert set(result["investment_types"]) == {"增强指数型", "被动指数型", "增强型"}
+    assert "增强指数型" not in result["categories"]
+    monkeypatch.setattr(assistant_tools, "_service", lambda ctx: service)
+    answer = assistant_tools.research_catalog({"asset_type": "fund", "market": "CN", "category": "股票型", "invest_type": "增强指数型"}, None)
+    assert [row["symbol"] for row in answer["items"]] == ["001001.OF"]
+
+
 def test_future_announcements_are_archived_but_not_shown_as_current(tmp_path):
     service = ResearchService(tmp_path)
     rows = [

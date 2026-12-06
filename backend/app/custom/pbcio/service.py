@@ -465,7 +465,7 @@ class ResearchService:
             self._catalog_rows, self._catalog_key = output, identity
             return output
 
-    def catalog(self, *, q: str = "", market: str = "", asset_type: str = "", category: str = "", operation: str = "", investment: str = "", exchange: str = "", security_type: str = "", common_only: bool = False, offset: int = 0, limit: int = 50) -> dict:
+    def catalog(self, *, q: str = "", market: str = "", asset_type: str = "", category: str = "", operation: str = "", investment: str = "", invest_type: str = "", exchange: str = "", security_type: str = "", common_only: bool = False, offset: int = 0, limit: int = 50) -> dict:
         rows = self._local_catalog() + self._published_catalog()
         merged = {row["symbol"]: dict(row) for row in rows}
         seed_names = {symbol: name for symbol, name, _, _, _ in _INDEX_SEEDS}
@@ -486,6 +486,7 @@ class ResearchService:
             and (not category or row.get("category") == category or row.get("fund_type") == category)
             and (not operation or row.get("operation_type") == operation or (operation == "QDII" and str(row.get("category", "")).startswith("QDII")))
             and (not investment or (investment == "QDII" and str(row.get("category", "")).startswith("QDII")))
+            and (not invest_type or row.get("invest_type") == invest_type)
             and (not exchange or row.get("exchange") == exchange)
             and (not security_type or row.get("type") == security_type)
             and (not common_only or row["symbol"] in _COMMON_INDICES)
@@ -509,7 +510,8 @@ class ResearchService:
         category_fields = ("category", "fund_type") if asset_type == "fund" else ("category",)
         categories = sorted({str(row.get(key) or "") for row in merged.values() if not asset_type or row.get("asset_type") == asset_type for key in category_fields} - {""})
         exchanges = sorted({str(row.get("exchange") or "") for row in merged.values() if (not asset_type or row.get("asset_type") == asset_type) and (not market or row.get("market") == market)} - {""})
-        return {"items": page, "total": len(selected), "categories": categories, "exchanges": exchanges}
+        investment_types = sorted({str(row["invest_type"]) for row in merged.values() if row.get("asset_type") == "fund" and row.get("invest_type") and (not row.get("date") or row["date"] <= datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat())})
+        return {"items": page, "total": len(selected), "categories": categories, "exchanges": exchanges, "investment_types": investment_types}
 
     def observations(self, dataset: str, symbol: str, *, source: str = "", start: str = "", end: str = "", limit: int = 5000, filters: dict | None = None) -> dict:
         routes = self.config()["routes"]

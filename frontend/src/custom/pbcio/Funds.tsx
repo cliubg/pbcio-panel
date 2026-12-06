@@ -21,13 +21,14 @@ export function Funds() {
   const category = params.get('category') || ''
   const operation = params.get('operation') || ''
   const investment = params.get('investment') || ''
+  const investType = params.get('invest_type') || ''
   const symbol = params.get('symbol') || ''
   const start = params.get('start') || defaults.start
   const end = params.get('end') || defaults.end
   const view = params.get('view') || 'profile'
   const benchmark = params.get('benchmark') || '000300.SH'
   const offset = Number(params.get('offset') || 0)
-  const query = { q, asset_type: 'fund', category, operation, investment, market: 'CN', offset, limit: 40 }
+  const query = { q, asset_type: 'fund', category, operation, investment, invest_type: investType, market: 'CN', offset, limit: 40 }
   const catalog = useQuery({ queryKey: QK.pbcioCatalog(query), queryFn: () => api.pbcioCatalog(query) })
   const qc = useQueryClient()
   const selectedQuery = { symbol }
@@ -73,7 +74,7 @@ export function Funds() {
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',
-      filters: { category, operation, investment, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || 'tushare' : profile.data?.source || 'tushare' },
+      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || 'tushare' : profile.data?.source || 'tushare' },
     }} />
     <div className="pbcio-body space-y-5">
       <div className="pbcio-controls">
@@ -81,6 +82,7 @@ export function Funds() {
         <label className="text-sm">分类 <select value={category} className={inputClass} onChange={event => update({ category: event.target.value, offset: '', symbol: '' })}>
           <option value="">全部</option>{(catalog.data?.categories ?? ['股票型', '混合型', '债券型', '货币市场型', 'FOF', 'REITs']).map(value => <option key={value}>{value}</option>)}
         </select></label>
+        <label className="text-sm">投资方式（源报） <select aria-label="投资方式（源报）" className={inputClass} value={investType} onChange={event => update({ invest_type: event.target.value, offset: '', symbol: '', report_period: '' })}><option value="">全部</option>{(catalog.data?.investment_types ?? []).map(value => <option key={value}>{value}</option>)}</select></label>
         <label className="text-sm">运作类型 <select className={inputClass} value={operation} onChange={event => update({ operation: event.target.value, offset: '', symbol: '' })}><option value="">全部</option><option>ETF</option><option>LOF</option></select></label>
         <label className="text-sm">投资维度 <select className={inputClass} value={investment} onChange={event => update({ investment: event.target.value, offset: '', symbol: '' })}><option value="">全部</option><option>QDII</option></select></label>
       </div>

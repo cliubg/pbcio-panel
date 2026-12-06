@@ -2855,7 +2855,7 @@ export interface LabReport {
 // ===== API surface =====
 export const api = {
   pbcioCatalog: (params: Record<string, string | number> = {}) =>
-    request<{ items: import('./pbcioTypes').ResearchEntity[]; total: number; categories?: string[]; exchanges?: string[] }>(
+    request<{ items: import('./pbcioTypes').ResearchEntity[]; total: number; categories?: string[]; exchanges?: string[]; investment_types?: string[] }>(
       '/api/custom/pbcio/catalog?' + new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),
   pbcioObservations: (dataset: string, params: Record<string, string | number> = {}) =>

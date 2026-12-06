@@ -119,9 +119,9 @@ class ComparisonRequest(BaseModel):
 @router.get("/catalog")
 def catalog(
     request: Request, q: str = Query("", max_length=120), market: str = "", asset_type: str = "",
-    category: str = "", operation: str = "", investment: str = "", exchange: str = "", security_type: str = "", common_only: bool = False, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100000),
+    category: str = "", operation: str = "", investment: str = "", invest_type: str = Query("", max_length=80), exchange: str = "", security_type: str = "", common_only: bool = False, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100000),
 ):
-    return _service(request).catalog(q=q, market=market, asset_type=asset_type, category=category, operation=operation, investment=investment, exchange=exchange, security_type=security_type, common_only=common_only, offset=offset, limit=limit)
+    return _service(request).catalog(q=q, market=market, asset_type=asset_type, category=category, operation=operation, investment=investment, invest_type=invest_type, exchange=exchange, security_type=security_type, common_only=common_only, offset=offset, limit=limit)
 
 
 @router.get("/sources")
