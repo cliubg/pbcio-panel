@@ -413,6 +413,18 @@ def test_manual_acknowledgement_binds_real_signals_and_never_trades(tmp_path):
     assert service.list_acknowledgements("DPM")["latest_user_decision"] is None
 
 
+def test_archived_manual_decisions_remain_readable_without_a_configured_runner(tmp_path):
+    service, task = configured_dpm(tmp_path)
+    request = {"run_id": task["id"], "decision": "defer", "test_only": True}
+    receipt = service.acknowledge("DPM", request)
+    service.config_path.rename(service.config_path.with_name("strategies.backup.json"))
+
+    listed = QuantService(tmp_path).list_acknowledgements("DPM", task["id"])
+    assert listed == {"acknowledgements": [receipt], "latest_user_decision": None}
+    with pytest.raises(ValueError, match="尚未配置"):
+        service.acknowledge("DPM", request)
+
+
 def test_manual_acknowledgement_rejects_forged_symbols_and_halted_inputs(tmp_path):
     service, task = configured_dpm(tmp_path)
     with pytest.raises(ValueError, match="以外"):

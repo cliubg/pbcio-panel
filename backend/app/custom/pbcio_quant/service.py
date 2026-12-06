@@ -371,7 +371,8 @@ class QuantService:
         return payload
 
     def list_acknowledgements(self, strategy_id: str, run_id: str | None = None, limit: int = 50) -> dict:
-        self._entry(strategy_id)
+        if strategy_id not in STRATEGIES:
+            raise ValueError("未知量化策略")
         if run_id is not None:
             run = self.get_run(run_id)
             if run["strategy_id"] != strategy_id:

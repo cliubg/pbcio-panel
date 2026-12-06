@@ -5,7 +5,7 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { DailyReminders } from './Reminders'
-import { Button, inputClass, LineChart, Metrics, Notice, PagedRecords, Records, ResearchHeader, Tabs, actionError, formatNumber, usePageContext, useSelection } from './ui'
+import { Button, inputClass, LineChart, Metrics, Notice, PagedRecords, Records, ResearchHeader, Tabs, actionError, formatNumber, statusLabel, usePageContext, useSelection } from './ui'
 import { researchLink } from './researchLinks'
 
 const Screener = lazy(() => import('@/pages/Screener').then(module => ({ default: module.Screener })))
@@ -171,7 +171,7 @@ export function Strategies() {
         {selected && <section className="space-y-4 rounded-lg border border-border p-4">
           <h2 className="font-semibold">{selected.name} · {selected.id}</h2>
           <p className="text-sm text-secondary">{selected.reason || ''}</p>
-          <Metrics items={[{ label: '运行状态', value: ({ HEALTHY: '输入可用', WATCH: '需关注', HALT: '暂停买卖' } as Record<string, string>)[selected.status] || selected.status }, { label: '实际输入截止', value: selected.input_as_of || '—' }, { label: '有效模型版本', value: <code className="text-sm" title={selected.model_version}>{selected.model_version && selected.model_version.length > 24 ? selected.model_version.slice(0, 14) + '…' + selected.model_version.slice(-6) : selected.model_version || '—'}</code>, note: '完整版本见下方模型记录' }]} />
+          <Metrics items={[{ label: '运行状态', value: statusLabel(selected.status) }, { label: '实际输入截止', value: selected.input_as_of || '—' }, { label: '有效模型版本', value: <code className="text-sm" title={selected.model_version}>{selected.model_version && selected.model_version.length > 24 ? selected.model_version.slice(0, 14) + '…' + selected.model_version.slice(-6) : selected.model_version || '—'}</code>, note: '完整版本见下方模型记录' }]} />
           <div className="flex flex-wrap gap-3">
             <label className="text-sm">目标日期 <input type="date" className={inputClass} value={date} onChange={event => setDate(event.target.value)} /></label>
             <Button disabled={submit.isPending} onClick={() => submit.mutate('infer')}>按有效输入生成信号</Button>
@@ -266,7 +266,7 @@ export function Overview() {
         <div className="grid gap-3 sm:grid-cols-2">{assets.map(asset => <Link key={asset.name} to={asset.path} className="space-y-2 rounded-lg border border-border bg-surface p-4 hover:bg-overlay"><div className="font-semibold">{asset.name} ↗</div><p className="text-xs text-secondary">{asset.detail}</p></Link>)}</div>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"><div><h2 className="font-medium">待处理事项</h2><p className="mt-1 text-sm text-secondary">最近 {jobs.data?.jobs.length ?? 0} 项更新中有 {failures.length} 项失败或部分完成</p></div><Link className="text-sm text-accent underline" to="/research/tasks">查看任务与重试 ↗</Link></div>
         <h2 className="font-medium">六套量化策略</h2>
-        <Records rows={(quant.data?.strategies ?? []).map(row => ({ ...row, state_label: ({ ready: '就绪', running: '运行中', HALT: '暂停买卖', halt: '暂停买卖', blocked: '等待处理', unavailable: '未就绪' } as Record<string, string>)[row.status] || row.status }))} columns={[['name', '策略'], ['state_label', '状态'], ['input_as_of', '数据截止'], ['reason', '需处理事项']]} />
+        <Records rows={quant.data?.strategies ?? []} columns={[['name', '策略'], ['status', '状态'], ['input_as_of', '数据截止'], ['reason', '需处理事项']]} />
         <div className="flex flex-wrap gap-4 text-sm"><Link className="text-accent underline" to="/research/strategies">进入策略库 ↗</Link><Link className="text-accent underline" to="/research/coverage">核对完整数据覆盖 ↗</Link></div>
       </>}
     </div>

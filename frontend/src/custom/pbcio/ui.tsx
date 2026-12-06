@@ -119,11 +119,22 @@ export function Records({ rows, columns, onSelect, renderers = {} }: {
   </table></div>{columns.length > 6 && <p className="border-t border-border px-4 py-1.5 text-xs text-muted">可横向滚动查看完整字段</p>}</div>
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  HEALTHY: '输入可用', WATCH: '需关注', HALT: '暂停买卖', halt: '暂停买卖',
+  ready: '已就绪', unconfigured: '待配置', blocked: '等待处理', unavailable: '未就绪',
+  succeeded: '已完成', failed: '失败', queued: '排队', running: '运行中',
+  cancelled: '已取消', partial: '部分完成', dispatched: '分批执行', skipped: '本次无发布',
+}
+
+export function statusLabel(value: string): string {
+  return Object.hasOwn(STATUS_LABELS, value) ? STATUS_LABELS[value] : value
+}
+
 function RecordValue({ value, field }: { value: unknown; field: string }) {
   const text = displayValue(value)
-  const states: Record<string, string> = { HEALTHY: '输入可用', WATCH: '需关注', HALT: '暂停买卖', succeeded: '已完成', failed: '失败', queued: '排队', running: '运行中', cancelled: '已取消', partial: '部分完成', dispatched: '分批执行', skipped: '本次无发布' }
   const modes: Record<string, string> = { infer: '生成信号', refresh: '更新输入', replay: '历史回放', train: '训练候选', activate: '启用候选', rollback: '恢复原模型', migration: '迁移记录' }
-  if (['status', 'health', 'state_label'].includes(field) && states[text]) return <span title={text} className="pbcio-cell-compact rounded bg-elevated px-2 py-1 text-xs">{states[text]}</span>
+  const state = statusLabel(text)
+  if (['status', 'health', 'state_label'].includes(field) && state !== text) return <span title={text} className="pbcio-cell-compact rounded bg-elevated px-2 py-1 text-xs">{state}</span>
   if (field === 'mode' && modes[text]) return <span className="pbcio-cell-compact" title={text}>{modes[text]}</span>
   if (field === 'enabled' && typeof value === 'boolean') return <span className="pbcio-cell-compact">{value ? '已启用' : '未启用'}</span>
   if (field === 'day_change_pct' && typeof value === 'number' && Number.isFinite(value)) return <span className="pbcio-cell-compact">{value > 0 ? '+' : ''}{value.toFixed(2)}%</span>

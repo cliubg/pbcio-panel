@@ -10,7 +10,7 @@ import { Funds } from './Funds'
 import { Stocks } from './Stocks'
 import { Assets } from './Assets'
 import { Strategies, Tracking } from './Strategies'
-import { CatalogLayout, ResearchHeader, usePageContext } from './ui'
+import { CatalogLayout, Records, ResearchHeader, usePageContext } from './ui'
 import { SourceManager, SourceRouting, SyncForm } from './SourceManagement'
 
 const chartRows = vi.hoisted(() => vi.fn())
@@ -48,6 +48,14 @@ async function mount(component: React.ReactNode, path: string) {
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><QueryClientProvider client={client}>{component}</QueryClientProvider></MemoryRouter>))
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
 }
+
+it('displays readable labels for an unconfigured strategy and paused trading', async () => {
+  await mount(<Records rows={[{ name: 'V3', status: 'unconfigured' }, { name: 'DPM', status: 'HALT' }]}
+    columns={[['name', '策略'], ['status', '状态']]} />, '/')
+  expect(Array.from(host.querySelectorAll('tbody tr')).map(row => row.textContent)).toEqual([
+    'V3待配置', 'DPM暂停买卖',
+  ])
+})
 
 it('keeps catalog resizing responsive and ignores callbacks queued before a page unmounts', async () => {
   let resize = () => {}
