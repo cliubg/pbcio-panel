@@ -12,10 +12,10 @@ References: [TSP architecture](https://tsp.shy313.com/architecture),
 
 ## Current query implementation
 
-The research extension currently retains a compatibility store and research
-source configuration. It has not yet completed migration into native source
-registration and typed extension tables. Sharing a settings page does not
-remove these separate authorities.
+The research extension retains its published archive and research source
+configuration. The fund directory now reads a verified native manager table
+when it matches the archive. Native source registration and the remaining
+research read paths are still being migrated.
 
 The current performance changes avoid repeating work within that compatibility
 boundary:
@@ -43,9 +43,8 @@ boundary:
   Atomic receipt replacement refreshes the view. Individual task views still
   read their own receipt and child progress directly.
 
-These changes do not compact persisted metadata, replace task-file scanning,
-or prove a first-load or whole-page latency target. Those require separate
-measurements against the packaged application and actual user interface.
+Cold task-list reads still scan the receipt files. Report storage and query
+measurements separately from the packaged application's page-load time.
 
 ## Source and schema convergence
 
@@ -151,11 +150,19 @@ dates. Each row retains its archive generation, publication time and raw row
 hash. The collectors use a pinned archive version without requesting data from
 the vendor again. Missing publications keep the previous table.
 
-These collectors support shadow verification. Research queries still read the
-previous archive until all relevant regions, quantities and readers are verified.
-In data coverage, contract listings show their listing date range apart from the
-latest futures prices. `updated_at` records local publication even when no recent
-contract listing exists.
+The existing research worker also builds `pbcio_standard_fund_managers` from
+the committed archive. It writes through `ExtConfigStore` and the native
+Parquet writer, reads the result back, and verifies record count and field
+values before publishing a receipt. The receipt binds the archive objects to
+the exact Parquet bytes. The fund directory checks this receipt against its
+pinned archive. While the table is being rebuilt, or if validation fails, the
+directory reads the published manager archive. Manager details continue to
+show the original records, including any provider-specific fields.
+
+Yield curves and holdings still use their original research read paths during
+shadow verification. In data coverage, contract listings show their listing
+date range apart from the latest futures prices. `updated_at` records local
+publication even when no recent contract listing exists.
 
 Validation must cover source routing, original pages, complete task receipts,
 native repository refreshes, concurrent publication, historical snapshots,

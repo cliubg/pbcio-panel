@@ -34,6 +34,7 @@ from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
+from .standard_tables import FundManagerTable
 from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
 
 _INDEX_SEEDS = [
@@ -76,7 +77,8 @@ class ResearchService:
         self._catalog_view_key = None
         self._catalog_view: CatalogQuery | None = None
         self._catalog_native_refs: tuple = ()
-        self.jobs = ResearchJobs(self.store.root, self.collect, lambda: self.config()["schedules"], self._reminder_tick)
+        self.fund_managers = FundManagerTable(self.store)
+        self.jobs = ResearchJobs(self.store.root, self.collect, lambda: self.config()["schedules"], self._maintenance_tick)
 
     def config(self) -> dict:
         data = self.store.manifest().get("_research_config")
@@ -524,20 +526,24 @@ class ResearchService:
         return output
 
     def _published_catalog(self) -> list[dict]:
-        datasets = self.store.manifest()["datasets"]
+        manifest = self.store.manifest()
+        datasets = manifest["datasets"]
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
         keys = ("catalog", "fund_profiles", "fund_classifications", "fund_managers", "company_profiles")
         identity = (today, tuple((key, source, entity, entry.get("sha256") or entry.get("path"))
                                  for key in keys for source, entries in sorted(datasets.get(key, {}).items())
                                  for entity, entry in sorted(entries.items())))
-        with self._lock:
+        with self._lock, self.store.read_snapshot(manifest):
             if identity == self._catalog_key:
                 return self._catalog_rows
             rows = [(row, "catalog") for row in self.store.rows("catalog", limit=1000000)]
             rows.extend(({**row, "asset_type": "fund", "market": "CN"}, "fund_profiles") for row in self.store.rows("fund_profiles", limit=1000000))
             categories = {row["symbol"].split(".")[0]: row for row in self.store.rows("fund_classifications", limit=1000000)}
             managers: dict[str, list[str]] = {}
-            for row in self.store.rows("fund_managers", limit=1000000):
+            manager_rows = self.fund_managers.catalog_rows(manifest)
+            if manager_rows is None:
+                manager_rows = self.store.rows("fund_managers", limit=1000000)
+            for row in manager_rows:
                 announced = row.get("announcement_date") or row.get("ann_date") or row.get("date")
                 if announced and str(announced) > today:
                     continue
@@ -874,6 +880,10 @@ class ResearchService:
 
     def reminders(self) -> dict:
         return {"reminders": self.config()["reminders"], "events": self.store.rows("reminder_events", limit=500), "health": read_json(self.store.root / "reminder_health.json", {})}
+
+    def _maintenance_tick(self) -> None:
+        self._reminder_tick()
+        self.fund_managers.refresh()
 
     def _reminder_tick(self) -> None:
         from .store import now_iso

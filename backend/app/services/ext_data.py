@@ -602,13 +602,13 @@ class ExtConfigStore:
         except Exception:
             return None
 
-    def create(self, config: ExtConfig) -> None:
+    def create(self, config: ExtConfig, *, keep_strategy_cache: bool = False) -> None:
         """Reserve a new table directory before publication; never replace data."""
         directory = self._config_path(config.id).parent
         directory.parent.mkdir(parents=True, exist_ok=True)
         directory.mkdir(exist_ok=False)
         try:
-            self.upsert(config)
+            self.upsert(config, keep_strategy_cache=keep_strategy_cache)
         except BaseException:
             # Clean up our unpublished temporary file so a failed import can be
             # retried, while retaining any committed configuration or data.

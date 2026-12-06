@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { api, type ManagedDataSourceItem } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import type { ResearchRow } from '@/lib/pbcioTypes'
+import type { ResearchJob } from '@/lib/pbcioTypes'
 import { Button, inputClass, initialDates, Notice, Records, actionError, usePageContext } from './ui'
 import { SourceRouting } from './SourceManagement'
 
@@ -12,6 +12,9 @@ const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用
 const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill'])
 const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
 
+function syncInProgress(job: ResearchJob): boolean {
+  return job.status === 'queued' || job.status === 'running' || (job.child_progress?.active ?? 0) > 0
+}
 
 export function SourceDetail({ source, refresh }: { source: ManagedDataSourceItem; refresh: () => void }) {
   const qc = useQueryClient()
@@ -78,6 +81,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const [start, setStart] = useState(String(base.params.start_date || dates.start))
   const [end, setEnd] = useState(String(base.params.end_date || dates.end))
   const [jobId, setJobId] = useState('')
+  const refreshedJob = useRef('')
   const timed = ['daily', 'series', 'yield_curve', 'fund_nav', 'fund_dividends', 'futures_daily', 'adj_factor'].includes(base.dataset)
   const sync = useMutation({ mutationFn: () => {
     const params = { ...base.params }
@@ -85,11 +89,18 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     if (choices.length) delete params.series_id
     if (history && timed) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
     return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
-  }, onSuccess: result => { setJobId(result.job?.id || result.jobs?.[0]?.id || ''); refresh() }, onError: actionError })
-  const job = useQuery({ queryKey: ['source-sync-job', jobId], queryFn: () => api.pbcioJob(jobId), enabled: !!jobId, refetchInterval: query => {
-    const row = query.state.data?.job
-    return !row || ['queued', 'running'].includes(row.status) || Number((row.child_progress as ResearchRow | undefined)?.active || 0) ? 1500 : false
-  } })
+  }, onSuccess: result => setJobId(result.job?.id || result.jobs?.[0]?.id || ''), onError: actionError })
+  const job = useQuery({
+    queryKey: ['source-sync-job', jobId], queryFn: () => api.pbcioJob(jobId), enabled: !!jobId,
+    refetchInterval: ({ state }) => !state.data || syncInProgress(state.data.job) ? 1500 : false,
+  })
+  const receipt = job.data?.job
+  useEffect(() => {
+    if (!receipt || syncInProgress(receipt) || refreshedJob.current === receipt.id) return
+    // The server records source health before the job becomes terminal.
+    refreshedJob.current = receipt.id
+    refresh()
+  }, [receipt, refresh])
   const toggle = useMutation({ mutationFn: async (id: unknown) => {
     const state = await api.pbcioSources()
     return api.pbcioSchedules(state.schedules.map(item => item.id === id ? { ...item, enabled: !item.enabled } : item))
@@ -115,7 +126,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
       <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">保存并启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
-      {job.data?.job && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm"><p>{STATUS[job.data.job.status] || job.data.job.status}{job.data.job.result?.rows_received != null && ' · 接收 ' + job.data.job.result.rows_received + ' 条'}</p>{job.data.job.error && <p className="text-danger">{job.data.job.error}</p>}</div>}
+      {receipt && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm"><p>{STATUS[receipt.status] || receipt.status}{receipt.result?.rows_received != null && ' · 接收 ' + receipt.result.rows_received + ' 条'}</p>{receipt.error && <p className="text-danger">{receipt.error}</p>}</div>}
     </section>
     {plans.length > 0 && <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">自动更新</h3><p className="text-xs text-secondary">以下开关控制各项已配置的自动计划，范围按计划名称显示。</p><div className="max-h-64 overflow-auto space-y-2">{plans.map(item => <label key={String(item.id)} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!item.enabled} disabled={toggle.isPending || !source.enabled} onChange={() => toggle.mutate(item.id)} /><span>{String(item.label || item.name || item.id)}<span className="ml-2 text-xs text-secondary">{frequency(Number(item.interval_minutes || 60))}</span></span></label>)}</div></section>}
   </>

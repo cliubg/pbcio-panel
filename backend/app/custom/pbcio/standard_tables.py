@@ -3,14 +3,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass
 from datetime import date
+from io import BytesIO
 from typing import Any
 
+import polars as pl
+
 from app.extensions.contracts import ExtCollector, ExtCollectorContext, ExtCollectorResult
+from app.services.ext_data import ExtConfig, ExtConfigStore, ExtField, rows_to_parquet
 
-from .store import ResearchStore
+from .store import ResearchStore, read_json, write_json
 
+logger = logging.getLogger(__name__)
 _COMMON = (
     ("symbol", "string"), ("source", "string"), ("source_url", "string"),
     ("archive_generation", "int"), ("archive_published_at", "string"), ("archive_row_hash", "string"),
@@ -111,3 +117,108 @@ class ResearchRelationCollector(ExtCollector):
             archive_row_hash=hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
         )
         return result
+
+
+class FundManagerTable:
+    """Native relation for the catalog's manager names, tied to the raw archive."""
+
+    _ID = "pbcio_standard_fund_managers"
+    _READ_COLUMNS = ("symbol", "name", "manager_name", "begin_date", "end_date", "announcement_date", "ann_date", "date")
+    _LEGACY_COLUMNS = ("manager_name", "ann_date", "date")
+    _VERSION = 1
+    _MAX_ROWS = 1_000_000
+
+    def __init__(self, store: ResearchStore) -> None:
+        self.store = store
+        self.data_dir = store.root.parent
+        self.directory = self.data_dir / "ext_data" / self._ID
+
+    @staticmethod
+    def _source_fingerprint(manifest: dict) -> str:
+        sources = manifest["datasets"].get("fund_managers", {})
+        # Use the same source and object order as the compatibility reader.
+        objects = [(source, row.get("sha256") or row["path"]) for source, partitions in sources.items()
+                   for row in sorted(partitions.values(), key=lambda entry: entry.get("updated_at", ""))]
+        return hashlib.sha256(json.dumps(objects, separators=(",", ":")).encode()).hexdigest()
+
+    def _checked_partition(self, fingerprint: str) -> tuple[bytes, int] | None:
+        try:
+            receipt = read_json(self.directory / "archive.json", {})
+            if receipt.get("schema") != self._VERSION or receipt.get("source_fingerprint") != fingerprint:
+                return None
+            contents = (self.directory / "part.parquet").read_bytes()
+            if hashlib.sha256(contents).hexdigest() == receipt.get("parquet_sha256"):
+                return contents, receipt["rows"]
+        except (OSError, ValueError, AttributeError, KeyError):
+            pass
+        return None
+
+    def catalog_rows(self, manifest: dict) -> list[dict] | None:
+        checked = self._checked_partition(self._source_fingerprint(manifest))
+        if checked is None:
+            return None
+        contents, rows = checked
+        try:
+            frame = pl.read_parquet(BytesIO(contents), columns=self._READ_COLUMNS)
+        except (OSError, ValueError, pl.exceptions.PolarsError):
+            return None
+        return frame.to_dicts() if frame.height == rows else None
+
+    def refresh(self) -> None:
+        """Reconcile a committed archive on the existing research worker."""
+        manifest = self.store.manifest()
+        sources = manifest["datasets"].get("fund_managers", {})
+        if not sources:
+            return
+        fingerprint = self._source_fingerprint(manifest)
+        if self._checked_partition(fingerprint) is not None:
+            return
+        try:
+            self._write_verified(manifest, fingerprint)
+        except (OSError, ValueError, TypeError, RuntimeError, pl.exceptions.PolarsError) as exc:
+            logger.warning("基金经理任期标准表未通过核验，继续读取已发布档案 (%s)", type(exc).__name__)
+
+    def _write_verified(self, manifest: dict, fingerprint: str) -> None:
+        partitions = manifest["datasets"]["fund_managers"].values()
+        if sum(row["rows"] for partition in partitions for row in partition.values()) > self._MAX_ROWS:
+            raise ValueError("基金经理任期档案超出当前标准表单次处理上限")
+        with self.store.read_snapshot(manifest):
+            rows = self.store.rows("fund_managers", limit=self._MAX_ROWS)
+        if not rows:
+            return
+        collector = ResearchRelationCollector("fund_managers")
+        projected = []
+        for row in rows:
+            values = collector._project(row, manifest)
+            values.update({field: str(row[field]) if row.get(field) else None for field in self._LEGACY_COLUMNS})
+            projected.append(values)
+        fields = [ExtField.from_dict(field) for field in collector.default_fields]
+        fields.extend(ExtField(name, dtype="string") for name in self._LEGACY_COLUMNS)
+        config = ExtConfig(self._ID, collector.label, collector.default_mode, fields,
+                           description="PBCIO 根据已发布基金经理档案逐值核验，自动更新。",
+                           primary_key=collector.required_primary_key)
+        configs = ExtConfigStore(self.data_dir)
+        with self.store._publish_guard():
+            if self._source_fingerprint(self.store.manifest()) != fingerprint:
+                return
+            previous = configs.get(config.id)
+            if previous is None:
+                if self.directory.is_dir() and not any(self.directory.iterdir()):
+                    # A process can stop between reserving a new directory and its first config write.
+                    configs.upsert(config, keep_strategy_cache=True)
+                else:
+                    configs.create(config, keep_strategy_cache=True)
+            elif (previous.mode != config.mode or previous.primary_key != config.primary_key or previous.pull is not None
+                  or previous.market_level or previous.symbol_map or previous.code_map
+                  or previous.description != config.description
+                  or [field.to_dict() for field in previous.fields] != [field.to_dict() for field in config.fields]):
+                raise ValueError("同名标准表配置已更改，原表保持不变")
+            count = rows_to_parquet(projected, config, self.data_dir,
+                                    replace_partition=True, keep_strategy_cache=True)
+            payload = (self.directory / "part.parquet").read_bytes()
+            if count != len(rows) or pl.read_parquet(BytesIO(payload)).to_dicts() != projected:
+                raise ValueError("基金经理任期标准表字段或主键未通过逐值核验")
+            write_json(self.directory / "archive.json", {
+                "schema": self._VERSION, "source_fingerprint": fingerprint, "archive_generation": manifest["generation"],
+                "parquet_sha256": hashlib.sha256(payload).hexdigest(), "rows": count,
+            }, private=True)

@@ -2,9 +2,11 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, type ManagedDataSourceItem } from '@/lib/api'
+import type { ResearchJob } from '@/lib/pbcioTypes'
+import { QK } from '@/lib/queryKeys'
 import { SourceDetail } from './SourceDetail'
 
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
@@ -39,6 +41,61 @@ it('defaults to named oil series and submits the selected series without typing 
   } finally {
     await act(async () => root.unmount())
     client.clear(); host.remove()
+  }
+})
+
+it('refreshes the data source receipt after a submitted job finishes', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:eia', source_name: 'eia', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '美国能源信息署', datasets: ['series'], dataset_labels: { series: '经济与市场指标' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+  }
+  const request = { source: 'eia', dataset: 'series', params: { symbol: 'DCOILWTICO' } }
+  const queued: ResearchJob = {
+    id: 'eia-job', status: 'queued', request, attempts: 0,
+    created_at: '2026-12-06T18:00:00Z', started_at: null, finished_at: null, error: null, result: null,
+  }
+  const finished = '2026-12-06T18:00:04Z'
+  let published = false
+  vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job: queued })
+  vi.spyOn(api, 'pbcioJob').mockResolvedValueOnce({ job: queued }).mockImplementation(async () => {
+    published = true
+    return { job: { ...queued, status: 'succeeded', finished_at: finished, result: { rows_received: 247 } } }
+  })
+  vi.spyOn(api, 'dataSources').mockImplementation(async () => ({
+    builtin: [], plugins: [], custom: [], errors: [], config_dir: '/example', managed: [{
+      ...source, health: published ? { series: { status: 'succeeded', rows_received: 247, checked_at: finished } } : undefined,
+    }],
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  function DataSourceCard() {
+    const settings = useQuery({ queryKey: QK.dataSources, queryFn: api.dataSources })
+    const selected = settings.data?.managed?.[0]
+    return selected ? <SourceDetail source={selected} refresh={() => void client.invalidateQueries({ queryKey: QK.dataSources })} /> : null
+  }
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const submit = () => [...host.querySelectorAll('button')].find(button => button.textContent === '立即同步')
+  const rec = () => host.querySelector('tbody tr')?.textContent
+  const flush = (ms = 10) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><DataSourceCard /></QueryClientProvider></MemoryRouter>))
+    await flush()
+    expect(rec()).toContain('尚未同步')
+    await act(async () => submit()!.click())
+    await flush()
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('等待同步')
+    await flush(1600)
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('接收 247 条')
+    await flush()
+    expect(rec()).toContain('完成247')
+    expect(host.querySelector('tbody time')?.getAttribute('datetime')).toBe(finished)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+    vi.useRealTimers()
   }
 })
 

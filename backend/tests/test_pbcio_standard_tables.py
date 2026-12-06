@@ -1,3 +1,4 @@
+import time
 from datetime import date
 from types import SimpleNamespace
 
@@ -5,6 +6,7 @@ import polars as pl
 import pytest
 
 from app.custom.pbcio import EXTENSION_ID, setup
+from app.custom.pbcio.service import ResearchService
 from app.custom.pbcio.standard_tables import ResearchRelationCollector
 from app.custom.pbcio.store import ResearchStore
 from app.extensions import BACKEND_EXTENSION_API_VERSION, BackendExtensionRegistrar
@@ -49,3 +51,54 @@ async def test_curve_shadow_through_native_collector_keeps_terms_and_snapshot(tm
     missing = await fetch_and_ingest(stored_config, tmp_path, target_date=date(2026, 1, 13), app_state=state)
     assert missing.status == 'skipped'
     assert saved.equals(pl.read_parquet(path).sort('term_years'))
+
+
+def test_fund_catalog_reads_manager_terms_from_native_table_and_uses_archive_on_revision(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    symbol = 'FUND.OF'
+    service.store.publish('fund_profiles', 'example', [{'symbol': symbol, 'name': '合成基金'}])
+    service.store.publish('fund_managers', 'example', [
+        {'symbol': symbol, 'record_id': 'first', 'date': '2021-01-01', 'name': '共管甲', 'begin_date': '2021-01-01'},
+        {'symbol': symbol, 'record_id': 'second', 'ann_date': '2022-01-01', 'manager_name': '共管乙', 'begin_date': '2022-01-01'},
+        {'symbol': symbol, 'record_id': 'ended', 'date': '2022-01-02', 'name': '已离任', 'end_date': '2023-01-01'},
+        {'symbol': symbol, 'record_id': 'future', 'date': '2023-01-01', 'name': '未来任职', 'begin_date': '2099-01-01'},
+        {'symbol': symbol, 'record_id': 'future_notice', 'ann_date': '2099-01-01', 'name': '未来披露'},
+    ])
+    raw = service.catalog(asset_type='fund')['items']
+    assert raw[0]['manager'] == '共管乙、共管甲'
+
+    table = tmp_path / 'ext_data' / 'pbcio_standard_fund_managers'
+    table.mkdir(parents=True)  # First startup was interrupted while reserving the directory.
+    assert service.jobs.start()
+    try:
+        deadline = time.monotonic() + 2
+        while not (table / 'archive.json').is_file() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert (table / 'archive.json').is_file(), '研究任务启动后应自动校验并发布经理任期标准表'
+    finally:
+        service.jobs.close()
+    cfg = ExtConfigStore(tmp_path).get(table.name)
+    assert cfg is not None and cfg.primary_key == ('symbol', 'source', 'record_id')
+    assert pl.read_parquet(table / 'part.parquet').height == 5
+
+    fresh = ResearchService(tmp_path)
+    read_archive = fresh.store.rows
+
+    def read_without_manager_payload(dataset, **kwargs):
+        assert dataset != 'fund_managers', '通过对账的经理任期表应直接服务目录查询'
+        return read_archive(dataset, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(fresh.store, 'rows', read_without_manager_payload)
+        assert fresh.catalog(asset_type='fund')['items'] == raw
+
+    partition = table / 'part.parquet'
+    valid_bytes = partition.read_bytes()
+    partition.write_bytes(b'truncated test partition')
+    assert ResearchService(tmp_path).catalog(asset_type='fund')['items'] == raw
+    partition.write_bytes(valid_bytes)
+
+    service.store.publish('fund_managers', 'example', [
+        {'symbol': symbol, 'record_id': 'replacement', 'date': '2024-01-01', 'name': '接任经理'},
+    ], {'snapshot_scope': {'symbol': symbol}})
+    assert fresh.catalog(asset_type='fund')['items'][0]['manager'] == '接任经理'
