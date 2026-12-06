@@ -405,7 +405,7 @@ export function Layout() {
   const activeNavigationKey = researchNavigation ? location.pathname + '|' + activeNavPath : location.pathname + location.search
   useEffect(() => {
     setRailGroupId(null)
-    if (activeGroupKey) setGroupOpen(previous => ({ ...(researchNavigation ? {} : previous), ...Object.fromEntries(activeGroupKey.split('|').map(id => [id, true])) }))
+    if (researchNavigation || activeGroupKey) setGroupOpen(previous => ({ ...(researchNavigation ? {} : previous), ...Object.fromEntries(activeGroupKey.split('|').filter(Boolean).map(id => [id, true])) }))
   }, [activeNavigationKey, activeGroupKey, researchNavigation])
   const savedGroupOpen = prefs?.ui_prefs?.nav_groups
   useEffect(() => {
@@ -415,10 +415,11 @@ export function Layout() {
       const value = JSON.parse(savedGroupOpen)
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         const restored = Object.fromEntries(Object.entries(value).filter((item): item is [string, boolean] => typeof item[1] === 'boolean'))
+        if (researchNavigation) for (const id of Object.keys(restored)) if (!activeGroupKey.split('|').includes(id)) restored[id] = false
         setGroupOpen(previous => ({ ...restored, ...previous }))
       }
     } catch { /* 非法展开偏好不影响页面入口 */ }
-  }, [savedGroupOpen])
+  }, [savedGroupOpen, researchNavigation, activeGroupKey])
   const isGroupOpen = (group: NavGroup) => groupOpen[group.id] ?? activeGroupIds.includes(group.id)
   const toggleGroup = (group: NavGroup) => {
     groupEdited.current = true

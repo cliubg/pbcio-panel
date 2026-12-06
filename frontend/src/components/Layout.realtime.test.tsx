@@ -164,6 +164,20 @@ it('keeps the main content visible before any animation frame runs', async () =>
   expect(main.style.transform).toBe('')
 })
 
+it.each(['/stock-analysis', '/'])('opens only the current PBCIO domain after restoring old expansion preferences at %s', async path => {
+  layoutMocks.extensionNavigation = [
+    { path: '/research/stocks', label: '股票', extensionId: 'pbcio.research' },
+    { path: '/stock-analysis', label: '个股分析', extensionId: 'official.stock-analysis' },
+  ]
+  const previous = { 'group:pbcio-assets': true, 'group:pbcio-stocks': true, 'group:pbcio-strategies': true, 'group:pbcio-data': true }
+  localStorage.setItem('tf-nav-groups', JSON.stringify(previous))
+  layoutMocks.prefs = { ...layoutMocks.prefs, ui_prefs: { nav_groups: JSON.stringify(previous) } }
+  await act(async () => root.render(<MemoryRouter initialEntries={[path]}><QueryClientProvider client={client}><Layout /></QueryClientProvider></MemoryRouter>))
+  for (const label of ['资产研究', '策略研究', '数据管理']) {
+    expect(host.querySelector(`button[aria-label="${label}"]`)?.getAttribute('aria-expanded')).toBe(String(path === '/stock-analysis' && label === '资产研究'))
+  }
+})
+
 it.each([false, true])('migrates old information fields and their default layout only if no server layout exists (saved=%s)', async serverSaved => {
   const ext: ColumnConfig = {
     id: 'ext:sector:theme', label: '题材', visible: true, standalone: true,
