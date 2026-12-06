@@ -1,7 +1,17 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { cnDateTimeFromUtc, fmtAssetPrice, fmtPrice, fmtPct, roundPriceToTick } from './format'
+import { cnDateTimeFromUtc, fmtAssetPrice, fmtBigNum, fmtPrice, fmtPct, roundPriceToTick } from './format'
 import { getLimitPrices } from './intraday-chart'
+
+it('keeps cash outflows signed and uses the same compact units as positive financial values', () => {
+  expect(fmtBigNum(-192_948_000_000)).toBe('-1929.48亿')
+  expect(fmtBigNum(-1_000_000_000_000)).toBe('-1.00万亿')
+  expect(fmtBigNum(-12_340_000)).toBe('-1234万')
+  expect(fmtBigNum(192_948_000_000)).toBe('1929.48亿')
+  expect(fmtBigNum(-500)).toBe('-500')
+  expect(fmtBigNum(0)).toBe('0')
+  expect(fmtBigNum(null)).toBe('—')
+})
 
 describe('价格按资产类型保留交易精度', () => {
   it('ETF 保留三位, 股票和旧调用方仍保留两位', () => {
