@@ -23,6 +23,10 @@ boundary:
 - Published manifests are immutable. A reader can retain the last committed
   object while another request stages a publication. Atomic publication and
   the existing writer lock remain responsible for committing the next version.
+  Storage schema 2 keeps each batch receipt under one digest. Readers check the
+  digests and expand the existing read contract. The previous format remains
+  readable. If rolling back to an older writer, restore the original index from
+  the backup created before migration.
 - Coverage statistics are a complete read view keyed by manifest identity and
   observation day. A separate lock shares construction between readers.
   Pinned historical snapshots cannot reuse the current manifest's statistics.

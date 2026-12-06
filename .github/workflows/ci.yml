@@ -39,6 +39,7 @@ jobs:
         run: uv python install ${{ matrix.python }}
       - name: Build contract and engines
         run: |
+          uv build packages/pbcio-host-core --out-dir dist/pbcio-host-core
           uv build packages/tivelo-contracts --out-dir dist/tivelo-contracts
           uv build packages/tivelo-data --out-dir dist/tivelo-data
           uv build packages/tivelo-backtest --out-dir dist/tivelo-backtest
@@ -46,12 +47,12 @@ jobs:
         run: >-
           uv run --no-project --python ${{ matrix.python }} python scripts/verify_tivelo_distribution.py
           --package packages/tivelo-data --dist dist/tivelo-data
-          --with-wheel dist/tivelo-contracts --python ${{ matrix.python }}
+          --with-wheel dist/tivelo-contracts --with-wheel dist/pbcio-host-core --python ${{ matrix.python }}
       - name: Verify backtest engine independently
         run: >-
           uv run --no-project --python ${{ matrix.python }} python scripts/verify_tivelo_distribution.py
           --package packages/tivelo-backtest --dist dist/tivelo-backtest
-          --with-wheel dist/tivelo-contracts --python ${{ matrix.python }}
+          --with-wheel dist/tivelo-contracts --with-wheel dist/pbcio-host-core --python ${{ matrix.python }}
 
   backend:
     runs-on: ubuntu-latest

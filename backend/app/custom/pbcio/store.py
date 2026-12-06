@@ -17,6 +17,8 @@ from typing import Any
 import polars as pl
 
 from app.services.fs_utils import atomic_write_parquet, atomic_write_text
+
+from .manifest_codec import compact_manifest, read_manifest_payload
 from app.services.mining_process_lock import MiningProcessLock, MiningProcessLockError
 
 _NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
@@ -55,10 +57,11 @@ def read_json(path: Path, default: Any) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def write_json(path: Path, value: Any, *, private: bool = False) -> None:
+def write_json(path: Path, value: Any, *, private: bool = False, compact: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
-        path, json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2),
+        path, json.dumps(value, ensure_ascii=False, allow_nan=False,
+                         indent=None if compact else 2, separators=(",", ":") if compact else None),
         mode=0o600 if private else None, durable=True,
     )
 
@@ -134,7 +137,7 @@ class ResearchStore:
             except FileNotFoundError:
                 return {"schema": 1, "generation": 0, "datasets": {}}
             if identity != self._manifest_stat:
-                self._manifest_cache = read_json(self.manifest_path, {})
+                self._manifest_cache = read_manifest_payload(read_json(self.manifest_path, {}))
                 self._manifest_stat = identity
             return self._manifest_cache
 
@@ -222,7 +225,7 @@ class ResearchStore:
                 written += len(incoming)
             manifest["generation"] += 1
             manifest["published_at"] = now_iso()
-            write_json(self.manifest_path, manifest)
+            write_json(self.manifest_path, compact_manifest(manifest), compact=True)
             stat = self.manifest_path.stat()
             self._manifest_cache = manifest
             self._manifest_stat = (stat.st_ino, stat.st_size, stat.st_mtime_ns)

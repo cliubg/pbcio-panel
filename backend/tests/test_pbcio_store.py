@@ -1,7 +1,46 @@
+import json
+
 import polars as pl
 import pytest
 
 from app.custom.pbcio.store import ResearchStore
+
+
+def test_manifest_interns_batch_metadata_and_preserves_legacy_read_contract(tmp_path):
+    store = ResearchStore(tmp_path)
+    metadata = {'source_url': 'https://example.test/observation', 'batch_symbols': ['AAA.US', 'BBB.US']}
+    store.publish('daily', 'demo', [{'symbol': symbol, 'date': '2026-01-12', 'close': 25.0}
+                                    for symbol in metadata['batch_symbols']], metadata)
+    raw = json.loads(store.manifest_path.read_text())
+    assert raw['storage_schema'] == 2
+    assert len(raw['publication_metadata']) == 1
+    refs = {entry['metadata_ref'] for entry in raw['datasets']['daily']['demo'].values()}
+    assert refs == set(raw['publication_metadata'])
+    expected = store.manifest()
+    after_restart = ResearchStore(tmp_path)
+    assert after_restart.manifest() == expected
+    store.manifest_path.write_text(json.dumps(expected), encoding='utf-8')
+    assert ResearchStore(tmp_path).manifest() == expected
+
+
+def test_missing_manifest_metadata_reference_fails_without_dropping_provenance(tmp_path):
+    store = ResearchStore(tmp_path)
+    store.publish('daily', 'demo', [{'symbol': 'AAA.US', 'date': '2026-01-12'}], {'release': 'demo'})
+    raw = json.loads(store.manifest_path.read_text())
+    raw['publication_metadata'].clear()
+    store.manifest_path.write_text(json.dumps(raw), encoding='utf-8')
+    with pytest.raises(ValueError, match='发布回执'):
+        ResearchStore(tmp_path).manifest()
+
+
+def test_altered_manifest_metadata_rejects_mismatched_hash(tmp_path):
+    store = ResearchStore(tmp_path)
+    store.publish('daily', 'demo', [{'symbol': 'AAA.US', 'date': '2026-01-12'}], {'release': 'demo'})
+    raw = json.loads(store.manifest_path.read_text())
+    next(iter(raw['publication_metadata'].values()))['release'] = 'altered'
+    store.manifest_path.write_text(json.dumps(raw), encoding='utf-8')
+    with pytest.raises(ValueError, match='校验失败'):
+        ResearchStore(tmp_path).manifest()
 
 
 def test_coverage_reuses_one_published_view_without_rescanning_more_than_sixteen_tables(tmp_path, monkeypatch):
