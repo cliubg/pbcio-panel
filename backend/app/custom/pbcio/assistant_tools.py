@@ -214,7 +214,7 @@ def schemas() -> list[dict[str, Any]]:
         ("research_route_rollback", "恢复指定变更之前的读取来源，并暂停该变更新增的计划。若来源已再次改变会拒绝覆盖。", {"event_id": string}, ["event_id"]),
         (
             "research_catalog",
-            "查询PBCIO全部研究目录，支持美股个股/ADR/REIT、三地指数、公募基金和宏观序列。先取真实symbol和market，读取用research_data。基金源报投资方式可用invest_type等值筛选，选项见investment_types；增强指数型、被动指数型与含糊的增强型分开，不按名称推断，也不替代category细分类。",
+            "查询PBCIO全部研究目录，支持美股个股/ADR/REIT、三地指数、公募基金和宏观序列。先取真实symbol和market，读取用research_data。基金源报投资方式可用invest_type等值筛选，选项见investment_types；字段出处见invest_type_provenance。operation_type_basis说明运作属性，投资方式依据invest_type。增强指数型、被动指数型与含糊的增强型分开，不按名称推断，也不替代category细分类。",
             {"query": string, "market": string, "asset_type": string, "category": string, "operation": string, "investment": string, "invest_type": string, "exchange": string, "security_type": string, "common_only": {"type": "boolean"}, "limit": {"type": "integer"}},
             [],
         ),

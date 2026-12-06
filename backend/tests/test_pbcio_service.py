@@ -41,6 +41,7 @@ def test_fund_investment_type_is_a_separate_exact_source_filter(tmp_path, monkey
     assert [row["symbol"] for row in result["items"]] == ["001001.OF"]
     assert set(result["investment_types"]) == {"增强指数型", "被动指数型", "增强型"}
     assert "增强指数型" not in result["categories"]
+    assert result["items"][0]["invest_type_provenance"] == {"source": "tushare", "dataset": "fund_profiles", "field": "invest_type"}
     monkeypatch.setattr(assistant_tools, "_service", lambda ctx: service)
     answer = assistant_tools.research_catalog({"asset_type": "fund", "market": "CN", "category": "股票型", "invest_type": "增强指数型"}, None)
     assert [row["symbol"] for row in answer["items"]] == ["001001.OF"]

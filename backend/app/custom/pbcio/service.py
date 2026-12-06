@@ -433,8 +433,8 @@ class ResearchService:
         with self._lock:
             if identity == self._catalog_key:
                 return self._catalog_rows
-            rows = self.store.rows("catalog", limit=1000000)
-            rows.extend({**row, "asset_type": "fund", "market": "CN"} for row in self.store.rows("fund_profiles", limit=1000000))
+            rows = [(row, "catalog") for row in self.store.rows("catalog", limit=1000000)]
+            rows.extend(({**row, "asset_type": "fund", "market": "CN"}, "fund_profiles") for row in self.store.rows("fund_profiles", limit=1000000))
             categories = {row["symbol"].split(".")[0]: row for row in self.store.rows("fund_classifications", limit=1000000)}
             managers: dict[str, list[str]] = {}
             for row in self.store.rows("fund_managers", limit=1000000):
@@ -447,10 +447,12 @@ class ResearchService:
                     continue
                 managers.setdefault(row["symbol"], []).append(str(row.get("name") or row.get("manager_name") or ""))
             output = []
-            operations = {row["symbol"].split(".")[0]: row["operation_type"] for row in rows if row.get("operation_type")}
-            for original in rows:
+            operations = {row["symbol"].split(".")[0]: row["operation_type"] for row, _ in rows if row.get("operation_type")}
+            for original, dataset in rows:
                 row = dict(original)
                 if row.get("asset_type") == "fund":
+                    if row.get("invest_type"):
+                        row["invest_type_provenance"] = {"source": row.get("source"), "dataset": dataset, "field": "invest_type"}
                     classification = categories.get(row["symbol"].split(".")[0], {})
                     fine = classification.get("category") or classification.get("fund_type")
                     if fine:

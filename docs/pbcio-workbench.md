@@ -79,7 +79,7 @@ uv run --no-sync pyinstaller ../packaging/tsp.spec --noconfirm
 
 `GET /api/custom/pbcio/observations/{dataset}` 支持用 `term_years` 筛选收益率曲线历史。单标的 `summary` 描述限制返回行数之前的完整筛选区间，`returned_count` 和 `summary_scope` 分别说明返回条数与摘要范围。摘要保留实际观察日期、期初期末值、绝对变化和观察区间；百分比变化与价格回撤要求水平为正且可比，合计前检查币种、单位、价基、标的和期限，不补造日期。
 
-基金比较返回 `fund_summary`、`benchmark_summary`、参考指数价基及比较说明。参考价格指数与基金正式披露的业绩基准分开展示。持仓通过 `summary.by_period` 按报告期汇总，净值权重与股票资产权重分别合计已披露列表，不作为完整组合仓位。目录可独立按源报 `invest_type` 筛选增强指数型、被动指数型等，选项由 `investment_types` 返回；它与 `category` 细分类、ETF/LOF 运作类型及 QDII 维度分别组合，不从名称推断。
+基金比较返回 `fund_summary`、`benchmark_summary`、参考指数价基及比较说明。参考价格指数与基金正式披露的业绩基准分开展示。持仓通过 `summary.by_period` 按报告期汇总，净值权重与股票资产权重分别合计已披露列表，不作为完整组合仓位。目录可独立按源报 `invest_type` 筛选增强指数型、被动指数型等，选项由 `investment_types` 返回；`invest_type_provenance` 保留该字段所属来源、数据集和字段名。它与 `category` 细分类、ETF/LOF 运作类型及 QDII 维度分别组合，不从名称推断。
 
 来源状态将 `plan_coverage` 与保存的计划配置分开返回。单标的计划使用该标的的实际发布边界；来源整体边界不能证明每个成员或整批任务完成。来源试拉与完整任务回执各自保留验收范围。
 
