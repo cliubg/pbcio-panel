@@ -630,7 +630,7 @@ class ResearchService:
     def technical(self, symbol: str, start: str, end: str) -> dict:
         from app.indicators.level_series import build_level_series
         from app.indicators.levels import compute_levels, summarize_levels
-        from app.indicators.pipeline import compute_enriched
+        from app.indicators.pipeline import compute_indicators
 
         rows = self.observations("daily", symbol, start=start, end=end)["rows"]
         if not rows:
@@ -639,7 +639,9 @@ class ResearchService:
             return {"symbol": symbol, "levels": {}, "summary": "原来源提供收盘序列，四价技术图需要完整 OHLC", "series": {}, "dates": []}
         frame = pl.DataFrame(rows).with_columns(pl.col("date").str.to_date())
         frame = frame.sort("date")
-        frame = compute_enriched(frame, factors=None, instruments=None)
+        # Published research prices keep their declared basis. Price channels
+        # remain calculable when the source has no standardized quantity.
+        frame = compute_indicators(frame, needed={"ma20", "ma60", "boll_upper", "boll_lower", "atr_14"})
         levels = compute_levels(frame.tail(250))
         close = float(frame["close"][-1])
         return {

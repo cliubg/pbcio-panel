@@ -153,7 +153,7 @@ function InstrumentChart({ symbol, start, end }: { symbol: string; start: string
       else day.setUTCDate(1)
       const key = day.toISOString().slice(0, 10)
       const old = groups.get(key)
-      groups.set(key, old ? { ...old, high: Math.max(old.high, row.high), low: Math.min(old.low, row.low), close: row.close, volume: (old.volume ?? 0) + Number(row.volume ?? 0) } : { ...row, date: key })
+      groups.set(key, old ? { ...old, high: Math.max(old.high, row.high), low: Math.min(old.low, row.low), close: row.close, volume: old.volume != null && row.volume != null ? old.volume + row.volume : undefined } : { ...row, date: key })
     }
     return [...groups.values()]
   }, [history.data, frequency])

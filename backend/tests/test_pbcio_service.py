@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from app.custom.pbcio import assistant_tools
 from app.custom.pbcio.service import ResearchService
 
@@ -58,6 +60,33 @@ def test_close_only_index_has_no_fabricated_candles_or_technical_levels(tmp_path
     service.store.publish("daily", "hsi", [{"symbol": "HSI.HK", "date": "2026-01-01", "close": 100, "open": None}])
     assert service.technical("HSI.HK", "", "")["levels"] == {}
     assert "收盘序列" in service.technical("HSI.HK", "", "")["summary"]
+
+
+@pytest.mark.parametrize("quantity", [None, "absent", 0])
+def test_price_technical_levels_remain_available_without_standard_volume(tmp_path, quantity):
+    from datetime import date, timedelta
+
+    service = ResearchService(tmp_path)
+    rows = []
+    for index in range(60):
+        close = 10 + index / 10
+        row = {"symbol": "EXAMPLE.US", "date": str(date(2026, 1, 1) + timedelta(days=index)),
+               "open": close, "high": close + 0.2, "low": close - 0.2, "close": close,
+               "price_basis": "raw", "amount": None}
+        if quantity != "absent":
+            row["volume"] = quantity
+        rows.append(row)
+    service.store.publish("daily", "tickflow_free", rows)
+
+    result = service.technical("EXAMPLE.US", "", "")
+
+    assert len(result["dates"]) == 60
+    assert result["dates"][-1] == "2026-03-01"
+    assert result["levels"]["sr"] == []
+    assert any(level["value"] == 15.9 for level in result["levels"]["pivot"])
+    assert result["series"]["boll"]["mid"][-1] == 14.95
+    assert all(row.get("volume") is None or row["volume"] == 0
+               for row in service.observations("daily", "EXAMPLE.US")["rows"])
 
 
 def test_financial_filters_and_ai_share_exact_report_currency(tmp_path, monkeypatch):

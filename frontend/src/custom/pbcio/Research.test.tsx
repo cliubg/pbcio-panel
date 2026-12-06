@@ -13,8 +13,9 @@ import { Strategies } from './Strategies'
 import { ResearchHeader, usePageContext } from './ui'
 import { SourceManager } from './SourceManagement'
 
+const chartRows = vi.hoisted(() => vi.fn())
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => <div>真实图表组件占位</div> }))
-vi.mock('@/components/stock-analysis/AnalysisKChart', () => ({ AnalysisKChart: () => null, LEVEL_GROUPS: [] }))
+vi.mock('@/components/stock-analysis/AnalysisKChart', () => ({ AnalysisKChart: ({ rows }: { rows: unknown[] }) => { chartRows(rows); return null }, LEVEL_GROUPS: [] }))
 vi.mock('@/components/financials/StockFinancialDetail', () => ({ StockFinancialDetail: () => null }))
 vi.mock('@/components/data/FinancialSyncPanel', () => ({ FinancialSyncPanel: () => null }))
 vi.mock('@/components/StockPanel', () => ({ StockPanel: () => null }))
@@ -32,6 +33,7 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host)
   root = createRoot(host)
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  chartRows.mockClear()
   vi.spyOn(api, 'pbcioCatalog').mockResolvedValue({ items: [], total: 0, categories: ['债券型-中短债'] })
   vi.spyOn(api, 'pbcioObservations').mockResolvedValue({ symbol: '', dataset: '', rows: [], summary: {}, generation: 1 })
   vi.spyOn(api, 'pbcioFinancialMetrics').mockResolvedValue({ rows: [{ label: '净利率', value: 25, unit: '%' }] })
@@ -45,6 +47,21 @@ async function mount(component: React.ReactNode, path: string) {
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><QueryClientProvider client={client}>{component}</QueryClientProvider></MemoryRouter>))
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
 }
+
+it.each([null, 10])('keeps weekly quantity unknown when an observation has no standardized volume (%s)', async quantity => {
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: 'AAPL.US', dataset, summary: {}, generation: 1, rows: dataset === 'daily' ? [
+    { symbol: 'AAPL.US', date: '2026-12-01', open: 10, high: 11, low: 9, close: 10, volume: quantity },
+    { symbol: 'AAPL.US', date: '2026-12-02', open: 10, high: 12, low: 9, close: 11, volume: null },
+  ] : [] }))
+  await mount(<Stocks />, '/research/stocks?tab=stock&market=US&symbol=AAPL.US')
+  const weekly = [...host.querySelectorAll('button')].find(button => button.textContent === '周线')!
+  await act(async () => weekly.click())
+  const rows = chartRows.mock.lastCall![0]
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({ date: '2026-11-30', close: 11 })
+  expect(rows[0].volume).toBeUndefined()
+})
 
 it('uses the annual financial period and original currency rather than a later share count date', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: 'TSM.US', name: 'TSMC', market: 'US', asset_type: 'stock' }], total: 1 })
