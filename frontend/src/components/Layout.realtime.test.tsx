@@ -164,6 +164,23 @@ it('keeps the main content visible before any animation frame runs', async () =>
   expect(main.style.transform).toBe('')
 })
 
+it.each(['expanded', 'rail', 'mobile'])('stops original watchlist statistics when its nested stock folder closes in %s mode', async mode => {
+  layoutMocks.desktop = mode !== 'mobile'
+  localStorage.setItem('tf-nav-state', mode === 'rail' ? 'rail' : 'expanded')
+  layoutMocks.extensionNavigation = [{ path: '/research/stocks', label: '股票', extensionId: 'pbcio.research' }]
+  layoutMocks.prefs = { ...layoutMocks.prefs, watchlist_groups_in_nav: true }
+  client.setQueryData(QK.watchlistGroups, { groups: [{ id: 'short', name: '短线', color: 'blue' }] })
+  vi.mocked(api.watchlistGroups).mockResolvedValue({ groups: [{ id: 'short', name: '短线', color: 'blue' }] } as Awaited<ReturnType<typeof api.watchlistGroups>>)
+  await act(async () => root.render(<MemoryRouter initialEntries={['/watchlist']}><QueryClientProvider client={client}><Layout /></QueryClientProvider></MemoryRouter>))
+  if (mode === 'mobile') await act(async () => host.querySelector<HTMLButtonElement>('button[title="打开菜单"]')!.click())
+  if (mode === 'rail') await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="资产研究"]')!.click())
+  const stats = client.getQueryCache().find({ queryKey: QK.watchlistEnriched(), exact: true })!
+  expect(stats.isActive()).toBe(true)
+  const scope = mode === 'rail' ? document.querySelector('[aria-label="资产研究子菜单"]')! : host
+  await act(async () => scope.querySelector<HTMLButtonElement>('button[aria-label="股票"]')!.click())
+  expect(stats.isActive()).toBe(false)
+})
+
 it.each(['/stock-analysis', '/'])('opens only the current PBCIO domain after restoring old expansion preferences at %s', async path => {
   layoutMocks.extensionNavigation = [
     { path: '/research/stocks', label: '股票', extensionId: 'pbcio.research' },

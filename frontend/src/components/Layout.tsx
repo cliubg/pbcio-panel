@@ -483,10 +483,10 @@ export function Layout() {
   // 盘中随 SSE 刷新)。可见性门控: 子菜单实际可见(桌面展开 + 二级菜单展开, 或
   // 移动端抽屉打开) 时才拉取, 收起/隐藏/抽屉关闭下不为隐藏 UI 发请求。
   const sidebarFullyVisible = isDesktop ? !railMode : drawerVisible
-  const watchlistParent = visibleLayout.items.find(node => node.type === 'group' && navPageIds(node).includes('/watchlist'))
+  const watchlistParents = navRecords(visibleLayout).filter(record => record.node.type === 'group' && navPageIds(record.node).includes('/watchlist')).map(record => record.node as NavGroup)
+  const watchlistParent = watchlistParents[0]
   const watchlistVisible = visibleLayout.items.some(node => navPageIds(node).includes('/watchlist'))
-  const watchlistParentOpen = !watchlistParent || (watchlistParent.type === 'group' &&
-    (railMode ? railGroupId === watchlistParent.id : isGroupOpen(watchlistParent)))
+  const watchlistParentOpen = watchlistParents.every((group, index) => railMode && index === 0 ? railGroupId === group.id : isGroupOpen(group))
   // 图标模式仅在包含自选的分类弹层中显示分组统计。
   const navGroupPctVisible = groupsInNav && watchlistVisible && watchlistParentOpen
     && (sidebarFullyVisible || (railMode && railGroupId === watchlistParent?.id)) && watchlistNavExpanded
