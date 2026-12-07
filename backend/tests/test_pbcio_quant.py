@@ -66,6 +66,19 @@ def test_six_registry_entries_have_explicit_configuration_state(tmp_path):
     assert all(row["status"] == "unconfigured" and row["reason"] for row in rows)
 
 
+def test_archived_inference_health_does_not_claim_runner_is_ready(tmp_path):
+    service = configure(tmp_path)
+    recorded = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    assert service.tick()["result"]["health"] == "HEALTHY"
+    atomic_json(service.config_path, {"schema_version": 1, "strategies": []})
+    for view in (service.get_strategy("V3"), service.list_strategies(summary=True)[0]):
+        assert view["runner_configured"] is False
+        assert view["status"] == "unconfigured" and view["health"] is None
+        assert view["last_inference_health"] == "HEALTHY"
+        assert view["input_as_of"] == "2026-12-04"
+    assert service.get_run(recorded["id"])["result"]["health"] == "HEALTHY"
+
+
 def test_process_result_is_persisted_and_duplicate_submission_is_reused(tmp_path):
     service = configure(tmp_path)
     request = {"strategy_id": "V3", "mode": "infer", "date": "2026-12-04"}
@@ -351,6 +364,22 @@ def test_daily_schedule_runs_once_and_does_not_reuse_previous_days_refresh(tmp_p
     assert latest["request"]["refresh_run_id"] != first["request"]["refresh_run_id"]
 
 
+def test_daily_inference_skips_a_published_exchange_closure(tmp_path):
+    service = configure(tmp_path)
+    service.set_schedule("V3", True, 23, 5)
+    service.set_training_schedule("V3", True, 25, 8, 5, "day_of_month")
+    tz = ZoneInfo("Asia/Shanghai")
+    # SSE closed on the Mid-Autumn Festival on Friday and reopened Monday.
+    service._schedule(datetime(2026, 9, 25, 23, 5, tzinfo=tz))
+    assert [run["mode"] for run in service.list_runs()] == ["train"]
+    plan = service.get_strategy("V3")["schedule"]
+    assert service._next_daily_at("V3", plan, datetime(2026, 9, 25, 23, 5, tzinfo=tz)) == "2026-09-28T23:05:00+08:00"
+    service._schedule(datetime(2026, 9, 28, 23, 5, tzinfo=tz))
+    assert [run["request"]["schedule_period"]
+            for run in service.list_runs() if run["mode"] == "infer"] == ["daily:2026-09-28"]
+    assert service._next_daily_at("V3", plan, datetime(2026, 9, 28, 23, 5, tzinfo=tz)) == "2026-09-29T23:05:00+08:00"
+
+
 def test_failed_refresh_halts_inference_without_starting_strategy_process(tmp_path):
     service = configure(tmp_path)
     config = json.loads(service.config_path.read_text())
@@ -384,6 +413,28 @@ def test_transient_failed_task_retries_with_bounded_backoff(tmp_path):
         db.execute("UPDATE runs SET status='failed',attempts=3,finished_at=? WHERE id=?", (now.isoformat(), task["id"]))
     service._recover_failures(now + timedelta(hours=1))
     assert service.get_run(task["id"])["status"] == "failed"
+
+
+@pytest.mark.parametrize("changed", ["input", "runner"])
+def test_automatic_recovery_keeps_failed_receipt_for_changed_configuration(tmp_path, changed):
+    service = configure(tmp_path)
+    task = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    failed_at = datetime(2026, 12, 4, 18, 0, tzinfo=UTC)
+    with service._db() as db:
+        db.execute(
+            "UPDATE runs SET status='failed',attempts=1,error='保存的失败原因',finished_at=? WHERE id=?",
+            (failed_at.isoformat(), task["id"]),
+        )
+    entry = service._entry("V3")
+    if changed == "input":
+        atomic_json(Path(entry["input_manifest"]), {"as_of": "2026-12-07"})
+    else:
+        runner = Path(entry["runner"])
+        runner.write_text(runner.read_text() + "\n# updated private implementation\n")
+    service._recover_failures(failed_at + timedelta(minutes=5))
+    prior = service.get_run(task["id"])
+    assert prior["status"] == "failed" and prior["error"] == "保存的失败原因"
+    assert prior["attempts"] == 1
 
 
 def test_unconfigured_archive_does_not_retry_or_log_missing_runner_errors(tmp_path, caplog):

@@ -21,10 +21,12 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from app.services.sse_sessions import SSE_COVERED_YEARS, published_sse_sessions
 
 logger = logging.getLogger(__name__)
 CN = ZoneInfo("Asia/Shanghai")
@@ -37,6 +39,12 @@ STRATEGIES = {
     "ETF_MACD": "ETF MACD",
 }
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
+
+
+def daily_session(day: date) -> bool:
+    if day.year in SSE_COVERED_YEARS:
+        return bool(published_sse_sessions(day, day))
+    return day.weekday() < 5
 
 
 def utc_now() -> str:
@@ -179,22 +187,27 @@ class QuantService:
             inference["result"] = {key: runtime_result.get(key) for key in (
                 "health", "reason", "input_as_of", "model_version", "model_health", "data_health",
             )}
+        configuration_issue = None
         try:
             input_date = self.input_as_of(entry)
             ready = bool(entry) and bool(self._entry(strategy_id))
-            reason = runtime_result.get("reason") or (inference or {}).get("error")
         except (ValueError, OSError, TypeError, json.JSONDecodeError):
-            input_date, ready, reason = None, False, "本地输入或运行配置需要检查"
-        status = (inference or {}).get("status", "ready" if ready else "unconfigured")
+            input_date, ready = None, False
+            configuration_issue = "本地输入或运行配置需要检查"
+        if not ready:
+            configuration_issue = configuration_issue or "请在本机配置已授权的私有策略运行入口"
+        health = runtime_result.get("health") if ready else None
+        status = (inference or {}).get("status", "ready") if ready else "unconfigured"
         view = {
             "id": strategy_id,
             "name": STRATEGIES[strategy_id],
-            "status": runtime_result.get("health", status) if status == "succeeded" else status,
+            "status": (health or status) if status == "succeeded" else status,
             "runner_configured": ready,
-            "health": runtime_result.get("health"),
+            "health": health,
+            "last_inference_health": runtime_result.get("health"),
             "input_as_of": result.get("input_as_of", input_date),
             "model_version": result.get("model_version"),
-            "reason": reason or (None if ready else "请在本机配置已授权的私有策略运行入口"),
+            "reason": configuration_issue or runtime_result.get("reason") or (inference or {}).get("error"),
         }
         if summary:
             return view
@@ -204,6 +217,7 @@ class QuantService:
         training = [row for row in recent if row["mode"] == "train"]
         accounts = self.list_accounts(strategy_id)
         inherited = next((item for item in accounts["accounts"] if item.get("primary_for_strategy", True)), None)
+        daily = entry.get("schedule", {"enabled": False, "hour": 18, "minute": 45})
         return {
             **view,
             "latest_run": next((run for run in runs if run["mode"] != "migration"), None),
@@ -221,7 +235,8 @@ class QuantService:
             "formal_accounts_enabled": accounts["formal_enabled"],
             "research_paper": result.get("paper", {}) if accounts["formal_enabled"] else None,
             "metrics": result.get("metrics", {}),
-            "schedule": entry.get("schedule", {"enabled": False, "hour": 18, "minute": 45}),
+            "schedule": daily,
+            "next_daily_at": self._next_daily_at(strategy_id, daily, datetime.now(CN)) if ready else None,
             "training_schedule": {"enabled": False, "day": 1, "hour": 8, "minute": 5,
                                   "rule": "first_saturday", **entry.get("training_schedule", {})},
             "metadata": entry.get("metadata", {}),
@@ -619,8 +634,16 @@ class QuantService:
                         continue
                 delay = min(3600, max(1, int(entry.get("retry_delay_seconds", 60)))) * max(1, run["attempts"])
                 finished = datetime.fromisoformat(run["finished_at"]) if run["finished_at"] else now
-                if (now - finished).total_seconds() >= delay:
-                    self.retry(run["id"])
+                if (now - finished).total_seconds() < delay:
+                    continue
+                request = run["request"]
+                if request.get("runtime_revision") != self._fingerprint(entry, exclude_input=True):
+                    continue
+                if not request.get("refresh_run_id") and request.get("configuration_revision") != self._fingerprint(
+                    entry, exclude_input=run["mode"] == "refresh",
+                ):
+                    continue
+                self.retry(run["id"])
             except (OSError, ValueError, TypeError):
                 logger.exception("量化任务的恢复配置不可用：%s", run["id"])
 
@@ -707,8 +730,31 @@ class QuantService:
             self.lease.close()
             self.lease = None
 
+    def _has_daily_run(self, strategy_id: str, period: str) -> bool:
+        with self._db() as db:
+            return db.execute(
+                "SELECT 1 FROM runs WHERE strategy_id=? AND mode='infer' "
+                "AND json_extract(request,'$.schedule_period')=? LIMIT 1",
+                (strategy_id, period),
+            ).fetchone() is not None
+
+    def _next_daily_at(self, strategy_id: str, schedule: dict, now: datetime) -> str | None:
+        if not schedule.get("enabled"):
+            return None
+        try:
+            at = now.replace(hour=int(schedule.get("hour", 18)), minute=int(schedule.get("minute", 45)),
+                             second=0, microsecond=0)
+        except (TypeError, ValueError):
+            return None
+        if self._has_daily_run(strategy_id, now.strftime("daily:%Y-%m-%d")):
+            at += timedelta(days=1)
+        while not daily_session(at.date()):
+            at += timedelta(days=1)
+        return at.isoformat()
+
     def _schedule(self, now: datetime | None = None) -> None:
         now = now.astimezone(CN) if now else datetime.now(CN)
+        is_session = daily_session(now.date())
         for strategy_id, entry in self._configuration().items():
             training = entry.get("training_schedule", {})
             scheduled_day = min(int(training.get("day", 1)), calendar.monthrange(now.year, now.month)[1])
@@ -732,18 +778,12 @@ class QuantService:
                     except (OSError, ValueError, TypeError):
                         logger.exception("量化训练计划的输入未就绪：%s", strategy_id)
             schedule = entry.get("schedule", {})
-            if not schedule.get("enabled") or now.weekday() >= 5:
+            if not schedule.get("enabled") or not is_session:
                 continue
             if (now.hour, now.minute) < (int(schedule.get("hour", 18)), int(schedule.get("minute", 45))):
                 continue
             period = now.strftime("daily:%Y-%m-%d")
-            with self._db() as db:
-                attempted = db.execute(
-                    "SELECT 1 FROM runs WHERE strategy_id=? AND mode='infer' "
-                    "AND json_extract(request,'$.schedule_period')=? LIMIT 1",
-                    (strategy_id, period),
-                ).fetchone()
-            if attempted is not None:
+            if self._has_daily_run(strategy_id, period):
                 continue
             try:
                 self.submit({"strategy_id": strategy_id, "mode": "infer", "_schedule_period": period})

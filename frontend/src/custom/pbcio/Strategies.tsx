@@ -193,7 +193,12 @@ export function Strategies() {
           <h2 className="font-semibold">{selected.name === selected.id ? selected.name : selected.name + ' · ' + selected.id}</h2>
           {selected.reason && <p className="text-sm text-secondary">{selected.reason}</p>}
           <Notice error={detail.error} loading={detail.isLoading} />
-          <Metrics items={[{ label: canRun ? '运行状态' : '归档状态', value: statusLabel(selected.status) }, { label: '实际输入截止', value: selected.input_as_of || '—' }, { label: '有效模型版本', value: <code className="text-sm" title={selected.model_version}>{selected.model_version && selected.model_version.length > 24 ? selected.model_version.slice(0, 14) + '…' + selected.model_version.slice(-6) : selected.model_version || '—'}</code>, note: '完整版本见下方模型记录' }]} />
+          <Metrics items={[
+            { label: '运行状态', value: statusLabel(selected.status) },
+            { label: canRun ? '最近输入截止' : '归档输入截止', value: selected.input_as_of || '—' },
+            { label: canRun ? '最近模型版本' : '归档模型版本', value: <code className="text-sm" title={selected.model_version}>{selected.model_version && selected.model_version.length > 24 ? selected.model_version.slice(0, 14) + '…' + selected.model_version.slice(-6) : selected.model_version || '—'}</code>, note: '完整版本见下方模型记录' },
+            ...(!canRun && selected.last_inference_health ? [{ label: '上次推理结果', value: statusLabel(selected.last_inference_health) }] : []),
+          ]} />
           {canRun && <>
           <div className="flex flex-wrap gap-3">
             <label className="text-sm">目标日期 <input type="date" className={inputClass} value={date} onChange={event => setDate(event.target.value)} /></label>
@@ -215,7 +220,10 @@ export function Strategies() {
             <p className="text-xs text-secondary">信号运行会先检查并刷新原策略所需输入。HALT 时保留持仓和现金，暂停买卖。</p>
             <div className="flex flex-wrap items-center gap-3"><label className="text-sm">每日运行时点（北京时间） <input type="time" value={scheduleLoaded ? scheduleTime : ''} disabled={!scheduleLoaded} className={inputClass} onChange={event => setDailyTimes(previous => ({ ...previous, [id]: event.target.value }))} /></label>
               <Button disabled={!scheduleLoaded || !canRun || schedule.isPending} onClick={() => schedule.mutate({ enabled: true })}>启用日常运行</Button><Button disabled={!scheduleLoaded || schedule.isPending || (!canRun && dailyPlan.enabled !== true)} onClick={() => schedule.mutate({ enabled: false })}>暂停日常运行</Button></div>
-            {scheduleLoaded && <Records rows={[{ name: '信号日常运行', ...dailyPlan, calendar: '交易工作日' }, { name: '候选模型月度训练', ...trainingPlan, calendar: trainingPlan.rule === 'day_of_month' ? '每月' + String(trainingPlan.day || 1) + '日' : '每月首个周六' }]} columns={[['name', '任务'], ['enabled', '启用'], ['calendar', '日历'], ['hour', '时'], ['minute', '分']]} />}
+            {scheduleLoaded && <Records rows={[
+              { name: '信号日常运行', enabled: dailyPlan.enabled, calendar: 'A 股交易日', time: clock(dailyPlan, '—'), next: selected.next_daily_at?.slice(0, 16).replace('T', ' ') },
+              { name: '候选模型月度训练', enabled: trainingPlan.enabled, calendar: trainingPlan.rule === 'day_of_month' ? '每月' + String(trainingPlan.day || 1) + '日' : '每月首个周六', time: clock(trainingPlan, '—') },
+            ]} columns={[['name', '任务'], ['enabled', '启用'], ['calendar', '日历'], ['time', '时点（北京时间）'], ['next', '下次日更（北京时间）']]} />}
             {['V3', 'V6', 'T5'].includes(id) && <>
               <div className="flex flex-wrap items-center gap-3"><Button disabled={!canRun || submit.isPending} onClick={() => submit.mutate('train')}>按原训练规则生成候选模型</Button>
                 <label className="text-sm">训练日历 <select value={scheduleLoaded ? trainingRule : ''} disabled={!scheduleLoaded} className={inputClass} onChange={event => setTrainingRules(previous => ({ ...previous, [id]: event.target.value }))}><option value="first_saturday">每月首个周六</option><option value="day_of_month">每月指定日期</option></select></label>

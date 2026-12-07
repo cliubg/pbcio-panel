@@ -139,8 +139,9 @@ def quant_status(args: dict, ctx) -> dict:
     summaries = []
     for item in strategies:
         summary = {key: item.get(key) for key in (
-            "id", "name", "status", "health", "input_as_of", "model_version", "reason",
-            "schedule", "training_schedule", "metrics", "formal_accounts_enabled",
+            "id", "name", "status", "runner_configured", "health", "last_inference_health",
+            "input_as_of", "model_version", "reason", "schedule", "next_daily_at",
+            "training_schedule", "metrics", "formal_accounts_enabled",
         )}
         summary["latest_signals"] = item.get("latest_signals", [])[:10]
         for key in ("latest_run", "latest_inference", "latest_training", "latest_model_change"):

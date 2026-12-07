@@ -412,7 +412,7 @@ it('waits for the selected strategy schedule before enabling it and uses its act
 
 it('shows archived DPM confirmations without offering new actions for a missing runner', async () => {
   vi.spyOn(api, 'pbcioQuant').mockResolvedValue({
-    strategies: [{ id: 'DPM', name: 'DPM', status: 'HEALTHY', runner_configured: false }],
+    strategies: [{ id: 'DPM', name: 'DPM', status: 'unconfigured', runner_configured: false, last_inference_health: 'HEALTHY' }],
   })
   vi.spyOn(api, 'pbcioQuantRuns').mockResolvedValue({
     runs: [{ id: 'archived-run', strategy_id: 'DPM', mode: 'infer', status: 'succeeded' }],
@@ -424,6 +424,9 @@ it('shows archived DPM confirmations without offering new actions for a missing 
   vi.spyOn(api, 'pbcioQuantAcknowledgements').mockResolvedValue(archive)
   await mount(<Strategies />, '/research/strategies?strategy=DPM')
   expect(host.textContent).toContain('已归档的演练决定')
+  expect(host.textContent).toContain('上次推理结果')
+  expect(host.textContent).toContain('待配置')
+  expect(host.textContent).toContain('输入可用')
   expect([...host.querySelectorAll('button')].some(button => button.textContent === '确认所选研究信号')).toBe(false)
   expect([...host.querySelectorAll('button')].some(button => button.textContent === '按有效输入生成信号')).toBe(false)
 })

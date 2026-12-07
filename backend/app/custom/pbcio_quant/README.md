@@ -42,7 +42,11 @@ rule preserves the saved rule. Manual training does not consume the monthly
 scheduled attempt. A training candidate is shown separately from the latest
 inference status and health.
 
-Daily plans record one `daily:YYYY-MM-DD` inference attempt. A completed
+Daily plans record one `daily:YYYY-MM-DD` inference attempt per session.
+The application uses its published Shanghai Stock Exchange calendar for
+covered years and retains the weekday schedule for other years. Strategy details
+include the next daily time, based on the same calendar and the recorded daily
+submissions. The monthly training calendar remains independent. A completed
 morning refresh cannot satisfy a later manual refresh or nightly plan.
 Refresh requests share active work; after it finishes, another request creates
 a new persistent attempt. Repeated in-flight inference requests share their
@@ -58,7 +62,11 @@ an older process while it exits. The adapter protocol is verified separately
 with real local processes as well as the extension's synthetic tests.
 The private runner must also protect its output and accounting operations
 against repeated execution. Last successful non-HALT signal results remain
-queryable after a failed or halted task.
+queryable after a failed or halted task. If a runner is unavailable, the
+overview reports that the local entry is unconfigured and keeps the last
+observed health with its historical result. Automatic retry checks the recorded
+runner and input versions before restoring a failed task; when a task depends
+on a refresh, its own successful refresh provides its input publication.
 Task lists include bounded previews and counts. The individual task endpoint
 returns its complete stored receipt for detailed review.
 
