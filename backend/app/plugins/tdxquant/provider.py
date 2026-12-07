@@ -47,6 +47,7 @@ from app.plugins.tdxquant.client import (
     TdxQuantAuthError,
     TdxQuantClient,
     TdxQuantError,
+    TdxQuantRateLimitError,
 )
 
 logger = logging.getLogger(__name__)
@@ -478,6 +479,8 @@ class TdxQuantProvider:
                 batch_no = i // _SNAPSHOT_BATCH + 1
                 batch_errors.append(f"第{batch_no}批({len(codes)}只): {e}")
                 logger.warning("TdxQuant 快照批次失败(%d 只, 第 %d 批): %s", len(codes), batch_no, e)
+                if isinstance(e, (TdxQuantAuthError, TdxQuantRateLimitError)):
+                    break
                 continue
             for code, row in rows.items():
                 rec = _map_snapshot_row(code, row, fallback_ms)
@@ -805,6 +808,8 @@ class TdxQuantProvider:
         for symbol in symbols:
             try:
                 raw = client.his_dats(symbol, now, fetch, period="1m")
+            except TdxQuantRateLimitError:
+                raise
             except TdxQuantAuthError as e:
                 self._trip_auth_breaker(1, str(e))
                 break
@@ -865,6 +870,8 @@ class TdxQuantProvider:
         for j, symbol in enumerate(targets):
             try:
                 raw = client.his_dats(symbol, now, count, period="1m")
+            except TdxQuantRateLimitError:
+                raise
             except TdxQuantAuthError as e:
                 self._trip_auth_breaker(1, str(e))
                 break
@@ -906,6 +913,8 @@ class TdxQuantProvider:
                 out.update(self._read_depth(batch))
             except TdxQuantError as e:
                 logger.warning("TdxQuant 五档批次失败(第 %d 批): %s", i // _SNAPSHOT_BATCH + 1, e)
+                if isinstance(e, (TdxQuantAuthError, TdxQuantRateLimitError)):
+                    break
         return out
 
     def _read_depth(self, symbols: list[str]) -> dict[str, dict]:

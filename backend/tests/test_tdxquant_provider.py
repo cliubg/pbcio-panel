@@ -21,6 +21,7 @@ import pytest
 from app.plugins.tdxquant import client as tc
 from app.plugins.tdxquant import provider as tp
 from app.plugins.tdxquant.provider import TdxQuantProvider
+from tivelo_data.legacy.tdx_runtime import TdxQuantRateLimitError
 
 _BEIJING = ZoneInfo("Asia/Shanghai")
 
@@ -260,6 +261,33 @@ def test_explicit_auth_error_is_preserved_without_retry_or_key_leak(monkeypatch,
         c.his_dats("600519.SH", date(2026, 1, 10), 1, period="1m")
     assert secret not in str(caught.value)
     assert sleeps == []
+
+
+def test_explicit_vendor_rate_limit_stops_native_retry(monkeypatch):
+    delays = []
+    clock = [120.0]
+    monkeypatch.setattr(tc.time, 'monotonic', lambda: clock[0])
+    client = _client_with_raw(monkeypatch, [
+        {'ErrorId': -1, 'Error': 'Too many requests'}, {'Date': ['20260101']},
+    ], delays)
+    end = date(2026, 1, 10)
+    with pytest.raises(TdxQuantRateLimitError, match='请求频率超限'):
+        client.his_dats('600519.SH', end, 1)
+    clock[0] = 179.0
+    with pytest.raises(TdxQuantRateLimitError, match='请稍后再试'):
+        client.his_dats('600519.SH', end, 1)
+    clock[0] = 180.0
+    assert client.his_dats('600519.SH', end, 1)['Date'] == ['20260101']
+    assert delays == []
+
+
+@pytest.mark.parametrize('method', ['get_intraday_batch', 'get_intraday_latest'])
+def test_rate_limited_minute_round_does_not_request_remaining_stocks(method):
+    fake = _FakeClient()
+    fake.his = {'000001.SZ': TdxQuantRateLimitError('通达信请求频率超限')}
+    with pytest.raises(TdxQuantRateLimitError):
+        getattr(_provider(fake), method)(['000001.SZ', '600519.SH'])
+    assert [call['code'] for call in fake.his_calls] == ['000001.SZ']
 
 
 def test_server_error_retains_reason_and_can_retry(monkeypatch):

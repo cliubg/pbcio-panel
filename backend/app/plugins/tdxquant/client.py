@@ -24,6 +24,7 @@ from tivelo_data.legacy.tdx_runtime import (  # noqa: F401
     LIB_ENV,
     TdxQuantAuthError,
     TdxQuantError,
+    TdxQuantRateLimitError,
     _raise_response_error,
     historical_arguments,
     materialize_lib,
@@ -48,6 +49,7 @@ _RETRIES = 3
 _NONE_RETRIES = 2  # 空返回(可能是永久性坏代码)只补试一次
 _RETRY_SLEEP_S = 0.6
 _RETRY_WINDOW_S = 15.0
+_RATE_LIMIT_COOLDOWN_S = 60.0
 _UNIVERSE_TTL_S = 12 * 3600.0
 _SESSION_LOCK = threading.RLock()
 _ACTIVE_SESSION: str | None = None
@@ -93,6 +95,7 @@ class TdxQuantClient:
             self._session_identity = _bind_native_session(self._native_cls, dll, api_key)
         self._universe: list[str] = []
         self._universe_at = 0.0
+        self._rate_limited_until = 0.0
 
     def close(self) -> None:  # 原生 DLL 常驻进程, 无可回收句柄; 保留接口对齐 loader
         self._universe.clear()
@@ -112,15 +115,22 @@ class TdxQuantClient:
                     identity = getattr(self, "_session_identity", _ACTIVE_SESSION)
                     if identity != _ACTIVE_SESSION:
                         raise TdxQuantAuthError("通达信来源配置已更新，请重新发起查询")
-                    raw = getattr(self._native_cls.get_instance(), method)(*args)
-                _raise_response_error(raw, getattr(self, "api_key", ""))
+                    retry_at = getattr(self, "_rate_limited_until", 0.0)
+                    if retry_at and time.monotonic() < retry_at:
+                        raise TdxQuantRateLimitError('通达信接口限流，请稍后再试')
+                    try:
+                        raw = getattr(self._native_cls.get_instance(), method)(*args)
+                        _raise_response_error(raw, getattr(self, "api_key", ""))
+                    except TdxQuantRateLimitError:
+                        self._rate_limited_until = time.monotonic() + _RATE_LIMIT_COOLDOWN_S
+                        raise
                 out = self._tqs._clean(raw)
                 if out is not None:
                     return out
                 last = TdxQuantError(f"{method} 返回空数据(第 {attempt + 1} 次)")
                 if attempt + 1 >= _NONE_RETRIES:
                     break
-            except TdxQuantAuthError:
+            except (TdxQuantAuthError, TdxQuantRateLimitError):
                 raise
             except TdxQuantError as exc:
                 if "response timed out" in str(exc).lower():
