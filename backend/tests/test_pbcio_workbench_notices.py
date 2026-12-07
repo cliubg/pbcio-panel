@@ -122,3 +122,21 @@ def test_frontend_audit_checks_scoped_distribution_originals(tmp_path):
     notice.write_bytes(b"Replaced notice")
     with pytest.raises(ValueError, match="许可原文校验失败"):
         AUDIT_FRONTEND(tmp_path, directory)
+
+
+def test_macos_payload_checks_tdx_library_and_rejects_other_platforms(tmp_path):
+    audit = AUDIT_FUNCTIONS["_audit_tdx_payload"]
+    directory = tmp_path / "tdxaidata" / "lib"
+    directory.mkdir(parents=True)
+    library = directory / "libTdxAiData.dylib"
+    template = directory / "TdxAiData.ini"
+    library.write_bytes(b"macOS native library")
+    template.write_bytes(b"[Token]\ntoken=\n")
+    packaged = ["tdxaidata/lib/libTdxAiData.dylib", "tdxaidata/lib/TdxAiData.ini", "example.so"]
+    assert audit(tmp_path, packaged) == {
+        library.name: sha256(library.read_bytes()).hexdigest(),
+        template.name: sha256(template.read_bytes()).hexdigest(),
+    }
+    for foreign in ("libTdxAiData.so", "TdxAiData.dll", "msvcr100.dll"):
+        with pytest.raises(ValueError, match="其他平台"):
+            audit(tmp_path, [*packaged, "Contents/Resources/tdxaidata/lib/" + foreign])

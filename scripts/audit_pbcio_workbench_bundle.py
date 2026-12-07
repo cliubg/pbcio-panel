@@ -36,6 +36,19 @@ def _sha256(path: Path) -> str:
         return file_digest(stream, "sha256").hexdigest()
 
 
+def _audit_tdx_payload(resources: Path, packaged: list[str]) -> dict:
+    foreign = sorted({
+        name for name in packaged
+        if re.search(r"(?:^|/)tdxaidata/lib/[^/]+\.(?:dll|so(?:\.\d+)*)$", name.replace("\\", "/"), re.I)
+    })
+    if foreign:
+        raise ValueError("Mac 工作台含其他平台的通达信原生库：" + "、".join(foreign[:8]))
+    return {
+        name: _sha256(resources / "tdxaidata" / "lib" / name)
+        for name in ("libTdxAiData.dylib", "TdxAiData.ini")
+    }
+
+
 def _verify_notice(bundle: Path, directory: Path, entry: dict[str, str], folder: PurePosixPath) -> None:
     relative = PurePosixPath(entry["path"])
     if not relative.is_relative_to(folder) or ".." in relative.parts:
@@ -128,6 +141,7 @@ def audit(bundle: Path) -> dict:
         "engine_entries": [], "tickflow_sdk_entries": [], "notice_sha256": notice_hashes,
         "runtime_notices": _audit_runtime_notices(bundle, resources / "licenses", modules),
         "frontend_notices": _audit_frontend_notices(bundle, resources / "static" / "third-party"),
+        "tdx_macos_payload_sha256": _audit_tdx_payload(resources, packaged),
     }
 
 

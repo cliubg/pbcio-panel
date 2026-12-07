@@ -104,16 +104,15 @@ for pkg in ("polars", "pyarrow", "duckdb", "fastexcel"):
     binaries += b
     hiddenimports += h
 
-# tdxaidata (TdxQuant 插件依赖) — 后端对其全部懒导入, 必须显式声明:
-#   纯 Python 接口 (包 __init__ + tdxaidata.py) 进 PYZ; lib/ 是跨平台原生库
-#   合集 (win dll / mac dylib / linux so 同包), 运行时由 client.materialize_lib
-#   复制物化后 ctypes 加载, 属数据文件 — 只能整目录按 datas 复制。
-#   注意不能用 collect_all / collect_submodules: lib/ 下的 libTdxAiData.so
-#   会被当成 Python 扩展子模块收进 binaries, mac 构建的 macholib 解析
-#   Linux ELF 直接崩。
+# TdxQuant 懒导入 Python SDK，运行时按平台选取原生库并物化配置。
+# 工作台 Mac 镜像只收录该平台使用的原生库和配置模板。
 if (spec_tdx := find_spec("tdxaidata")) is not None and spec_tdx.origin:
-    _tdx_pkg = Path(spec_tdx.origin).parent
-    datas += [(str(_tdx_pkg / "lib"), "tdxaidata/lib")]
+    _tdx_library_dir = Path(spec_tdx.origin).parent / "lib"
+    if _IS_MACOS and not WITH_ENGINES:
+        datas += [(str(_tdx_library_dir / filename), "tdxaidata/lib")
+                  for filename in ("libTdxAiData.dylib", "TdxAiData.ini")]
+    else:
+        datas.append((str(_tdx_library_dir), "tdxaidata/lib"))
     hiddenimports += ["tdxaidata", "tdxaidata.tdxaidata"]
 
 # Polars 的发行包名为 polars-runtime-32 / polars-runtime-compat, 但实际
