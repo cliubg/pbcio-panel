@@ -14,6 +14,7 @@ import polars as pl
 import pyarrow as pa
 from pbcio_host_core.legacy_execution import LegacySimulator
 from pbcio_host_core.legacy_execution import _matrix_entry_score as _matrix_entry_score
+from pbcio_host_core.market_matrix import build_market_matrix as _execution_matrix_builder
 from pbcio_host_core.simulation import (
     MatcherConfig as MatcherConfig,
 )
@@ -32,7 +33,6 @@ from pbcio_host_core.simulation import (
 from pbcio_host_core.simulation import (
     _resolve_signal_id as _resolve_signal_id,
 )
-from tivelo_backtest.research.matrix import build_market_matrix as _execution_matrix_builder
 
 from app.backtest.matrix import (
     MarketDataMatrix,

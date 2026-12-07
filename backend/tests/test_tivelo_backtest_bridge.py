@@ -9,7 +9,7 @@ import polars as pl
 from app.backtest import engine, matrix
 from app.backtest import position_sizing as host_position_sizing
 from app.backtest.evidence import runtime_version
-from pbcio_host_core import legacy_execution
+from pbcio_host_core import legacy_execution, market_matrix, matrix_features
 from tivelo_backtest.legacy import position_sizing
 from tivelo_backtest.legacy.simulator import LegacySimulator, MatcherConfig, SimulationOptions
 from tivelo_backtest.research.matrix import MarketMatrix, build_market_matrix
@@ -19,6 +19,8 @@ def test_shared_types_and_position_contract_have_one_identity():
     assert engine.MatcherConfig is MatcherConfig
     assert engine.SimulationOptions is SimulationOptions
     assert matrix.MarketMatrix is MarketMatrix
+    assert matrix.MarketMatrix is market_matrix.MarketMatrix
+    assert matrix.research_matrix_feature is matrix_features.matrix_feature
     assert host_position_sizing is position_sizing
     assert engine.LegacySimulator is legacy_execution.LegacySimulator
     assert LegacySimulator.simulate_market_matrix is legacy_execution.LegacySimulator.simulate_market_matrix

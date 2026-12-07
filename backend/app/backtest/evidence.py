@@ -385,7 +385,13 @@ def _file_digest(path: Path) -> str | None:
 
 
 def runtime_version() -> dict:
-    from pbcio_host_core import legacy_execution, simulation
+    from pbcio_host_core import (
+        legacy_execution,
+        market_matrix,
+        matrix_features,
+        minute_exit,
+        simulation,
+    )
 
     from app import __version__
 
@@ -400,7 +406,7 @@ def runtime_version() -> dict:
         name: _file_digest(root / name)  # 冻结发行版可能只携带字节码。
         for name in paths
     }
-    for module in (legacy_execution, simulation):
+    for module in (legacy_execution, market_matrix, matrix_features, minute_exit, simulation):
         files[f"pbcio_host_core/{module.__name__.rsplit('.', 1)[-1]}.py"] = _file_digest(Path(module.__file__))
     return {
         "application": __version__, "python": sys.version.split()[0],

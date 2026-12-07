@@ -15,6 +15,14 @@ Origin by module:
   backend/app/backtest/engine.py (blob 269ace41af01a8aab381f5a7c122d6edb191c5ea),
   with PBCIO adaptations for prepared inputs, raw-price conversion, cent precision,
   and final-curve reconciliation
+- market_matrix.py: matrix types and assembly from backend/app/backtest/matrix.py
+  (blob d838a885cf063aca89b6ad317fcc2a8b19b9dc7d), with PBCIO adapters for
+  exchange-specific price limits and the prepared price scale
+- minute_exit.py: minute exit signals and reference price from
+  backend/app/backtest/minute_trigger.py (blob a91efd576d0434b11730c48dd9d260bfbab45349)
+- matrix_features.py: typed built-in features and job-local cache from
+  backend/app/backtest/matrix.py (blob d838a885cf063aca89b6ad317fcc2a8b19b9dc7d),
+  with an injected feature resolver and raw-quote inputs for turnover and VWAP ratios
 - numba_runtime.py: backend/app/backtest/numba_runtime.py, unchanged from the MIT tree
 - matrix_ops.py: shift, cache keys, division and rolling reduction from backend/app/backtest/matrix.py
 - optimizer.py: parameter grids and objective scoring from backend/app/backtest/optimizer.py,

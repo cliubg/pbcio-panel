@@ -11,12 +11,12 @@ from typing import Literal
 import numpy as np
 import polars as pl
 from pbcio_host_core.legacy_execution import LegacySimulator
+from pbcio_host_core.market_matrix import build_market_matrix
 from pbcio_host_core.simulation import (
     MatcherConfig,
     SimulationOptions,
     TradeRecord,
 )
-from tivelo_backtest.research.matrix import build_market_matrix
 
 from app.config import settings
 from app.parquet import parquet_glob, scan_enriched_parquet

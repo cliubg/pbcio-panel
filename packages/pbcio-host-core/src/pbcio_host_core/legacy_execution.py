@@ -10,12 +10,12 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import date
-from typing import Any
 
 import numpy as np
 import polars as pl
 
 from . import simulation
+from .market_matrix import MarketMatrix
 from .simulation import (
     MatcherConfig as MatcherConfig,
 )
@@ -45,7 +45,7 @@ def _notify_progress(callback: Callable[[dict], None], payload: dict) -> None:
         logger.debug("Progress callback failed", exc_info=True)
 
 
-def _matrix_entry_score(matrix: Any, time_id: int, asset_id: int) -> float:
+def _matrix_entry_score(matrix: MarketMatrix, time_id: int, asset_id: int) -> float:
     source_time = int(matrix.entry_signal_time[time_id, asset_id])
     if source_time < 0:
         return 0.0
@@ -58,7 +58,7 @@ class LegacySimulator:
     def __init__(
         self,
         *,
-        matrix_builder: Callable[..., Any],
+        matrix_builder: Callable[..., MarketMatrix],
         minute_loader: Callable | None = None,
     ) -> None:
         self._build_market_matrix = matrix_builder
@@ -279,7 +279,7 @@ class LegacySimulator:
         )
 
     @staticmethod
-    def _resolve_entry_prices(matrix: Any, config: MatcherConfig) -> np.ndarray:
+    def _resolve_entry_prices(matrix: MarketMatrix, config: MatcherConfig) -> np.ndarray:
         """入场价矩阵: 分钟策略的逐格覆盖有限值处优先, 否则按 open/close 惯例。"""
         base = matrix.open if config.entry_fill == "open_t+1" else matrix.close
         if matrix.entry_price is None:
@@ -288,7 +288,7 @@ class LegacySimulator:
 
     def _simulate_independent_matrix(
         self,
-        matrix: Any,
+        matrix: MarketMatrix,
         raw_candidates: int,
         config: MatcherConfig,
         progress_cb: Callable[[dict], None] | None,
@@ -636,7 +636,7 @@ class LegacySimulator:
 
     def simulate_independent_market_matrix(
         self,
-        matrix: Any,
+        matrix: MarketMatrix,
         raw_candidates: int,
         config: MatcherConfig,
         progress_cb: Callable[[dict], None] | None = None,
@@ -1103,7 +1103,7 @@ class LegacySimulator:
 
     def simulate_market_matrix(
         self,
-        matrix: Any,
+        matrix: MarketMatrix,
         config: MatcherConfig,
         progress_cb: Callable[[dict], None] | None = None,
         cancel_event: threading.Event | None = None,
@@ -1116,7 +1116,7 @@ class LegacySimulator:
 
     def _simulate_portfolio_matrix(
         self,
-        matrix: Any,
+        matrix: MarketMatrix,
         config: MatcherConfig,
         progress_cb: Callable[[dict], None] | None,
         cancel_event: threading.Event | None,

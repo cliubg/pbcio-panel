@@ -25,9 +25,9 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as pads
-from tivelo_backtest.research.matrix import LEGACY_PRICE_SCALE
-from tivelo_backtest.research.matrix import MarketMatrix as MarketMatrix
-from tivelo_backtest.research.matrix_features import matrix_feature as research_matrix_feature
+from pbcio_host_core.market_matrix import LEGACY_PRICE_SCALE
+from pbcio_host_core.market_matrix import MarketMatrix as MarketMatrix
+from pbcio_host_core.matrix_features import matrix_feature as research_matrix_feature
 
 from app.backtest.dynamic_daily import REPLAY_SCALE, current_replay
 from app.backtest.minute_trigger import build_minute_exit_reference
