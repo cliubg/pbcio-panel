@@ -39,7 +39,7 @@ def preview(service, *, dataset: str, source: str, symbol: str = "", scope: str 
         previous_source = current.get("source")
         affected, available = 1, int(bool(target_rows))
         first_date = entries.get(symbol, {}).get("first_date")
-        if dataset == "fund_nav":
+        if dataset in {"fund_nav", "fund_money_yield"}:
             first_date = target.get("summary", {}).get("start_date") or first_date
         last_date = target_rows[-1].get("date") if target_rows else None
         sample_before, sample_after = (current_rows[-1] if current_rows else {}), (target_rows[-1] if target_rows else {})

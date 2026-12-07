@@ -9,7 +9,7 @@ import { Button, inputClass, initialDates, Notice, PagedRecords, Records, Resear
 
 export const DATASET_LABELS: Record<string, string> = {
   catalog: '证券及序列目录', daily: '历史日线', financials: '结构化财报', filings: '原始披露目录',
-  fund_profiles: '公募档案', fund_managers: '基金经理', fund_nav: '基金净值', fund_dividends: '基金分红',
+  fund_profiles: '公募档案', fund_managers: '基金经理', fund_nav: '基金净值', fund_money_yield: '货币基金收益', fund_dividends: '基金分红',
   fund_classifications: '公募细分类', fund_holdings: '基金披露持仓', fund_assets: '基金规模与份额', fund_filings: '基金公告',
   index_constituents: '指数成分截面', adj_factor: '复权因子',
   trading_status: '停复牌状态', company_profiles: '发行人档案', issuer_reference: '发行人代码参考',

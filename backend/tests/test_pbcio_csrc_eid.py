@@ -6,7 +6,6 @@ import pytest
 from app.custom.pbcio.service import ResearchService
 from app.data_providers import pbcio
 
-
 DAY = "2026-12-04"
 
 
@@ -173,6 +172,77 @@ def test_single_share_uses_disclosed_history_with_stable_record_selection(monkey
     with pytest.raises(pbcio.SourceError, match="份额代码"):
         source.fetch("fund_nav", {"symbol": "510300.OF", "date": DAY})
     assert len(requests) == 1
+
+
+def test_money_template_keeps_signed_income_and_dimensions_separate(monkeypatch):
+    def earning(record, code, income, ratio, percent=None):
+        return {**disclosure(record, code, nav="", accumulated=""),
+                "gainPer": income, "yearSevenDayYieldRate": ratio, "yearSevenDayYieldRatePercent": percent}
+
+    source, requests = provider(monkeypatch, [
+        earning(1, "000001", "-0.0351", "0", "0%"),
+        earning(2, "000002", "0.3012", "0.01843", "1.843%"),
+        earning(3, "000003", "0.2123", "", ""),
+        earning(4, "000004", "0.2000", "0.01843", "1.840%"),
+        earning(5, "000005", "0.1100", "0.00843"),
+        earning(6, "000005", "0.2100", "0.00643"),
+        disclosure(7, "000006"),
+        earning(8, "000007", "0.2620（每百份）", "0.01111", "1.111%"),
+        earning(9, "000008", "0.3195（每百万份）", "0.01222", "1.222%"),
+    ], {f"{number:06d}": {f"{number:06d}.OF"} for number in range(1, 9)})
+
+    data = source.fetch("fund_money_yield", {"date": DAY})
+    assert [params["fundType"] for params in requests] == ["6020-6020"] * 3
+    assert [(row["symbol"], row["income_per_10000"], row["seven_day_annualized_yield"]) for row in data.rows] == [
+        ("000001.OF", -0.0351, 0), ("000002.OF", 0.3012, 0.01843), ("000003.OF", 0.2123, None),
+        ("000007.OF", 26.2, 0.01111), ("000008.OF", 0.003195, 0.01222),
+    ]
+    assert all(row["date_role"] == "fund_yield_date" and row["unit"] == "ratio" and "unit_nav" not in row
+               and row["currency"] is None for row in data.rows)
+    assert data.metadata["conflicting_yield_shares"] == data.metadata["invalid_yield_shares"] == 1
+    assert data.metadata["missing_yield_fields"] == 1
+    assert data.metadata["converted_income_rows"] == 2
+    assert [(row["source_income_amount"], row["source_income_shares"]) for row in data.rows[-2:]] == [
+        (0.262, 100), (0.3195, 1000000),
+    ]
+    assert data.metadata["partial"] is True
+    assert data.metadata["market_batch"] is True
+
+
+def test_original_fund_source_keeps_daily_yield_partitions_independent_of_nav(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    symbol = "000198.OF"
+    service.store.publish("catalog", "fixture", [
+        {"symbol": symbol, "market": "CN", "asset_type": "fund", "category": "货币市场型"},
+    ])
+    source, calls = provider(monkeypatch, [], {})
+    row = {**disclosure(1, "000198", nav="", accumulated=""),
+           "gainPer": "0.3012", "yearSevenDayYieldRate": "0.019", "yearSevenDayYieldRatePercent": "1.9%"}
+
+    def create_provider(name, config):
+        assert name == "csrc_eid"
+        source.config.update(config)
+        return source
+
+    def fetch_page(_url, params, **_kwargs):
+        args = {item["name"]: item["value"] for item in json.loads(params["aoData"])}
+        calls.append(args)
+        return {"sEcho": args["sEcho"], "iTotalRecords": 1, "iTotalDisplayRecords": 1, "aaData": [row]}
+
+    monkeypatch.setattr(pbcio, "create_provider", create_provider)
+    source.get_json = fetch_page
+    service.configure_source("csrc_eid", {}, True)
+    service.configure_source("csrc_eid", {}, True)
+    assert [x["request"]["dataset"] for x in service.config()["schedules"]] == ["fund_nav", "fund_money_yield"]
+    job = service.submit("csrc_eid", "fund_money_yield", {"date": DAY})["job"]
+    assert service.jobs.run_one(job["id"])["status"] == "succeeded"
+    assert len(calls) == 1 and calls[0]["fundType"] == "6020-6020"
+    assert list(service.store.manifest()["datasets"]["fund_money_yield"]["csrc_eid"]) == ["__all__" + DAY]
+    actual = service.observations("fund_money_yield", symbol)
+    assert actual["source"] == "csrc_eid"
+    assert actual["rows"][0]["income_per_10000"] == 0.3012
+    assert actual["summary"]["date_role"] == "fund_yield_date"
+    assert service.observations("fund_nav", symbol)["rows"] == []
 
 
 def test_market_sync_runs_in_original_queue_reads_catalog_and_preserves_history(tmp_path, monkeypatch):

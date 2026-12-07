@@ -9,11 +9,22 @@ const FIELDS = [
   ['invalid_nav_rows', '净值格式异常'],
 ] as const
 
+const YIELD_FIELDS = [
+  ['raw_record_count', '原始披露'],
+  ['missing_yield_fields', '未披露收益'],
+  ['unregistered_fund_shares', '目录未匹配'],
+  ['ambiguous_fund_shares', '份额待核实'],
+  ['conflicting_yield_shares', '同日收益冲突'],
+  ['invalid_yield_shares', '收益格式或口径异常'],
+  ['converted_income_rows', '每百份或每百万份已换算'],
+] as const
+
 export function FundNavReceipt({ metadata }: { metadata: unknown }) {
   if (!metadata || typeof metadata !== 'object' || !('raw_record_count' in metadata)) return null
   const counts = metadata as Record<string, unknown>
-  return <dl aria-label="净值披露核对" className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
-    {FIELDS.map(([field, label]) => {
+  const yields = counts.observation_kind === 'fund_yield_date'
+  return <dl aria-label={yields ? '收益披露核对' : '净值披露核对'} className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
+    {(yields ? YIELD_FIELDS : FIELDS).map(([field, label]) => {
       const count = counts[field]
       return typeof count === 'number' && (count > 0 || field === 'raw_record_count')
         ? <div className="flex items-baseline gap-2" key={field}><dt>{label}</dt><dd className="tabular-nums">{count.toLocaleString('zh-CN')}</dd></div>

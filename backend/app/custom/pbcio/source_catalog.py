@@ -7,6 +7,7 @@ DATA_LABELS = {
     'catalog': '标的名单', 'daily': '日线行情', 'financials': '财报', 'filings': '公司公告',
     'fund_profiles': '基金资料', 'fund_managers': '基金经理', 'fund_nav': '基金净值',
     'fund_dividends': '基金分红', 'fund_classifications': '基金分类', 'fund_holdings': '基金持仓',
+    'fund_money_yield': '货币基金收益',
     'fund_assets': '基金规模或份额', 'fund_filings': '基金公告', 'index_constituents': '指数成分',
     'adj_factor': '复权因子', 'trading_status': '停复牌', 'company_profiles': '公司资料',
     'issuer_reference': '公司代码', 'etf_profiles': 'ETF资料', 'price_limits': '涨跌停价',

@@ -29,6 +29,7 @@ _COVERAGE_DATE_ROLES = {
     "futures_daily": "期货交易日",
     "yield_curve": "收益率观察日",
     "fund_nav": "净值日",
+    "fund_money_yield": "基金估值日",
     "fund_holdings": "持仓报告期末",
     "financials": "财务报告期末",
     "filings": "公告或申报日期",
@@ -160,7 +161,9 @@ class ResearchStore:
         if not rows:
             raise ValueError("来源返回空数据，保留上次有效发布")
         grouped: dict[str, list[dict]] = defaultdict(list)
-        bulk_nav = dataset in {"fund_nav", "trading_status"} and len({row.get("symbol") for row in rows}) > 1000
+        bulk_by_date = dataset in {"fund_nav", "trading_status"} and len({row.get("symbol") for row in rows}) > 1000
+        if dataset == "fund_money_yield" and (metadata or {}).get("market_batch"):
+            bulk_by_date = True
         for original in rows:
             row = dict(original)
             row["source"] = source
@@ -170,7 +173,7 @@ class ResearchStore:
             # Enforce serializability before touching a published snapshot.
             json.dumps(row, allow_nan=False)
             entity = "__all__" if dataset in _DIRECTORIES else symbol
-            if bulk_nav:
+            if bulk_by_date:
                 entity = "__all__" + row["date"]
             if dataset in {"catalog", "issuer_reference"} and metadata and metadata.get("scope"):
                 entity += "_" + hashlib.sha256(str(metadata["scope"]).encode()).hexdigest()[:16]
@@ -287,9 +290,9 @@ class ResearchStore:
         records.sort(key=lambda row: (row["date"], row["symbol"]))
         return records[-max(1, min(limit, 1000000)):]
 
-    def fund_nav_sources(self, symbol: str) -> list[str]:
-        """Fund NAV may live in security partitions or in market-wide date batches."""
-        providers = self.manifest()["datasets"].get("fund_nav", {})
+    def fund_timeseries_sources(self, dataset: str, symbol: str) -> list[str]:
+        """Find fund observations in security partitions and market-wide date batches."""
+        providers = self.manifest()["datasets"].get(dataset, {})
         return [
             source for source, entries in providers.items()
             if symbol in entries or any(

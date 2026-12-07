@@ -206,12 +206,17 @@ class ResearchService:
             active = bool(previous.get("enabled")) if enabled is None else enabled
             config["sources"][name] = {**saved, "enabled": active}
             supported = configured_datasets(name, saved.get("config", {}))
-            if name == "csrc_eid" and not any(plan.get("request", {}).get("source") == name for plan in config["schedules"]):
-                config["schedules"].append({
-                    "id": "csrc-eid-fund-nav", "label": "最近两个估值日的基金净值",
-                    "enabled": False, "interval_minutes": 1440, "priority": 0,
-                    "request": {"source": name, "dataset": "fund_nav", "params": {"rolling_days": 1}},
-                })
+            if name == "csrc_eid":
+                retained_datasets = {request.get("dataset") for plan in config["schedules"]
+                                     if (request := plan.get("request", {})).get("source") == name}
+                for dataset, label in (("fund_nav", "最近两个估值日的基金净值"),
+                                       ("fund_money_yield", "最近两个估值日的货币基金收益")):
+                    if dataset not in retained_datasets:
+                        config["schedules"].append({
+                            "id": "csrc-eid-" + dataset.replace("_", "-"), "label": label,
+                            "enabled": False, "interval_minutes": 1440, "priority": 0,
+                            "request": {"source": name, "dataset": dataset, "params": {"rolling_days": 1}},
+                        })
             for plan in config["schedules"]:
                 request = plan.get("request", {})
                 if request.get("source") != name or request.get("params", {}).get("follow_routes"):
@@ -437,13 +442,13 @@ class ResearchService:
                 params.update(filed_since=first.isoformat(), as_of=today.isoformat())
             else:
                 params.update(start_date=first.isoformat(), end_date=today.isoformat())
-        if source == "csrc_eid" and request["dataset"] == "fund_nav" and not params.get("symbol"):
+        if source == "csrc_eid" and request["dataset"] in {"fund_nav", "fund_money_yield"} and not params.get("symbol"):
             from app.data_providers.pbcio.csrc_eid import request_window
 
             first, last = request_window(params)
             days = (last - first).days + 1
             if days > MAX_BATCH_CALENDAR_DAYS:
-                raise ValueError(f"全市场净值每批最多同步 {MAX_BATCH_CALENDAR_DAYS} 个自然日，请分段选择历史区间")
+                raise ValueError(f"全市场基金披露每批最多同步 {MAX_BATCH_CALENDAR_DAYS} 个自然日，请分段选择历史区间")
             if days > 1:
                 scope = {key: value for key, value in params.items() if key not in {"start_date", "end_date", "date"}}
                 jobs = [self.jobs.submit({
@@ -501,7 +506,9 @@ class ResearchService:
                     "reason": reason, "metadata": result.metadata}
         if not result.rows and params.get("date"):
             self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "observation_date": params["date"], "error": "来源在该日暂无发布，保留上次有效数据"})
-            reason = ("该估值日暂无可用单位净值，未改变数据版本" if source == "csrc_eid" else "该日暂无发布，未改变数据版本")
+            reason = ("该估值日暂无可用单位净值，未改变数据版本"
+                      if source == "csrc_eid" and request["dataset"] == "fund_nav"
+                      else "该日暂无发布，未改变数据版本")
             return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0,
                     "reason": reason, "metadata": result.metadata}
         if not result.rows:
@@ -773,7 +780,7 @@ class ResearchService:
         selected_source = source or routes.get(f"{dataset}:{symbol}", "") or market_route or routes.get(dataset, "")
         if not selected_source and symbol:
             providers = self.store.manifest()["datasets"].get(dataset, {})
-            available = (self.store.fund_nav_sources(symbol) if dataset == "fund_nav" else
+            available = (self.store.fund_timeseries_sources(dataset, symbol) if dataset in {"fund_nav", "fund_money_yield"} else
                          [provider for provider, entities in providers.items() if symbol in entities])
             if len(available) == 1:
                 selected_source = available[0]
@@ -806,7 +813,7 @@ class ResearchService:
         if dataset == "daily":
             market_today = datetime.now(ZoneInfo("America/New_York" if symbol.endswith(".US") or selected_source == "fred" else "Asia/Shanghai")).date().isoformat()
             read_end = min(end, market_today) if end else market_today
-        has_window_summary = bool(symbol) and dataset in {"daily", "series", "yield_curve", "fund_holdings", "fund_nav"}
+        has_window_summary = bool(symbol) and dataset in {"daily", "series", "yield_curve", "fund_holdings", "fund_nav", "fund_money_yield"}
         rows = self.store.rows(dataset, symbol=symbol or None, source=selected_source or None, start=start, end=read_end, limit=1000000 if filtering or has_window_summary else limit)
         as_of = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
         if dataset not in {"catalog", "issuer_reference", "futures_contracts"}:
@@ -834,7 +841,7 @@ class ResearchService:
                         rows = [row for row in rows if row.get(key) is not None and float(row[key]) == float(value)]
                     else:
                         rows = [row for row in rows if str(row.get(key, "")) == str(value)]
-        if dataset == "fund_nav" and selected_source == "csrc_eid" and symbol:
+        if dataset in {"fund_nav", "fund_money_yield"} and selected_source == "csrc_eid" and symbol:
             identities = {row["source_fund_id"] for row in rows if row.get("source_fund_id")}
             if len(identities) > 1:
                 return {
@@ -876,6 +883,10 @@ class ResearchService:
             dates = {row["date"] for row in rows if row.get("unit_nav") is not None and row.get("date")}
             summary = {"count": len(dates), "start_date": min(dates, default=None), "end_date": max(dates, default=None),
                        "date_role": "fund_nav_date"}
+        if dataset == "fund_money_yield" and symbol:
+            dates = {row["date"] for row in rows if row.get("date")}
+            summary = {"count": len(dates), "start_date": min(dates, default=None), "end_date": max(dates, default=None),
+                       "date_role": "fund_yield_date"}
         rows = rows[-limit:]
         metadata = self.store.manifest()["datasets"].get(dataset, {}).get(selected_source, {}).get(symbol, {}).get("metadata", {})
         return {"symbol": symbol, "dataset": dataset, "source": selected_source, "rows": rows, "summary": summary, "generation": self.store.manifest()["generation"],

@@ -39,17 +39,30 @@ export function Funds() {
   const sameCode = useQuery({ queryKey: QK.pbcioCatalog(peerQuery), queryFn: () => api.pbcioCatalog(peerQuery), enabled: !!symbol })
   const profile = useQuery({ queryKey: QK.pbcioObservations('fund_profiles', selectedQuery), queryFn: () => api.pbcioObservations('fund_profiles', selectedQuery), enabled: !!symbol })
   const managers = useQuery({ queryKey: QK.pbcioObservations('fund_managers', selectedQuery), queryFn: () => api.pbcioObservations('fund_managers', selectedQuery), enabled: !!symbol })
+  const classification = useQuery({ queryKey: QK.pbcioObservations('fund_classifications', selectedQuery), queryFn: () => api.pbcioObservations('fund_classifications', selectedQuery), enabled: !!symbol })
+  const latest = profile.data?.rows.at(-1)
+  const known = identity.data?.items.find(item => item.symbol === symbol) || catalog.data?.items.find(item => item.symbol === symbol)
+  const fineClass = classification.data?.rows.at(-1)
+  const registeredType = String(fineClass?.category || known?.category || latest?.fund_type || '')
+  const moneyMarket = registeredType.includes('货币')
   const navQuery = { symbol, start_date: start, end_date: end }
   const nav = useQuery({ queryKey: QK.pbcioObservations('fund_nav', navQuery), queryFn: () => api.pbcioObservations('fund_nav', navQuery), enabled: !!symbol && view === 'nav', refetchInterval: 60000 })
-  const chooseNavSource = view === 'nav' && Boolean(nav.data?.reason && !nav.data.source)
-  const performance = useQuery({ queryKey: ['pbcio', 'fundPerformance', symbol, benchmark, start, end], queryFn: () => api.pbcioFundPerformance(symbol, benchmark, start, end), enabled: !!symbol && view === 'nav' })
+  const earnings = useQuery({ queryKey: QK.pbcioObservations('fund_money_yield', navQuery), queryFn: () => api.pbcioObservations('fund_money_yield', navQuery),
+    enabled: !!symbol && view === 'nav' && (moneyMarket || !registeredType || registeredType === '待分类'), refetchInterval: 60000 })
+  const earningsRows = earnings.data?.rows ?? []
+  const convertedIncome = earningsRows.some(row => row.source_income_shares === 100 || row.source_income_shares === 1000000)
+  const incomeHeading = convertedIncome ? '折算每万份已实现收益' : '每万份已实现收益'
+  const showEarnings = moneyMarket || earningsRows.length > 0
+  const chooseNavSource = view === 'nav' && !showEarnings && Boolean(nav.data?.reason && !nav.data.source)
+  const compareNav = !showEarnings || Boolean(nav.data?.rows.length)
+  const performance = useQuery({ queryKey: ['pbcio', 'fundPerformance', symbol, benchmark, start, end], queryFn: () => api.pbcioFundPerformance(symbol, benchmark, start, end), enabled: !!symbol && view === 'nav' && compareNav })
   const dividends = useQuery({ queryKey: QK.pbcioObservations('fund_dividends', selectedQuery), queryFn: () => api.pbcioObservations('fund_dividends', selectedQuery), enabled: !!symbol && view === 'dividends' })
-  const extraDataset = DATASETS[view] || 'fund_profiles'
+  const extraDataset = view === 'nav' && showEarnings ? 'fund_money_yield' : DATASETS[view] || 'fund_profiles'
   const extraQuery = { symbol }
   const extra = useQuery({ queryKey: QK.pbcioObservations(extraDataset, extraQuery), queryFn: () => api.pbcioObservations(extraDataset, extraQuery), enabled: !!symbol && ['holdings', 'assets', 'filings'].includes(view), refetchInterval: 15000 })
-  const classification = useQuery({ queryKey: QK.pbcioObservations('fund_classifications', selectedQuery), queryFn: () => api.pbcioObservations('fund_classifications', selectedQuery), enabled: !!symbol })
+  const navSource = showEarnings ? earnings.data?.source || 'csrc_eid' : nav.data?.source || ''
   const sync = useMutation({
-    mutationFn: () => api.pbcioSync(['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || 'tushare' : profile.data?.source || 'tushare', extraDataset, {
+    mutationFn: () => api.pbcioSync(['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? navSource || 'tushare' : view === 'managers' ? managers.data?.source || 'tushare' : profile.data?.source || 'tushare', extraDataset, {
       symbol,
       ...(['nav', 'dividends', 'filings'].includes(view) ? { start_date: start, end_date: end } : {}),
       ...(view === 'holdings' && holdingPeriod ? { period_end: holdingPeriod } : {}),
@@ -60,10 +73,8 @@ export function Funds() {
   const syncJob = useQuery({ queryKey: ['pbcio', 'fundSync', sync.data?.job?.id], queryFn: () => api.pbcioJob(sync.data!.job!.id), enabled: !!sync.data?.job?.id,
     refetchInterval: query => ['queued', 'running'].includes(query.state.data?.job.status || 'queued') ? 3000 : false })
   useEffect(() => {
-    if (syncJob.data?.job.status === 'succeeded') void qc.invalidateQueries({ queryKey: QK.pbcioRoot })
+    if (['succeeded', 'partial'].includes(syncJob.data?.job.status || '')) void qc.invalidateQueries({ queryKey: QK.pbcioRoot })
   }, [syncJob.data?.job.id, syncJob.data?.job.status, qc])
-  const latest = profile.data?.rows.at(-1)
-  const known = identity.data?.items.find(item => item.symbol === symbol) || catalog.data?.items.find(item => item.symbol === symbol)
   const currentManagers = (managers.data?.rows ?? []).filter(row => row.appointment_state === 'current')
   const historicalManagers = (managers.data?.rows ?? []).filter(row => row.appointment_state === 'historical')
     .sort((a, b) => String(b.begin_date ?? '').localeCompare(String(a.begin_date ?? '')))
@@ -72,7 +83,6 @@ export function Funds() {
     ? managers.data.summary.current_managers.join('、') : [...new Set(currentManagers.map(row => String(row.manager_name ?? row.name ?? '')))].join('、')
   const managerColumns = [['name', '基金经理'], ['begin_date', '任职日'], ['end_date', '离任日'], ['announcement_date', '公告日']] as const
   const reportedOperation = ['ETF', 'LOF', '开放式', '封闭式', '契约型开放式', '契约型封闭式'].includes(String(latest?.operation_type)) ? latest?.operation_type : undefined
-  const fineClass = classification.data?.rows.at(-1)
   const fields = [
     { label: fineClass || known?.classification_status === 'detailed_published' ? '细分类' : '登记类别',
       value: fineClass?.category ?? known?.category },
@@ -93,7 +103,7 @@ export function Funds() {
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',
-      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || '' : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare' },
+      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? navSource : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare' },
     }} />
     <div className="pbcio-body space-y-5">
       <div className="pbcio-controls">
@@ -119,7 +129,7 @@ export function Funds() {
             <h2 className="text-lg font-semibold">{String(latest?.name ?? known?.name ?? symbol)}</h2>
             <div className="text-sm text-secondary">现任基金经理 {managerNames || (managers.data?.reason ? '读取来源待选择' : '任职记录待核实')}</div>
             {managers.data?.reason && <p className="text-xs text-secondary">{managers.data.reason}</p>}
-            <Tabs value={view} choices={[['profile', '基金档案'], ['nav', '净值'], ['managers', '基金经理'], ['dividends', '分红'], ['holdings', '披露持仓'], ['assets', '披露规模'], ['filings', '人事公告原文']]} onChange={value => update({ view: value })} />
+            <Tabs value={view} choices={[['profile', '基金档案'], ['nav', showEarnings ? '净值与收益' : '净值'], ['managers', '基金经理'], ['dividends', '分红'], ['holdings', '披露持仓'], ['assets', '披露规模'], ['filings', '人事公告原文']]} onChange={value => update({ view: value })} />
             <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
               <Button disabled={chooseNavSource || sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')} onClick={() => sync.mutate()}>同步当前资料</Button>
               {chooseNavSource && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ dataset: 'fund_nav', symbol })}>选择净值来源</Link>}
@@ -143,7 +153,36 @@ export function Funds() {
             </>}
             {view === 'nav' && <>
               <DateRange start={start} end={end} onChange={update} />
+              {showEarnings && <section className="space-y-3 border-b border-border pb-4" aria-label="货币基金收益">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">货币基金收益</h3>
+                  <Link className="text-xs text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: navSource, dataset: 'fund_money_yield', symbol })}>管理收益来源</Link>
+                </div>
+                <Notice error={earnings.error} loading={earnings.isLoading} empty={!earnings.isLoading && !earningsRows.length ? earnings.data?.reason || '所选区间暂无已发布收益。' : undefined} />
+                {earningsRows.length > 0 && <>
+                  <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+                    <div className="min-w-0"><h4 className="mb-2 text-xs text-secondary">七日年化收益率</h4>
+                      <LineChart rows={earningsRows.filter(row => typeof row.seven_day_annualized_yield === 'number').map(row => ({ ...row, value: Number(row.seven_day_annualized_yield) * 100 }))} scope={symbol + '-annualized-yield'} unit="%" /></div>
+                    <div className="min-w-0"><h4 className="mb-2 text-xs text-secondary">{incomeHeading}</h4>
+                      <LineChart rows={earningsRows.filter(row => typeof row.income_per_10000 === 'number')} field="income_per_10000" scope={symbol + '-income-per-10000'} unit="披露币种／万份" /></div>
+                  </div>
+                  <Records rows={earningsRows.slice(-20).reverse()} columns={[
+                    ['date', '估值日'], ['income_per_10000', convertedIncome ? '折算每万份收益' : '每万份收益'],
+                    ...(convertedIncome ? [['source_income_amount', '原披露收益']] as const : []),
+                    ['seven_day_annualized_yield', '七日年化（%）'], ['currency', '币种'], ['source_url', '披露'],
+                  ]} renderers={{
+                    seven_day_annualized_yield: row => typeof row.seven_day_annualized_yield === 'number' ? (row.seven_day_annualized_yield * 100).toFixed(3) : '—',
+                    source_income_amount: row => typeof row.source_income_amount === 'number' && typeof row.source_income_shares === 'number'
+                      ? `${row.source_income_amount}／${row.source_income_shares.toLocaleString('zh-CN')}份` : '—',
+                    currency: row => String(row.currency || '未披露'),
+                    source_url: row => typeof row.source_url === 'string' && /^https?:\/\//.test(row.source_url)
+                      ? <a className="text-accent underline" href={row.source_url} target="_blank" rel="noreferrer">基金原披露</a> : '—',
+                  }} />
+                </>}
+              </section>}
+              {showEarnings && <h3 className="text-sm font-semibold">基金份额净值</h3>}
               <Notice error={nav.error} loading={nav.isLoading} empty={!nav.isLoading && !navRows.length ? nav.data?.reason || '该份额和区间尚无已发布净值。' : undefined} />
+              {compareNav && <>
               <LineChart rows={navRows} scope={symbol + '-nav'} unit="基金份额净值（按披露币种）" />
               <label className="text-sm">比较参考指数 <select className={inputClass} value={benchmark} onChange={event => update({ benchmark: event.target.value })}><option value="000300.SH">沪深300</option><option value="000905.SH">中证500</option><option value="000852.SH">中证1000</option><option value="000001.SH">上证综指</option></select></label>
               <Notice error={performance.error} loading={performance.isLoading} empty={performance.data?.reason} />
@@ -161,6 +200,7 @@ export function Funds() {
                 ...((navRows.some(row => row.adj_nav != null) ? [['adj_nav', '复权净值']] : []) as [string, string][]),
                 ['accum_nav', '累计净值'], ['announcement_date', '公告日'], ['currency', '币种'], ['source', '来源'],
               ]} />
+              </>}
             </>}
             {view === 'dividends' && <><Notice error={dividends.error} loading={dividends.isLoading} />
               <p className="text-xs text-secondary">金额按源披露的每份单位，未报告原币时保留空值，不默认换成人民币。</p>

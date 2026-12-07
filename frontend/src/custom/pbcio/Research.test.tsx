@@ -222,6 +222,37 @@ it('shows the separate REIT issuer property and its classification coverage', as
   expect(host.textContent).toContain('SEC行业属性已取得 1 / 2')
 })
 
+it('shows official cash fund yields separately and uses the same source in the assistant and sync', async () => {
+  const symbol = '000198.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
+    { symbol, name: '货币基金样本', market: 'CN', asset_type: 'fund', category: '货币市场型' },
+  ], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'csrc_eid', generation: 1, summary: {},
+    rows: dataset === 'fund_money_yield' ? [{
+      symbol, date: '2026-12-07', income_per_10000: 0.4123, seven_day_annualized_yield: 0.01913,
+      source_income_amount: 41.23, source_income_shares: 1000000,
+      source_url: 'http://eid.csrc.gov.cn/fund/disclose/fund_detail.do?fundId=10',
+    }] : [],
+  }))
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '样本', reason: '样本无净值' })
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job: null } as unknown as Awaited<ReturnType<typeof api.pbcioSync>>)
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&start=2026-12-01&end=2026-12-07`)
+  const section = host.querySelector('[aria-label="货币基金收益"]')!
+  expect(section?.textContent).toContain('0.4123')
+  expect(section?.textContent).toContain('1.913')
+  expect(section?.textContent).toContain('折算每万份收益')
+  expect(section?.textContent).toContain('41.23／1,000,000份')
+  expect(section?.textContent).toContain('未披露')
+  expect(section.querySelector('a[href*="fund_detail.do"]')).not.toBeNull()
+  expect(host.textContent).not.toContain('比较参考指数')
+  expect(getResearchContext()?.dataset).toBe('fund_money_yield')
+  const refresh = [...host.querySelectorAll('button')].find(button => button.textContent === '同步当前资料')!
+  await act(async () => refresh.click())
+  expect(sync).toHaveBeenCalledExactlyOnceWith('csrc_eid', 'fund_money_yield',
+    { symbol, start_date: '2026-12-01', end_date: '2026-12-07' }, 0)
+})
+
 it('resolves the legacy policy-bond code and keeps spread benchmarks in the same compiler', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
     { symbol: 'CFETS_CDB.CN', name: 'CFETS 国开债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },

@@ -1,11 +1,13 @@
-"""Net asset values as disclosed by fund managers on the CSRC platform."""
+"""Fund net asset values and money market yields disclosed on the CSRC platform."""
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from .base import FetchResult, ResearchProvider, SourceError, numeric
@@ -17,11 +19,16 @@ _MAX_RECORDS = 100000
 FUND_SHARE_CODE = re.compile(r"([0-9]{6})\.(OF|SH|SZ)")
 _FUND_LEVEL_FORM = "2030-1030"
 _FIRST_SHARE_CLASS_FORM = "2030-1010"
+_MONEY_MARKET_CATEGORY = "6020-6020"
+_INCOME_DENOMINATORS = {"每百份": 100, "每万份": 10000, "每百万份": 1000000}
+_INCOME_WITH_DENOMINATOR = re.compile(r"(.+?)\s*[（(](每(?:百|万|百万)份)[）)]")
 _ISSUES = {
     "unregistered_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
     "ambiguous_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
     "conflicting_nav_shares": ("conflicting_nav", "同日披露净值存在冲突"),
     "missing_disclosed_share_nav": ("missing_share_nav", "同份公告的份额净值缺失"),
+    "conflicting_yield_shares": ("conflicting_yield", "同一份额的同日收益披露存在冲突"),
+    "invalid_yield_shares": ("invalid_yield", "收益字段无效或年化比例与披露百分数不一致"),
 }
 
 
@@ -67,12 +74,40 @@ def _positive(value) -> float | None:
     return number if number is not None and number > 0 else None
 
 
+def _disclosed_decimal(value, *, percentage: bool = False) -> Decimal | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text in {"", "-", "--"}:
+        return None
+    try:
+        number = Decimal(text.removesuffix("%") if percentage else text)
+    except InvalidOperation as exc:
+        raise ValueError("披露值无法解析") from exc
+    if not number.is_finite() or not math.isfinite(float(number)):
+        raise ValueError("披露值超出有效范围")
+    return number
+
+
+def _disclosed_income(value) -> tuple[Decimal | None, int | None]:
+    text = str(value).strip() if value is not None else ""
+    match = _INCOME_WITH_DENOMINATOR.fullmatch(text)
+    if match:
+        amount = _disclosed_decimal(match[1])
+        denominator = _INCOME_DENOMINATORS[match[2]]
+        if amount is not None and not math.isfinite(float(amount * 10000 / denominator)):
+            raise ValueError("折算每万份收益超出有效范围")
+        return amount, denominator
+    amount = _disclosed_decimal(value)
+    return amount, 10000 if amount is not None else None
+
+
 class CsrcEidProvider(ResearchProvider):
     name = "csrc_eid"
-    datasets = ("fund_nav",)
+    datasets = ("fund_nav", "fund_money_yield")
     minimum_interval = 6.0
 
-    def _pages(self, code: str, first: date, last: date) -> list[dict]:
+    def _pages(self, code: str, first: date, last: date, *, fund_type: str = "") -> list[dict]:
         rows, ids = [], set()
         total = None
         page = 0
@@ -83,7 +118,7 @@ class CsrcEidProvider(ResearchProvider):
                 "sEcho": page, "iColumns": 5, "iDisplayStart": offset, "iDisplayLength": _PAGE_SIZE,
                 "mDataProp_0": "fund1", "mDataProp_1": "fund1", "mDataProp_2": "fund1",
                 "mDataProp_3": "fund1", "mDataProp_4": "valuationDate", "fundCode": code,
-                "fundType": "", "fundCompanyShortName": "", "fundName": "",
+                "fundType": fund_type, "fundCompanyShortName": "", "fundName": "",
                 "startDate": first.isoformat(), "endDate": last.isoformat(),
             }
             payload = self.get_json(
@@ -127,12 +162,90 @@ class CsrcEidProvider(ResearchProvider):
         if params.get("symbols") or (symbol and (not code or shares.get(code) != {symbol})):
             raise SourceError(self.name, "input", "请使用目录中唯一对应的完整基金份额代码")
         if not shares:
-            raise SourceError(self.name, "configuration", "请先同步境内公募基金目录，再同步已登记份额的净值")
+            raise SourceError(self.name, "configuration", "请先同步境内公募基金目录，再同步已登记份额的披露数据")
         first, last = request_window(params)
         if not code and first != last:
-            raise SourceError(self.name, "input", "全市场基金净值须按单一估值日同步")
+            raise SourceError(self.name, "input", "全市场基金披露须按单一估值日同步")
+        if dataset == "fund_money_yield":
+            raw = self._pages(code, first, last, fund_type=_MONEY_MARKET_CATEGORY)
+            result = self._normalize_money_yield(raw, shares, first, last)
+            result.metadata["market_batch"] = not code
+            return result
         raw = self._pages(code, first, last)
         return self._normalize(raw, shares, first, last)
+
+    def _normalize_money_yield(self, raw: list[dict], shares: dict, first: date, last: date) -> FetchResult:
+        metadata = {
+            "observation_kind": "fund_yield_date", "valuation_start": first.isoformat(), "valuation_end": last.isoformat(),
+            "raw_record_count": len(raw), "unregistered_fund_shares": 0, "ambiguous_fund_shares": 0,
+            "conflicting_yield_shares": 0, "invalid_yield_shares": 0, "missing_yield_fields": 0, "converted_income_rows": 0,
+        }
+        observations = defaultdict(list)
+        invalid = set()
+        fund_ids = defaultdict(set)
+        for entry in raw:
+            code = str(entry.get("code") or "")
+            day = entry["valuationDate"]
+            fund = entry.get("fund")
+            fund_ids[code].add(_object_id(fund))
+            currency = str(fund.get("raiseCurrency") or "").upper() if isinstance(fund, dict) else ""
+            currency = currency if re.fullmatch(r"[A-Z]{3}", currency) else None
+            try:
+                income, denominator = _disclosed_income(entry.get("gainPer"))
+                rate = _disclosed_decimal(entry.get("yearSevenDayYieldRate"))
+                percent = _disclosed_decimal(entry.get("yearSevenDayYieldRatePercent"), percentage=True)
+                if rate is not None and percent is not None and rate * 100 != percent:
+                    raise ValueError("原始比例与百分比不一致")
+                if rate is None and percent is not None:
+                    rate = percent / 100
+            except ValueError:
+                invalid.add((code, day))
+                continue
+            if income is not None or rate is not None:
+                observations[code, day].append(((income, denominator, rate, currency), entry))
+            else:
+                metadata["missing_yield_fields"] += 1
+
+        rows, failures = [], []
+        for code, day in sorted(observations.keys() | invalid):
+            values = observations.get((code, day), [])
+            symbols = shares.get(code, set())
+            field = ""
+            if (code, day) in invalid:
+                field = "invalid_yield_shares"
+            elif not symbols:
+                field = "unregistered_fund_shares"
+            elif len(symbols) != 1 or len(fund_ids[code]) != 1 or "" in fund_ids[code]:
+                field = "ambiguous_fund_shares"
+            elif len({observation for observation, _ in values}) != 1:
+                field = "conflicting_yield_shares"
+            if field:
+                metadata[field] += 1
+                if len(failures) < 30:
+                    category, message = _ISSUES[field]
+                    failures.append({"symbol": next(iter(symbols)) if len(symbols) == 1 else code,
+                                     "category": category, "message": message})
+                continue
+            (income, denominator, rate, currency), entry = min(values, key=lambda value: int(value[1]["idStr"]))
+            fund_id = next(iter(fund_ids[code]))
+            income_per_10000 = income * 10000 / denominator if income is not None and denominator else None
+            metadata["converted_income_rows"] += int(denominator in {100, 1000000})
+            rows.append({
+                "symbol": next(iter(symbols)), "native_symbol": code, "date": day, "date_role": "fund_yield_date",
+                "value": float(rate) if rate is not None else None,
+                "seven_day_annualized_yield": float(rate) if rate is not None else None,
+                "income_per_10000": float(income_per_10000) if income_per_10000 is not None else None,
+                "source_income_amount": float(income) if income is not None else None,
+                "source_income_shares": denominator,
+                "unit": "ratio", "income_unit": "source_currency/10000_shares",
+                "currency": currency,
+                "source_record_id": str(entry["idStr"]), "source_fund_id": fund_id,
+                "source_disclosure_id": _object_id(entry.get("uploadInfoDetail")) or None,
+                "publication_source": "证监会基金电子披露",
+                "source_url": f"http://eid.csrc.gov.cn/fund/disclose/fund_detail.do?fundId={fund_id}",
+            })
+        metadata.update(partial=bool(failures), failed_symbols=failures)
+        return FetchResult(rows, self.name, metadata)
 
     def _normalize(self, raw: list[dict], shares: dict, first: date, last: date) -> FetchResult:
         observations: dict[tuple[str, str], list[_NavDisclosure]] = defaultdict(list)
