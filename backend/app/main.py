@@ -20,7 +20,7 @@ from app.api import (
     config_backup,
     data,
     definitions,
-    engine_jobs,
+    engine_job_records,
     events,
     ext_data,
     ext_pages,
@@ -67,6 +67,7 @@ from app.extensions.loader import (
 from app.frontend_static import FrontendStaticFiles, frontend_file_response
 from app.jobs import daily_pipeline
 from app.services.daily_health import DailyIntegrityError
+from app.services.engine_jobs import missing_engine_dependency
 from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
 from app.services.matrix_prewarm_owner import MatrixCachePrewarmOwner
 from app.services.mining_process_lock import MiningProcessLock, MiningProcessLockError
@@ -497,13 +498,20 @@ async def _application_lifespan(app: FastAPI):
         extension_registry,
     )
     pull_scheduler.refresh(store.data_dir)
-    from app.services.engine_jobs.manager import EngineJobManager
-
+    app.state.engine_job_archive = None
     try:
+        from app.services.engine_jobs.manager import EngineJobManager
+
         app.state.engine_job_manager = EngineJobManager(store.data_dir)
     except Exception:  # noqa: BLE001 — optional engine service failure must not disable the host
         app.state.engine_job_manager = None
-        logger.error("独立引擎任务服务启动失败，已有功能继续运行", exc_info=False)
+        logger.warning("独立引擎任务服务启动失败，尝试读取已有研究归档")
+        try:
+            from app.services.engine_jobs.storage import JobStore
+
+            app.state.engine_job_archive = JobStore(store.data_dir)
+        except Exception:  # noqa: BLE001 — an unreadable archive must not prevent startup
+            logger.error("研究任务归档无法打开")
     try:
         yield
     finally:
@@ -743,7 +751,14 @@ app.include_router(data.router)
 app.include_router(ext_data.router)
 app.include_router(ext_pages.router)
 app.include_router(task_registry.router)
-app.include_router(engine_jobs.router)
+try:
+    from app.api import engine_jobs
+except ModuleNotFoundError as exc:
+    if not missing_engine_dependency(exc):
+        raise
+    app.include_router(engine_job_records.recovery_router())
+else:
+    app.include_router(engine_jobs.router)
 app.include_router(financials.router)
 app.include_router(stock_analysis.router)
 app.include_router(market_recap.router)
@@ -770,9 +785,6 @@ app.state.extension_load_errors = extension_load_errors
 # 能力门控异常 → 403(而非默认 500)
 # 业务代码用 capset.require(Cap.X) 断言能力,缺失时抛 CapabilityDenied;
 # 若不注册 handler 会冒泡成 500 Internal Server Error,对前端不友好且语义错误。
-from fastapi import Request
-from fastapi.responses import JSONResponse
-
 from app.tickflow.capabilities import CapabilityDenied
 
 

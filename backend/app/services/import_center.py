@@ -11,8 +11,23 @@ from pathlib import Path
 from app.data_providers.custom import packages as source_packages
 from app.extensions.packages import ExtensionPackageStore
 from app.services import chart_indicators, config_backup, resource_bundle
-from app.services.engine_package_store import EnginePackageStore
-from app.services.engine_releases import MARKER
+from app.services.engine_jobs import missing_engine_dependency
+
+ENGINE_RELEASE_MARKER = "tivelo-engine.json"
+
+
+class EnginePackagesUnavailable(RuntimeError):
+    pass
+
+
+def engine_package_store(data_dir: Path):
+    try:
+        from app.services.engine_package_store import EnginePackageStore
+    except ModuleNotFoundError as exc:
+        if not missing_engine_dependency(exc):
+            raise
+        raise EnginePackagesUnavailable("引擎扩展管理暂不可用") from exc
+    return EnginePackageStore(data_dir)
 
 
 def inspect_uploads(uploads: list[tuple[str, bytes]], data_dir: Path) -> dict:
@@ -30,9 +45,9 @@ def inspect_uploads(uploads: list[tuple[str, bytes]], data_dir: Path) -> dict:
                     if len(archive.infolist()) > config_backup.MAX_ENTRIES:
                         raise ValueError("包内文件数量超过上限")
                     names = archive.namelist()
-                    if sum(marker in names for marker in ("extension.yaml", "plugin.yaml", MARKER)) > 1:
+                    if sum(marker in names for marker in ("extension.yaml", "plugin.yaml", ENGINE_RELEASE_MARKER)) > 1:
                         raise ValueError("扩展包类型不明确，不能同时包含两种安装清单")
-                    if MARKER in names:
+                    if ENGINE_RELEASE_MARKER in names:
                         kind = "engine"
                     elif "extension.yaml" in names:
                         kind = "extension"
@@ -62,7 +77,7 @@ def inspect_uploads(uploads: list[tuple[str, bytes]], data_dir: Path) -> dict:
     kind = kinds[0]
     filename, data = uploads[0]
     if kind == "engine":
-        preview = EnginePackageStore(data_dir).inspect(data)
+        preview = engine_package_store(data_dir).inspect(data)
     elif kind == "extension":
         preview = ExtensionPackageStore(data_dir).inspect(data)
     elif kind == "source":

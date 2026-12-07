@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -93,3 +96,49 @@ def test_page_apply_requires_same_bytes_trust_and_explicit_overwrite(client, tmp
     assert client.post("/api/import-center/page", files={"file": ("page.mjs", data)}, data=fields).status_code == 409
     assert client.post("/api/import-center/page", files={"file": ("page.mjs", data)}, data={**fields, "overwrite": "true"}).status_code == 200
     assert client.post("/api/import-center/page", files={"file": ("page.mjs", data)}, data={**fields, "id": "../escape"}).status_code == 400
+
+
+def test_host_imports_stay_usable_without_engine_packages(tmp_path):
+    script = """
+import importlib.abc
+import io
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from zipfile import ZipFile
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+class DisabledEngine(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, *args):
+        if fullname.startswith('tivelo_'):
+            raise ModuleNotFoundError('engine not installed', name=fullname)
+
+sys.meta_path.insert(0, DisabledEngine())
+from app.api import import_center
+profile = Path(sys.argv[1])
+app = FastAPI()
+app.include_router(import_center.router)
+app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=profile))
+client = TestClient(app)
+assert client.get('/api/extension-packages').status_code == 200
+assert client.get('/api/engine-extension-packages').status_code == 503
+def inspect(name, data):
+    return client.post('/api/import-center/inspect', files={'files': (name, data)})
+page = inspect('preview.mjs', b'export default {}')
+assert page.status_code == 200 and page.json()['kind'] == 'page'
+factor = json.dumps({'id':'uf_sample','label':'示例','kind':'custom','formula':'close','lang':'dsl'})
+resources = inspect('factor.json',factor)
+assert resources.status_code == 200 and resources.json()['kind'] == 'resources'
+archive = io.BytesIO()
+with ZipFile(archive,'w') as output:
+    output.writestr('tivelo-engine.json','{}')
+assert inspect('engine.zip',archive.getvalue()).status_code == 503
+assert not any(name.startswith('tivelo_') for name in sys.modules)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)], cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, timeout=25, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

@@ -13,6 +13,7 @@ from pathlib import Path
 from .bundle import digest
 from .store import DesktopStore
 from .workspace_copy import quiescent_copy, sync_dir
+from .workspace_paths import logical_root as logical_root
 
 
 def register_original(db, baseline):
@@ -73,17 +74,6 @@ def _physical(anchor, state, host):
         raise ValueError("托管工作区编号无效")
     slots = _private_dir(anchor.root, "workspaces")
     return _private_dir(_private_dir(slots, slot), "data")
-
-
-def logical_root(directory):
-    path = Path(directory).resolve()
-    if (
-        path.name == "data"
-        and path.parent.parent.name == "workspaces"
-        and path.parent.parent.parent.name == "tivelo-desktop"
-    ):
-        return path.parents[3]
-    return path
 
 
 def draft_installation(directory):

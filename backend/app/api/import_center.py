@@ -10,8 +10,6 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
-from tivelo_contracts.base import Digest
-from tivelo_contracts.signatures import MAX_ENVELOPE
 
 from app.api import ext_pages
 from app.api.auth import require_management
@@ -19,11 +17,11 @@ from app.api.definitions import _uploads
 from app.custom.source_packages.routes import read_upload
 from app.extensions.packages import ExtensionPackageStore
 from app.services import import_center
-from app.services.engine_installation import EngineInstallation
+from app.services.engine_jobs import missing_engine_dependency
 from app.services.engine_jobs.storage import JobError
-from app.services.engine_package_store import EnginePackageStore
 from app.services.ext_pages import PagePackStore
 from app.services.package_archive import read_code_archive
+from app.snapshot_refs import DataDigest
 
 router = APIRouter(prefix="/api", tags=["import-center"])
 _MANAGE = [Depends(require_management)]
@@ -33,6 +31,23 @@ def _store(request: Request) -> ExtensionPackageStore:
     return ExtensionPackageStore(request.app.state.repo.store.data_dir)
 
 
+def _engine_store(request: Request):
+    try:
+        return import_center.engine_package_store(request.app.state.repo.store.data_dir)
+    except import_center.EnginePackagesUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
+def _installation(request: Request):
+    try:
+        from app.services.engine_installation import EngineInstallation
+    except ModuleNotFoundError as exc:
+        if not missing_engine_dependency(exc):
+            raise
+        raise HTTPException(503, "引擎安装凭证服务暂不可用") from None
+    return EngineInstallation(request.app.state.repo.store.data_dir)
+
+
 @router.post("/import-center/inspect")
 async def inspect(request: Request, files: Annotated[list[UploadFile], File()]):
     try:
@@ -40,6 +55,8 @@ async def inspect(request: Request, files: Annotated[list[UploadFile], File()]):
         return await run_in_threadpool(import_center.inspect_uploads, uploads, request.app.state.repo.store.data_dir)
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
         raise HTTPException(400, str(exc)) from exc
+    except import_center.EnginePackagesUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
     except sqlite3.Error:
         raise HTTPException(503, "引擎候选索引暂不可用") from None
     finally:
@@ -55,7 +72,7 @@ def list_packages(request: Request):
 @router.get("/engine-extension-packages")
 def engine_candidates(request: Request):
     try:
-        return EnginePackageStore(request.app.state.repo.store.data_dir).list_staged()
+        return _engine_store(request).list_staged()
     except (ValueError, OSError, sqlite3.Error):
         raise HTTPException(503, "引擎候选索引暂不可用") from None
 
@@ -68,7 +85,7 @@ class EngineSwitchBody(BaseModel):
 @router.get("/engine-licenses", dependencies=_MANAGE)
 def engine_licenses(request: Request):
     try:
-        return EngineInstallation(request.app.state.repo.store.data_dir).status()
+        return _installation(request).status()
     except (ValueError, OSError, sqlite3.Error):
         raise HTTPException(503, "安装凭证存储暂不可用") from None
 
@@ -76,7 +93,7 @@ def engine_licenses(request: Request):
 @router.post("/engine-licenses/identity", dependencies=_MANAGE)
 def create_engine_identity(request: Request):
     try:
-        return EngineInstallation(request.app.state.repo.store.data_dir).identity(create=True)
+        return _installation(request).identity(create=True)
     except (ValueError, OSError, sqlite3.Error):
         raise HTTPException(503, "暂时无法创建或读取本机安装身份") from None
 
@@ -84,8 +101,10 @@ def create_engine_identity(request: Request):
 @router.post("/engine-extension-packages/{digest}/license", dependencies=_MANAGE)
 async def import_engine_license(digest: str, request: Request, file: Annotated[UploadFile, File()],
                                 revision: int = Form(ge=0)):
-    store = EnginePackageStore(request.app.state.repo.store.data_dir)
     try:
+        store = _engine_store(request)
+        from tivelo_contracts.signatures import MAX_ENVELOPE
+
         content = await file.read(MAX_ENVELOPE + 1)
         if not 0 < len(content) <= MAX_ENVELOPE:
             raise HTTPException(400, "专业使用凭证大小无效")
@@ -100,7 +119,7 @@ async def import_engine_license(digest: str, request: Request, file: Annotated[U
 
 @router.post("/engine-extension-packages/{digest}/switch", dependencies=_MANAGE)
 async def switch_engine(digest: str, body: EngineSwitchBody, request: Request):
-    store = EnginePackageStore(request.app.state.repo.store.data_dir)
+    store = _engine_store(request)
     try:
         return await run_in_threadpool(store.switch, digest, body.operation, body.generation)
     except ValueError as exc:
@@ -111,7 +130,7 @@ async def switch_engine(digest: str, body: EngineSwitchBody, request: Request):
 
 class ProUninstallBody(BaseModel):
     generation: int = Field(strict=True, ge=0)
-    digests: tuple[Digest, ...] = Field(min_length=1)
+    digests: tuple[DataDigest, ...] = Field(min_length=1)
 
 
 @router.post("/engine-extension-packages/pro-dynamic/uninstall", dependencies=_MANAGE)
@@ -131,7 +150,7 @@ def uninstall_pro_dynamic(body: ProUninstallBody, request: Request):
 
 @router.post("/engine-extension-packages/stage", dependencies=_MANAGE)
 async def stage_engine(request: Request, file: Annotated[UploadFile, File()], digest: str = Form(...), revision: str = Form(...)):
-    store = EnginePackageStore(request.app.state.repo.store.data_dir)
+    store = _engine_store(request)
     try:
         return await run_in_threadpool(store.stage, await read_upload(file), digest, revision)
     except ValueError as exc:

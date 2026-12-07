@@ -2976,7 +2976,7 @@ export const api = {
   previewEngineJob: (body: EngineJobRequest) => request<EngineJobPreview>('/api/engine-jobs/preview', {
     method: 'POST', body: JSON.stringify(body), quiet: true,
   }),
-  engineJobs: (limit = 50) => request<{ items: EngineJobRecord[] }>(`/api/engine-jobs?limit=${limit}`, { quiet: true }),
+  engineJobs: (limit = 50) => request<{ items: EngineJobRecord[]; execution_available?: boolean }>(`/api/engine-jobs?limit=${limit}`, { quiet: true }),
   engineScheduleSchema: () => request<Record<string, unknown>>('/api/engine-jobs/schedules/schema', { quiet: true }),
   engineSchedules: (limit = 50) => request<{ items: EngineScheduleRecord[] }>(`/api/engine-jobs/schedules?limit=${limit}`, { quiet: true }),
   engineSchedule: (id: string) => request<EngineScheduleRecord>(`/api/engine-jobs/schedules/${encodeURIComponent(id)}`, { quiet: true }),

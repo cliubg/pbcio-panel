@@ -12,11 +12,20 @@ PREFIX = "/api/engine-jobs"
 router = APIRouter(prefix=PREFIX, tags=["engine-jobs"])
 
 
+def unavailable():
+    raise HTTPException(503, detail={"code": "UNAVAILABLE", "message": "研究任务执行服务不可用"})
+
+
 def manager(request):
     value = getattr(request.app.state, "engine_job_manager", None)
     if value is None:
-        raise HTTPException(503, detail={"code": "UNAVAILABLE", "message": "研究任务服务不可用"})
+        unavailable()
     return value
+
+
+def archive_store(request):
+    saved = getattr(request.app.state, "engine_job_archive", None)
+    return saved if saved is not None else manager(request).store
 
 
 def invoke(operation):
@@ -33,22 +42,28 @@ def invoke(operation):
 
 @router.get("")
 def list_jobs(request: Request, limit: int = Query(default=50, ge=1, le=100)):
-    return invoke(lambda: {"items": manager(request).store.list(limit=limit)})
+    def read_jobs():
+        result = {"items": archive_store(request).list(limit=limit)}
+        if getattr(request.app.state, "engine_job_manager", None) is None:
+            result["execution_available"] = False
+        return result
+
+    return invoke(read_jobs)
 
 
 @router.get("/{job_id}")
 def get_job(request: Request, job_id: str):
-    return invoke(lambda: manager(request).store.get(job_id))
+    return invoke(lambda: archive_store(request).get(job_id))
 
 
 @router.get("/{job_id}/plan")
 def get_plan(request: Request, job_id: str):
-    return invoke(lambda: manager(request).store.plan_document(job_id))
+    return invoke(lambda: archive_store(request).plan_document(job_id))
 
 
 @router.get("/{job_id}/reports/{node_id}")
 def report(request: Request, job_id: str, node_id: str):
-    return invoke(lambda: read_published_report(manager(request).store, job_id, node_id).model_dump(mode="json"))
+    return invoke(lambda: read_published_report(archive_store(request), job_id, node_id).model_dump(mode="json"))
 
 
 class _ResultDownload(StreamingResponse):
@@ -74,9 +89,20 @@ class _ResultDownload(StreamingResponse):
 @router.get("/{job_id}/results/{node_id}.zip", response_class=StreamingResponse)
 def result_zip(request: Request, job_id: str, node_id: str):
     def download():
-        store = manager(request).store
+        store = archive_store(request)
         published = read_published_report(store, job_id, node_id)
         stream, size = prepare_result_zip(store, published)
         return _ResultDownload(stream, size, f"tivelo-result-{published.execution.identity}.zip")
 
     return invoke(download)
+
+
+def recovery_router() -> APIRouter:
+    recovery = APIRouter()
+    # Reserve execution routes that otherwise look like job IDs.
+    for path in ("/schema", "/inputs", "/price-views", "/schedules", "/schedules/{rest:path}"):
+        recovery.add_api_route(PREFIX + path, unavailable, methods=["GET"], include_in_schema=False)
+    recovery.include_router(router)
+    recovery.add_api_route(PREFIX, unavailable, methods=["POST"], include_in_schema=False)
+    recovery.add_api_route(PREFIX + "/{rest:path}", unavailable, methods=["GET", "POST"], include_in_schema=False)
+    return recovery

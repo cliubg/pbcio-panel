@@ -132,7 +132,7 @@ def ensure_backend(data_dir: Path, *, timeout: float = 90) -> dict:
 def serve_backend(data_dir: Path) -> int:
     import uvicorn
 
-    from app.desktop_engines.workspaces import logical_root
+    from app.desktop_engines.workspace_paths import logical_root
     from app.services.data_dir_upgrade import recover_desktop_data
 
     if logical_root(data_dir) == Path(data_dir).resolve():

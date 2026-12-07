@@ -168,12 +168,14 @@ export function JobDetail({
   nodeId = '',
   onNode,
   onCopy,
+  executionAvailable = true,
 }: {
   id: string
   job: Pick<UseQueryResult<EngineJobRecord>, 'data' | 'error' | 'isPending' | 'isFetching' | 'refetch'>
   nodeId?: string
   onNode?: (nodeId: string) => void
   onCopy?: (request: EngineJobRequest) => void
+  executionAvailable?: boolean
 }) {
   const client = useQueryClient()
   const plan = useQuery({
@@ -189,7 +191,7 @@ export function JobDetail({
   const snapshot = useQuery({
     queryKey: QK.engineJobSnapshot(id, selectedNode),
     queryFn: () => api.engineJobSnapshot(id, selectedNode),
-    enabled: snapshotReady && !unavailable(job.error),
+    enabled: executionAvailable && snapshotReady && !unavailable(job.error),
     retry: false,
   })
   const reportReady = !!selectedNode && job.data?.nodes[`${selectedNode}.report`]?.status === 'succeeded'
@@ -229,7 +231,7 @@ export function JobDetail({
     Object.values(state.nodes).some(
       (node) => node.status !== 'succeeded' && node.attempts.length >= maxAttempts,
     )
-  const disabled = action.isPending || unavailable(plan.error) || unavailable(action.error)
+  const disabled = !executionAvailable || action.isPending || unavailable(plan.error) || unavailable(action.error)
   const publishedCapture = snapshotReady && !!snapshot.data && !snapshot.error
   const backtestScope = snapshot.data?.backtest
   return (
@@ -456,12 +458,13 @@ export function EngineResearch() {
     enabled: !showingSchedules,
     retry: false,
     refetchInterval: (query) =>
-      unavailable(query.state.error)
+      unavailable(query.state.error) || query.state.data?.execution_available === false
         ? false
         : query.state.data?.items.some((job) => active(job.status))
           ? 3000
           : 10000,
   })
+  const executionAvailable = jobs.data?.execution_available !== false && !unavailable(jobs.error)
   const listed = unavailable(jobs.error) ? [] : (jobs.data?.items ?? [])
   const selected = params.get('job') || listed[0]?.job_id || ''
   const listedSelection = listed.find((item) => item.job_id === selected)
@@ -471,7 +474,7 @@ export function EngineResearch() {
     enabled: !!selected && !showingSchedules,
     retry: false,
     refetchInterval: (query) =>
-      unavailable(query.state.error)
+      unavailable(query.state.error) || !executionAvailable
         ? false
         : active(query.state.data?.status ?? 'succeeded') || active(listedSelection?.status ?? 'succeeded')
           ? 2500
@@ -546,18 +549,19 @@ export function EngineResearch() {
                 onClick={() => { if (showingSchedules) showJobs(false) }}>
                 研究任务
               </button>
-              <button type="button" aria-current={showingSchedules ? 'page' : undefined} className={viewTabClass}
+              <button type="button" aria-current={showingSchedules ? 'page' : undefined} className={cn(viewTabClass, 'disabled:cursor-not-allowed disabled:opacity-50')}
+                disabled={!executionAvailable}
                 onClick={() => { if (!showingSchedules) schedules() }}>
                 触发计划
               </button>
             </nav>
             {!showingSchedules && !form && (
               <div role="group" aria-label="新建研究" className="ml-auto flex flex-wrap justify-end gap-1.5 max-md:[&_button]:px-1.5 max-md:[&_button]:text-xs">
-                <Button disabled={unavailable(jobs.error)} onClick={() => showJobs(true)}>
+                <Button disabled={!executionAvailable} onClick={() => showJobs(true)}>
                   <Plus aria-hidden="true" className="hidden size-3.5 min-[400px]:block" />
                   新建任务
                 </Button>
-                <Button variant="primary" disabled={unavailable(jobs.error)} onClick={() => {
+                <Button variant="primary" disabled={!executionAvailable} onClick={() => {
                   showJobs(false)
                   setForm({ kind: 'snapshot' })
                 }}>
@@ -569,6 +573,9 @@ export function EngineResearch() {
           </div>
         }
       />
+      {jobs.data?.execution_available === false && (
+        <p role="status" className="px-4 pt-2 text-sm text-secondary">执行服务暂不可用。可查看已有任务并下载已发布结果。</p>
+      )}
       <div className="min-h-0 flex-1 p-2 md:px-5">
       {showingSchedules ? <Schedules id={params.get('schedule') || ''} template={scheduleTemplate}
         onSelect={id => schedules(id)} onTemplate={() => showJobs(true)} onJob={id => select(id)} /> :
@@ -658,6 +665,7 @@ export function EngineResearch() {
               nodeId={params.get('node') ?? ''}
               onNode={(node) => select(selected, node)}
               onCopy={(initial) => setForm({ kind: 'job', initial })}
+              executionAvailable={executionAvailable}
             />
           ) : jobs.isPending ? (
             <LoadingLines label="正在读取研究工作台" />
@@ -666,7 +674,7 @@ export function EngineResearch() {
               <EmptyState
                 icon={Workflow}
                 title="还没有研究任务"
-                hint="从本地日K生成快照，或者新建任务并选择已有回测归档。"
+                hint={executionAvailable ? '从本地日K生成快照，或者新建任务并选择已有回测归档。' : '此数据目录暂无研究任务归档。'}
               />
             )
           )}

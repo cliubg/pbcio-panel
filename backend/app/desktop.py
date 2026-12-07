@@ -175,8 +175,6 @@ def _guard_streams() -> None:
     修法: console=False 下把 stdout/stderr 换成丢弃写入的空对象 (devnull),
     让 logging / reconfigure / 任何 print 都安全落地。console=True 不动 (有真控制台)。
     """
-    import os
-
     class _NullStream:
         """丢弃所有写入的空流 (替代 None 的 stdout/stderr)。"""
         def write(self, _s): return 0
@@ -344,8 +342,8 @@ def _wait_for_server(
     调用方抛异常, 只表现为 server.run() 正常返回) —— 此时不可能出现就绪,
     立即返回 False, 不再傻等满 timeout 把「启动失败」伪装成「超时」。
     """
-    import urllib.request
     import urllib.error
+    import urllib.request
 
     url = f"http://127.0.0.1:{port}/health"
     deadline = time.monotonic() + timeout
@@ -443,7 +441,7 @@ def main() -> int:
 
         # Restore before app.main imports or its startup log reads Key/prefs.
         from app.config import settings
-        from app.desktop_engines.workspaces import logical_root
+        from app.desktop_engines.workspace_paths import logical_root
         from app.services.data_dir_upgrade import recover_desktop_data
 
         if logical_root(settings.data_dir) == settings.data_dir.resolve():
@@ -507,19 +505,32 @@ def main() -> int:
             _release_single_instance()
 
 
-if __name__ == "__main__":
+def entrypoint() -> int:
     import multiprocessing
     import sqlite3
 
     if getattr(sys, "frozen", False):
-        from app.desktop_engines.launcher import launch
+        from app.services.engine_jobs import missing_engine_dependency
 
         try:
-            sys.exit(launch(main))
-        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
-            if len(sys.argv) == 1:
-                _show_crash("TSP 引擎启动失败", f"{exc}\n\n可使用 TSP --engine status 检查当前组合。")
-                sys.exit(1)
-            raise
+            from app.desktop_engines.launcher import launch
+        except ModuleNotFoundError as exc:
+            if not missing_engine_dependency(exc):
+                raise
+            if sys.argv[1:2] == ["--engine"]:
+                print("独立引擎管理组件不可用", file=sys.stderr)
+                return 1
+        else:
+            try:
+                return launch(main)
+            except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+                if len(sys.argv) == 1:
+                    _show_crash("TSP 引擎启动失败", f"{exc}\n\n可使用 TSP --engine status 检查当前组合。")
+                    return 1
+                raise
     multiprocessing.freeze_support()
-    sys.exit(main())
+    return main()
+
+
+if __name__ == "__main__":
+    sys.exit(entrypoint())

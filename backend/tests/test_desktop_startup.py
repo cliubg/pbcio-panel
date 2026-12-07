@@ -7,7 +7,9 @@
 """
 from __future__ import annotations
 
+import builtins
 import errno
+import multiprocessing
 import os
 import socket
 import sys
@@ -32,6 +34,31 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path, raising=False)
     yield tmp_path
     desktop._release_single_instance()
+
+
+@pytest.mark.parametrize("engine_command", [False, True])
+def test_frozen_desktop_handles_absent_optional_engine(monkeypatch, capsys, engine_command):
+    original_import = builtins.__import__
+
+    def missing_launcher(name, *args, **kwargs):
+        if name == "app.desktop_engines.launcher":
+            raise ModuleNotFoundError("Optional engine missing", name="tivelo_contracts")
+        return original_import(name, *args, **kwargs)
+
+    started = []
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "argv", ["PBCIO", "--engine", "status"] if engine_command else ["PBCIO"])
+    monkeypatch.setattr(builtins, "__import__", missing_launcher)
+    monkeypatch.setattr(multiprocessing, "freeze_support", lambda: started.append("workers"))
+    monkeypatch.setattr(desktop, "main", lambda: started.append("host") or 0)
+
+    if engine_command:
+        assert desktop.entrypoint() == 1
+        assert not started
+        assert "引擎管理组件不可用" in capsys.readouterr().err
+    else:
+        assert desktop.entrypoint() == 0
+        assert started == ["workers", "host"]
 
 
 @pytest.fixture()

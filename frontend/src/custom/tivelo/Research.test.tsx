@@ -203,6 +203,16 @@ const form = (onCreated = vi.fn(), initial?: EngineJobRequest) => (
   <JobForm onCreated={onCreated} onClose={vi.fn()} initial={initial} />
 )
 
+test('shows archived reports while execution controls are unavailable', async () => {
+  vi.mocked(api.engineJobs).mockResolvedValue({ items: [job('a')], execution_available: false })
+  await render()
+  expect(host.textContent).toContain('执行服务暂不可用。可查看已有任务并下载已发布结果。')
+  expect(button('新建任务').disabled).toBe(true)
+  expect(button('生成日K快照').disabled).toBe(true)
+  expect(button('复制为新任务').disabled).toBe(true)
+  expect(vi.mocked(api.engineJobReport)).toHaveBeenCalledWith('a', 'daily')
+})
+
 test.each(['routed', 'signed'])('a checked %s daily source can create a paused schedule and open the delivered job', async kind => {
   const template: EngineJobRequest = kind === 'routed' ? captureRequest : {
     ...captureRequest,
