@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from hashlib import file_digest
-from pathlib import Path
+from hashlib import file_digest, sha256
+from pathlib import Path, PurePosixPath
 
 _ENGINE_MODULES = (
     "tivelo_backtest", "tivelo_contracts", "tivelo_data", "tivelo_extensions", "tivelo_market_cn",
@@ -36,16 +36,56 @@ def _sha256(path: Path) -> str:
         return file_digest(stream, "sha256").hexdigest()
 
 
+def _audit_runtime_notices(bundle: Path, licenses: Path, modules: set[str]) -> dict:
+    index_path = licenses / "python-notices.json"
+    manifest = json.loads(index_path.read_text(encoding="utf-8"))
+    if manifest["schema_version"] != 1 or not manifest["distributions"]:
+        raise ValueError("冻结发行包许可清单不完整")
+
+    observed_modules = {
+        "count": len(modules),
+        "sha256": sha256("\n".join(sorted(modules)).encode()).hexdigest(),
+    }
+    if observed_modules != manifest["frozen_modules"]:
+        raise ValueError("冻结模块与许可清单中的构建记录不一致")
+
+    def verify(entry: dict[str, str], folder: PurePosixPath) -> None:
+        relative = PurePosixPath(entry["path"])
+        if not relative.is_relative_to(folder) or ".." in relative.parts:
+            raise ValueError("许可路径超出指定目录")
+        path = (licenses / relative).resolve()
+        if not path.is_relative_to(bundle) or _sha256(path) != entry["sha256"]:
+            raise ValueError(f"包内许可原文校验失败：{relative}")
+
+    verify(manifest["python"]["notice"], PurePosixPath("python"))
+    count = 1
+    for key, component in manifest["distributions"].items():
+        if not component["notices"] or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key):
+            raise ValueError(f"冻结发行包缺许可原文：{key}")
+        for entry in component["notices"]:
+            verify(entry, PurePosixPath("distributions") / key)
+            count += 1
+    return {
+        "python_version": manifest["python"]["version"],
+        "distribution_count": len(manifest["distributions"]),
+        "notice_count": count,
+        "frozen_module_count": observed_modules["count"],
+        "inventory_sha256": _sha256(index_path),
+    }
+
+
 def audit(bundle: Path) -> dict:
     from PyInstaller.archive.readers import CArchiveReader
 
+    bundle = bundle.resolve()
     resources = bundle / "Contents" / "Resources"
     binary = bundle / "Contents" / "MacOS" / "TSP"
     marker = json.loads((resources / "app" / "pbcio-build.json").read_text(encoding="utf-8"))
     if marker.get("product") != "PBCIO" or marker.get("profile") != "workbench":
         raise ValueError("该应用的构建记录与 PBCIO 工作台候选不符")
     compiled = CArchiveReader(str(binary))
-    names = [*compiled.toc, *compiled.open_embedded_archive("PYZ.pyz").toc]
+    modules = set(compiled.open_embedded_archive("PYZ.pyz").toc)
+    names = [*compiled.toc, *modules]
     packaged = [*names, *(path.relative_to(bundle).as_posix() for path in bundle.rglob("*"))]
     unexpected = sorted({name for name in packaged if _is_engine_entry(name)})
     if unexpected:
@@ -55,10 +95,14 @@ def audit(bundle: Path) -> dict:
         raise ValueError("工作台候选含 TickFlow SDK 文件：" + "、".join(sdk[:8]))
     notices = ("tsp/LICENSE", "pbcio-host-core/LICENSE", "pbcio-host-core/NOTICE")
     notice_hashes = {name: _sha256(resources / "licenses" / name) for name in notices}
+    # PyInstaller's own bootstrap helpers are inserted by EXE after Analysis.
+    modules.update(name for name, member in compiled.toc.items()
+                   if member[-1] in {"m", "M"} and not re.match(r"^pyimod\d+_", name))
     return {
         "version": marker["product_version"], "profile": marker["profile"],
         "commit": marker["commit"], "build_id": marker["build_id"], "binary_sha256": _sha256(binary),
         "engine_entries": [], "tickflow_sdk_entries": [], "notice_sha256": notice_hashes,
+        "runtime_notices": _audit_runtime_notices(bundle, resources / "licenses", modules),
     }
 
 

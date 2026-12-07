@@ -12,6 +12,8 @@
 
 源码快速开始和 macOS 工作台候选使用隔离的工作台依赖。macOS 构建会检查冻结程序及其随附资源，并保存检查记录。含独立研究引擎的构建另行保留 Tivelo 各包及原许可。银行工作版本仍须完成其余软件许可、数据权益和全部功能核验。见[构建和验证](./development.md#构建和验证)。
 
+macOS 工作台在应用包内的 `Contents/Resources/licenses` 提供 Python 运行时及冻结发行包的许可和署名原文。目录中的 `python-notices.json` 标明发行包版本、原文件出处和校验摘要。随附原生库内部使用的组件和前端发行资源按各自的来源记录核对。
+
 工作台通过 TickFlow 官方 HTTP 接口取数，沿用原数据源卡片、端点和凭据。工作台镜像检查 TickFlow Python SDK 的模块与元数据均未被打包。兼容旧独立引擎的开发环境仍可加载其可选 SDK。数据使用、留存和分享权限按服务权益单独核对。 [TickFlow API 文档](https://docs.tickflow.org/zh-Hans/api-reference/introduction)
 
 主程序和引擎通过 `pbcio-host-core` 共用行情规范化、请求节流、市场时间、仓位策略和日线完整性基础实现。分钟成交判定、截面排名、部分绩效统计及参数优化的网格和打分规则也采用可追溯到原 MIT 版本的实现。组件随附 MIT 文本和逐模块来源说明。其余 Tivelo 组件保留原许可并单独核验。[对应上游源码树和许可](https://github.com/cliubg/pbcio-panel/tree/9975dc6a72a614937ca68e3245e8a77385cda067)

@@ -65,6 +65,9 @@ if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
             source_id.update(source_file.relative_to(ROOT).as_posix().encode())
             source_id.update(source_file.read_bytes())
     runtime_files = [ROOT / "backend" / "uv.lock", ROOT / "packaging" / "tsp.spec"]
+    if not WITH_ENGINES:
+        runtime_files.append(ROOT / "packaging" / "pbcio_workbench_notices.py")
+        runtime_files.extend(sorted((ROOT / "packaging" / "third-party-notices").iterdir()))
     for package in sorted((ROOT / "packages").iterdir()):
         if not WITH_ENGINES and package.name != "pbcio-host-core":
             continue
@@ -299,6 +302,14 @@ a.datas = [entry for entry in a.datas if not (
     (".dist-info/" in entry[0].replace("\\", "/") and
      Path(entry[0]).name in {"direct_url.json", "uv_build.json", "uv_cache.json"})
 )]
+
+if not WITH_ENGINES:
+    sys.path.insert(0, SPECPATH)
+    from pbcio_workbench_notices import collect_runtime_notices
+
+    a.datas.extend(collect_runtime_notices(
+        (a.pure, a.binaries, a.datas, a.scripts), ROOT.resolve(), Path(CONF["workpath"]).resolve(),
+    ))
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

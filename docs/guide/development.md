@@ -44,7 +44,7 @@ uv run --no-sync pytest tests -q
 uv run --no-project --python 3.12 python scripts/build_pbcio_macos.py --output dist/workbench-macos
 ```
 
-命令从锁文件构建界面及隔离的 Python 环境，生成带本地签名的 DMG 和 JSON 校验记录。校验记录包含源码提交、构建身份、镜像摘要及随附许可文档摘要。工作台候选检查内嵌的 Python 归档和安装资源，单独保留原工作台与共享基础库许可。
+命令从锁文件构建界面及隔离的 Python 环境，生成带本地签名的 DMG 和 JSON 校验记录。构建依据冻结程序实际收录的 Python 发行包收集许可与署名原文，并在签名后核对归档模块和许可文件摘要。校验记录还包含源码提交、构建身份和镜像摘要。
 
 独立数据引擎可使用基础安装处理已有归档。取数时选择相应来源选项，例如 `tivelo-data[cn-http]`。工作台已声明自己的 HTTP 和 YAML 依赖。直接调用共享库的 HTTP 或 YAML 模块时，可按需安装 `pbcio-host-core[http]` 或 `pbcio-host-core[yaml]`。
 
