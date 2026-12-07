@@ -6,15 +6,14 @@ from tempfile import TemporaryFile
 from zipfile import ZipFile
 
 from pydantic import ValidationError
-from tivelo_backtest.archives import MAX_ARCHIVE_BYTES
-from tivelo_backtest.study_models import StudyArchive
-from tivelo_contracts.artifacts import ResultArchive
-from tivelo_contracts.base import canonical_bytes
 
-from .artifacts import read_document
+from .artifact_records import read_document
+from .record_format import record_bytes
+from .result_manifest import ResultManifest, StudyManifest
 from .storage import JobError
 
 DOWNLOAD_CHUNK = 1024 * 1024
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 
 def _write_artifact(bundle, store, root, declared):
@@ -36,7 +35,7 @@ def _write_artifact(bundle, store, root, declared):
 
 def prepare_result_zip(store, report):
     reference = report.execution
-    models = {"result": ResultArchive, "study": StudyArchive}
+    models = {"result": ResultManifest, "study": StudyManifest}
     model = models.get(reference.kind)
     if model is None:
         raise JobError("ARTIFACT_CORRUPT", "报告未引用可导出的执行制品")
@@ -55,7 +54,7 @@ def prepare_result_zip(store, report):
         with ExitStack() as pending:
             stream = pending.enter_context(TemporaryFile())
             with ZipFile(stream, "w") as bundle:
-                bundle.writestr("report.json", canonical_bytes(report))
+                bundle.writestr("report.json", record_bytes(report))
                 for file in files:
                     _write_artifact(bundle, store, reference.path, file)
                 bundle.writestr("output/manifest.json", manifest_bytes)

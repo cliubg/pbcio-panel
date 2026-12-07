@@ -1,14 +1,19 @@
 """Immutable workbench requests; calculation contracts remain in Tivelo."""
 
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, StringConstraints, model_serializer, model_validator
 from tivelo_backtest.study_models import StudyRequest
-from tivelo_contracts.base import Contract, Digest, RelativePath, fingerprint
+from tivelo_contracts.base import Contract, Digest, RelativePath
 
 from app.snapshot_refs import NodeId as NodeId
 
+from .artifact_records import ArtifactReference as ArtifactReference
+from .artifact_records import PipelineManifest as PipelineManifest
+from .artifact_records import ResearchReport as ResearchReport
 from .preparation_models import CaptureRequest, LockedCapture, LockedPreparation, PreparationRequest
+from .record_format import PlanVersion, record_fingerprint
+from .stage_graph import stages as stages
 
 RequestKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")]
 
@@ -159,7 +164,7 @@ def plan_format(inputs):
 
 
 class JobPlan(Contract):
-    plan_version: Literal["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"] = "1.0"
+    plan_version: PlanVersion = "1.0"
     request: JobRequest
     inputs: tuple[LockedInput, ...]
     effective_budget: ExecutionBudget | None = None
@@ -180,7 +185,7 @@ class JobPlan(Contract):
 
     @property
     def plan_id(self):
-        return fingerprint(self)
+        return record_fingerprint(self)
 
     @property
     def budget(self):
@@ -194,74 +199,9 @@ class JobPlan(Contract):
         return payload
 
 
-class ArtifactReference(Contract):
-    kind: Literal[
-        "validation",
-        "result",
-        "study",
-        "report",
-        "pipeline",
-        "source",
-        "dataset",
-        "snapshot",
-        "preparation",
-    ]
-    identity: Digest
-    path: RelativePath
-
-
 class ValidationReceipt(Contract):
     format: Literal["tsp-engine-validation"] = "tsp-engine-validation"
     version: Literal["1.0"] = "1.0"
     plan_id: Digest
     node_id: str
     input: LockedInput
-
-
-class ResearchReport(Contract):
-    format: Literal["tsp-engine-report"] = "tsp-engine-report"
-    version: Literal["1.0"] = "1.0"
-    plan_id: Digest
-    node_id: str
-    execution: ArtifactReference
-    summary: dict[str, Any]
-
-
-class PipelineManifest(Contract):
-    format: Literal["tsp-engine-pipeline"] = "tsp-engine-pipeline"
-    version: Literal["1.0"] = "1.0"
-    plan_id: Digest
-    artifacts: dict[str, ArtifactReference]
-
-
-def stages(plan):
-    """Expand the real research subgraph; no arbitrary executable handlers."""
-    output = {}
-    final = {
-        node.node_id: node.node_id + (".snapshot" if node.capture else ".report")
-        for node in plan.request.nodes
-    }
-    for item in plan.inputs:
-        name = item.request.node_id
-        parents = tuple(final[parent] for parent in item.request.depends_on)
-        if item.preparation is not None:
-            published = []
-            for index, _ in enumerate(item.preparation.sources):
-                source = f"{name}.sync_{index:02d}"
-                publication = f"{name}.publish_{index:02d}"
-                output[source] = ("sync", item, parents)
-                output[publication] = ("publish", item, (source,))
-                published.append(publication)
-            output[name + ".snapshot"] = ("snapshot", item, tuple(published) or parents)
-            if item.request.capture is not None:
-                continue
-            output[name + ".prepare"] = ("prepare", item, (name + ".snapshot",))
-            parents = (name + ".prepare",)
-        output[name + ".validate"] = (
-            "validate",
-            item,
-            parents,
-        )
-        output[name + ".execute"] = ("execute", item, (name + ".validate",))
-        output[name + ".report"] = ("report", item, (name + ".execute",))
-    return output

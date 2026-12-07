@@ -13,6 +13,8 @@ git rev-parse --short HEAD
 cat PBCIO_VERSION
 ```
 
+Git 克隆遇到网络错误时，可[下载同一开发分支的源码 ZIP](https://codeload.github.com/cliubg/pbcio-panel/zip/refs/heads/custom/quant-workbench)。解压后从第 2 步开始，根目录的 `PBCIO_VERSION` 可用来核对版本。
+
 正式版发布后，可在[本仓库 Releases](https://github.com/cliubg/pbcio-panel/releases)选择经验证的版本。不要从上游 TSP 的下载地址安装后期待出现 PBCIO 定制功能。
 
 ## 2. 安装依赖并构建界面

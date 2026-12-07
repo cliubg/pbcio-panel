@@ -1,0 +1,82 @@
+"""Read saved engine workbench jobs from the host's own index."""
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
+
+from app.services.engine_jobs.artifact_records import read_published_report
+from app.services.engine_jobs.result_export import DOWNLOAD_CHUNK, prepare_result_zip
+from app.services.engine_jobs.storage import JobError
+
+PREFIX = "/api/engine-jobs"
+router = APIRouter(prefix=PREFIX, tags=["engine-jobs"])
+
+
+def manager(request):
+    value = getattr(request.app.state, "engine_job_manager", None)
+    if value is None:
+        raise HTTPException(503, detail={"code": "UNAVAILABLE", "message": "研究任务服务不可用"})
+    return value
+
+
+def invoke(operation):
+    try:
+        return operation()
+    except JobError as exc:
+        status = {"NOT_FOUND": 404, "UNAVAILABLE": 503}.get(exc.code, 409)
+        raise HTTPException(status, detail={"code": exc.code, "message": str(exc)}) from exc
+    except (ValidationError, ValueError, OSError) as exc:
+        raise HTTPException(
+            400, detail={"code": "INVALID_INPUT", "message": "研究输入不存在或格式不正确"},
+        ) from exc
+
+
+@router.get("")
+def list_jobs(request: Request, limit: int = Query(default=50, ge=1, le=100)):
+    return invoke(lambda: {"items": manager(request).store.list(limit=limit)})
+
+
+@router.get("/{job_id}")
+def get_job(request: Request, job_id: str):
+    return invoke(lambda: manager(request).store.get(job_id))
+
+
+@router.get("/{job_id}/plan")
+def get_plan(request: Request, job_id: str):
+    return invoke(lambda: manager(request).store.plan_document(job_id))
+
+
+@router.get("/{job_id}/reports/{node_id}")
+def report(request: Request, job_id: str, node_id: str):
+    return invoke(lambda: read_published_report(manager(request).store, job_id, node_id).model_dump(mode="json"))
+
+
+class _ResultDownload(StreamingResponse):
+    def __init__(self, stream, size, name):
+        self._stream = stream
+        super().__init__(
+            iter(lambda: stream.read(DOWNLOAD_CHUNK), b""),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{name}"',
+                "Content-Length": str(size),
+                "Cache-Control": "private, no-store",
+            },
+        )
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._stream.close()
+
+
+@router.get("/{job_id}/results/{node_id}.zip", response_class=StreamingResponse)
+def result_zip(request: Request, job_id: str, node_id: str):
+    def download():
+        store = manager(request).store
+        published = read_published_report(store, job_id, node_id)
+        stream, size = prepare_result_zip(store, published)
+        return _ResultDownload(stream, size, f"tivelo-result-{published.execution.identity}.zip")
+
+    return invoke(download)

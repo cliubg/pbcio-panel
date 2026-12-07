@@ -7,11 +7,13 @@ from tivelo_backtest.snapshot import PortableSnapshotReader
 from tivelo_backtest.study_archives import inspect_study, read_study
 from tivelo_backtest.study_models import StudyPlan
 from tivelo_contracts.artifacts import RunArchive, SnapshotBundle
-from tivelo_contracts.base import canonical_bytes, fingerprint
 from tivelo_contracts.execution import RunLock
 
 from app.services.fs_utils import atomic_write_text
 
+from .artifact_records import checked_report
+from .artifact_records import read_document as read_document
+from .artifact_records import read_published_report as read_published_report
 from .models import (
     ArtifactReference,
     JobPlan,
@@ -21,17 +23,9 @@ from .models import (
     plan_format,
     stages,
 )
+from .record_format import record_bytes as canonical_bytes
+from .record_format import record_fingerprint as fingerprint
 from .storage import JobError
-
-
-def read_document(path, limit=16 * 1024**2):
-    if path.stat().st_size > limit:
-        raise JobError("RESOURCE_LIMIT", "任务制品文档超过大小限制")
-    with path.open("rb") as source:
-        content = source.read(limit + 1)
-    if len(content) > limit:
-        raise JobError("RESOURCE_LIMIT", "任务制品文档超过大小限制")
-    return content
 
 
 def read_input_run(store, relative):
@@ -176,16 +170,10 @@ def inspect_attempt(store, plan, node_id, attempt):
             raise JobError("DATA_CONFLICT", "输入检查凭据与计划不一致")
         kind = "validation"
     else:
-        content = ResearchReport.model_validate_json(read_document(path))
         state = store.get(plan.plan_id)
         execution = state["nodes"][parents[0]]["artifact"]
-        if (
-            content.plan_id != plan.plan_id
-            or content.node_id != node_id
-            or content.execution.model_dump(mode="json") != execution
-        ):
-            raise JobError("DATA_CONFLICT", "报告引用与执行结果不一致")
-        kind = "report"
+        _, reference = checked_report(store, path, plan.plan_id, node_id, execution)
+        return reference
     return ArtifactReference(
         kind=kind, identity=fingerprint(content), path=path.relative_to(store.root).as_posix()
     )
@@ -199,17 +187,6 @@ def verify_completed(store, plan, node_id):
     if actual.model_dump(mode="json") != node["artifact"]:
         raise JobError("ARTIFACT_CORRUPT", "已完成的上游制品已改变")
     return actual
-
-
-def read_published_report(store, job_id, node_id):
-    plan = store.plan(job_id)
-    if node_id not in {item.request.node_id for item in plan.inputs if not item.request.capture}:
-        raise JobError("NOT_FOUND", "研究节点不存在")
-    archive = verify_completed(store, plan, node_id + ".report")
-    report = ResearchReport.model_validate_json(read_document(store.path(archive.path)))
-    if fingerprint(report) != archive.identity:
-        raise JobError("ARTIFACT_CORRUPT", "已发布的研究报告已改变")
-    return report
 
 
 def execute_node(store, plan, node_id, attempt, observer):

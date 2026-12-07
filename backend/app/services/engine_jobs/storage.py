@@ -1,18 +1,23 @@
 """Transactional job/attempt state. Artifacts are committed separately and reconciled."""
 
+import hashlib
 import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import get_args
 
-from tivelo_contracts.base import canonical_bytes
+from pydantic import TypeAdapter
 
-from .models import JobPlan, stages
+from .record_format import JobRelativePath, PlanVersion, record_bytes
+from .stage_graph import stages
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 ACTIVE = frozenset({"queued", "running", "publishing", "cancelling"})
+_MAX_PLAN_BYTES = 4 * 1024**2
+_JOB_PATH = TypeAdapter(JobRelativePath)
 
 
 class JobError(RuntimeError):
@@ -69,16 +74,12 @@ class JobStore:
             connection.commit()
 
     def path(self, relative, *nested):
-        from pydantic import TypeAdapter
-        from tivelo_contracts.base import RelativePath
-
-        validate = TypeAdapter(RelativePath).validate_python
         path = self.root
         if path.is_symlink():
             raise JobError("UNSAFE_PATH", "任务目录不能是符号链接")
         # Validate each independently declared path, including nested archive entries.
         for fragment in (relative, *nested):
-            for part in validate(str(fragment)).split("/"):
+            for part in _JOB_PATH.validate_python(str(fragment)).split("/"):
                 path /= part
                 if path.is_symlink():
                     raise JobError("UNSAFE_PATH", "任务路径不能包含符号链接")
@@ -118,8 +119,8 @@ class JobStore:
                 raise
 
     def create(self, plan):
-        payload = canonical_bytes(plan)
-        if len(payload) > 4 * 1024**2:
+        payload = record_bytes(plan)
+        if len(payload) > _MAX_PLAN_BYTES:
             raise JobError("RESOURCE_LIMIT", "研究任务计划超过大小限制")
         identity = plan.plan_id
         created = now()
@@ -173,14 +174,34 @@ class JobStore:
             raise JobError("NOT_FOUND", "研究任务不存在")
         return json.loads(row[0])
 
-    def plan(self, job_id):
+    def _stored_plan(self, job_id):
         with self.connection() as connection:
             row = connection.execute(
                 "SELECT plan FROM job_catalog WHERE id=?", (job_id,)
             ).fetchone()
         if row is None:
             raise JobError("NOT_FOUND", "研究任务不存在")
-        plan = JobPlan.model_validate_json(row[0])
+        return row[0]
+
+    def plan_document(self, job_id) -> dict:
+        """Read the exact archived plan without constructing engine execution types."""
+        payload = self._stored_plan(job_id)
+        if not isinstance(payload, bytes) or len(payload) > _MAX_PLAN_BYTES:
+            raise JobError("ARTIFACT_CORRUPT", "研究计划文件格式不正确")
+        if hashlib.sha256(payload).hexdigest() != job_id:
+            raise JobError("ARTIFACT_CORRUPT", "研究计划指纹不一致")
+        try:
+            plan = json.loads(payload)
+        except (ValueError, RecursionError) as exc:
+            raise JobError("ARTIFACT_CORRUPT", "研究计划无法读取") from exc
+        if not isinstance(plan, dict) or plan.get("plan_version") not in get_args(PlanVersion):
+            raise JobError("SCHEMA_UNSUPPORTED", "研究计划版本高于当前程序或文件损坏")
+        return plan
+
+    def plan(self, job_id):
+        from .models import JobPlan
+
+        plan = JobPlan.model_validate_json(self._stored_plan(job_id))
         if plan.plan_id != job_id:
             raise JobError("ARTIFACT_CORRUPT", "研究计划指纹不一致")
         return plan
