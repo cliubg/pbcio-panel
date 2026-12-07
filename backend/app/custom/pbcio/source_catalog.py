@@ -20,7 +20,7 @@ SOURCE_TITLES = {
     'yahoo': 'Yahoo', 'fred': 'FRED', 'fed_h10': '美联储 H.10', 'eia': '美国能源信息署', 'treasury': '美国财政部', 'chinabond': '中债',
     'chinamoney': '中国货币网', 'choice': 'Choice', 'eastmoney': '东方财富公开数据',
     'shenwan': '申万宏源', 'hsi': '恒生指数', 'tickflow_free': 'TickFlow 美股及港股',
-    'ifind': '同花顺 iFinD', 'csi': '中证指数', 'sina': '新浪财经',
+    'ifind': '同花顺 iFinD', 'wind': '万得 Wind API', 'csi': '中证指数', 'sina': '新浪财经',
 }
 
 SOURCE_TERMS = {
@@ -29,6 +29,7 @@ SOURCE_TERMS = {
     'fed_h10': ('使用时请注明数据由美联储理事会发布。', 'https://www.federalreserve.gov/disclaimer.htm'),
     'eia': ('使用时请注明数据由美国能源信息署发布。', 'https://www.eia.gov/about/copyrights_reuse.php'),
     'sec': ('按 SEC 的访问说明填写应用名和项目联系邮箱。该字段随取数请求发送给 SEC。接口拒绝访问时，可在任务中查看失败环节。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
+    'wind': ('使用已有的 Wind API 配置与数据权益。资料、净值和日线分别核对权限。', 'https://aifinmarket.wind.com.cn/'),
 }
 SOURCE_SERIES = {
     'fed_h10': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}],

@@ -18,7 +18,13 @@ from .eastmoney import EastmoneyProvider
 from .eia import EiaSpotProvider
 from .hsi import HsiProvider
 from .ifind import IfindProvider
-from .macro import TREASURY_CURVE_SYMBOL, ChinabondProvider, FederalReserveH10Provider, FredProvider, TreasuryProvider
+from .macro import (
+    TREASURY_CURVE_SYMBOL,
+    ChinabondProvider,
+    FederalReserveH10Provider,
+    FredProvider,
+    TreasuryProvider,
+)
 from .market import AlpacaProvider, YahooProvider
 from .nasdaq import NasdaqProvider
 from .sec import SecProvider
@@ -26,6 +32,7 @@ from .shenwan import ShenwanProvider
 from .sina import SinaProvider
 from .tickflow_free import TickflowFreeProvider
 from .tushare import TushareProvider
+from .wind import WindProvider
 
 __all__ = [
     "FetchResult", "ResearchProvider", "SourceError", "create_provider", "provider_specs",
@@ -53,6 +60,7 @@ def probe_request(name: str) -> dict[str, Any]:
         'shenwan': ('catalog', {}), 'hsi': ('catalog', {}),
         'tickflow_free': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
         'ifind': ('capabilities', {}),
+        'wind': ('daily', {'symbol': '000300.SH', 'asset_type': 'index', 'market': 'CN', **window}),
         'csi': ('index_constituents', {'symbol': '000300.SH'}),
         'sina': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
     }
@@ -69,6 +77,7 @@ _PROVIDERS: dict[str, type[ResearchProvider]] = {
         ChinamoneyProvider, ChoiceProvider, EastmoneyProvider, ShenwanProvider, HsiProvider,
         TickflowFreeProvider,
         IfindProvider,
+        WindProvider,
         CsiProvider,
         SinaProvider,
     )
@@ -171,6 +180,7 @@ def provider_specs() -> list[dict[str, Any]]:
             [
                 _field("sdk_path", "本机 Python SDK 路径", required=True),
                 _field("python_executable", "SDK Python 解释器"),
+                _field("api_key", "Choice API Key", secret=True),
                 _field("username", "登录账号", secret=True),
                 _field("password", "登录密码", secret=True),
                 _field("username_keychain_service", "账号钥匙串服务"),
@@ -178,6 +188,13 @@ def provider_specs() -> list[dict[str, Any]]:
                 _field("password_keychain_service", "密码钥匙串服务"),
                 _field("password_keychain_account", "密码钥匙串账户"),
                 _field("dataset_mappings", "已核实的数据集指标映射", default={}),
+            ],
+        ),
+        "wind": (
+            "万得 Wind API", "已有 Wind API 权益下的结构化日线、公募基金档案、经理和净值",
+            [
+                _field("api_key", "Wind API Key", secret=True),
+                _field("credential_file", "已有 Wind API 凭据文件"),
             ],
         ),
         "eastmoney": (

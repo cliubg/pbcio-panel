@@ -11,6 +11,7 @@ import time
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +21,14 @@ from .store import now_iso, read_json, write_json
 
 logger = logging.getLogger(__name__)
 _ACTIVE = {"queued", "running"}
+
+
+@dataclass(frozen=True)
+class _ReceiptView:
+    signature: tuple[int, int, int]
+    ordered: tuple[dict, ...]
+    by_request: dict[str, list[dict]]
+    queued: tuple[dict, ...]
 
 
 class ResearchJobs:
@@ -35,7 +44,7 @@ class ResearchJobs:
         self._event = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._job_view: tuple[tuple[int, int, int], list[dict]] | None = None
+        self._job_view: _ReceiptView | None = None
 
     def get(self, job_id: str) -> dict:
         if not job_id or not all(char in "0123456789abcdef-" for char in job_id):
@@ -59,23 +68,30 @@ class ResearchJobs:
     def _active(self, job: dict, depth: int = 0) -> bool:
         return job["status"] in _ACTIVE or (depth < 4 and any(self._active(child, depth + 1) for child in self._children(job)))
 
-    def list(self, limit: int = 100) -> list[dict]:
+    def _receipt_view(self) -> _ReceiptView:
         with self._lock:
             stat = self.root.stat()
             signature = (stat.st_dev, stat.st_ino, stat.st_mtime_ns)
-            # Receipt publication atomically replaces a file in this directory.
-            # Idle polling reuses the same ordered view until that changes.
+            # Publication atomically replaces a JSON file. Readers share the
+            # current index and copy records before returning or editing them.
             cached = self._job_view
-            if cached is None or cached[0] != signature:
+            if cached is None or cached.signature != signature:
                 records = [read_json(path, {}) for path in self.root.glob("*.json")]
                 records.sort(key=lambda row: row["created_at"], reverse=True)
-                self._job_view = cached = (signature, records)
-            selected = cached[1][:limit]
-        return deepcopy(selected)
+                by_request: dict[str, list[dict]] = {}
+                for record in records:
+                    by_request.setdefault(record["identity"], []).append(record)
+                queued = sorted((record for record in records if record["status"] == "queued"),
+                                key=lambda job: (job["priority"], job["created_at"]))
+                self._job_view = cached = _ReceiptView(signature, tuple(records), by_request, tuple(queued))
+            return cached
+
+    def list(self, limit: int = 100) -> list[dict]:
+        return deepcopy(list(self._receipt_view().ordered[:limit]))
 
     def list_summaries(self, limit: int = 100) -> list[dict]:
         output = []
-        for job in self.list(limit):
+        for job in self._receipt_view().ordered[:limit]:
             request = job.get("request") or {}
             params = dict(request.get("params") or {})
             symbols = params.pop("symbols", None)
@@ -92,18 +108,16 @@ class ResearchJobs:
             )}
             summary.update(request={"source": request.get("source"), "dataset": request.get("dataset"), "params": params}, result=result if job.get("result") is not None else None)
             output.append(summary)
-        return output
+        return deepcopy(output)
 
     def submit(self, request: dict, *, priority: int = 1) -> dict:
         request = json.loads(json.dumps(request, allow_nan=False))
         identity = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
         with self._lock:
-            active = next(
-                (job for job in self.list(100000) if job["identity"] == identity and self._active(job)),
-                None,
-            )
+            related = self._receipt_view().by_request.get(identity, [])
+            active = next((job for job in related if self._active(job)), None)
             if active:
-                return active
+                return deepcopy(active)
             job = {
                 "id": str(uuid.uuid4()), "identity": identity, "request": request,
                 "priority": max(0, min(priority, 10)), "status": "queued",
@@ -122,8 +136,9 @@ class ResearchJobs:
                 self._owner.acquire(role="pbcio-research")
             except (OSError, MiningProcessLockError):
                 return False
-            for job in self.list(100000):
-                if job["status"] == "running":
+            for record in self._receipt_view().ordered:
+                if record["status"] == "running":
+                    job = deepcopy(record)
                     job["status"] = "queued"
                     job["recovered_at"] = now_iso()
                     write_json(self.root / f"{job['id']}.json", job)
@@ -154,11 +169,12 @@ class ResearchJobs:
         if not active_schedules:
             return
         now = datetime.now(UTC)
-        completed = self.list(100000)
+        view = self._receipt_view()
         for schedule in active_schedules:
             request = dict(schedule["request"])
             identity = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
-            previous = next((job for job in completed if job["identity"] == identity), None)
+            related = view.by_request.get(identity)
+            previous = related[0] if related else None
             interval = timedelta(minutes=max(5, int(schedule.get("interval_minutes", 60))))
             if previous and (self._active(previous) or now - datetime.fromisoformat(previous["created_at"]) < interval):
                 continue
@@ -173,13 +189,13 @@ class ResearchJobs:
                         self._on_tick()
                     self._schedule_due()
                     now = now_iso()
-                    queued = [job for job in self.list(100000) if job["status"] == "queued" and (not job.get("retry_at") or job["retry_at"] <= now)]
-                    queued.sort(key=lambda job: (job["priority"], job["created_at"]))
-                    if not queued:
+                    queued = self._receipt_view().queued
+                    job_id = next((job["id"] for job in queued if not job.get("retry_at") or job["retry_at"] <= now), None)
+                    if job_id is None:
                         self._event.wait(10)
                         self._event.clear()
                         continue
-                    self.run_one(queued[0]["id"])
+                    self.run_one(job_id)
                 except Exception:
                     logger.exception("PBCIO 研究任务调度失败，保留已发布数据")
                     self._event.wait(10)

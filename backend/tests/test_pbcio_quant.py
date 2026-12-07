@@ -386,6 +386,23 @@ def test_transient_failed_task_retries_with_bounded_backoff(tmp_path):
     assert service.get_run(task["id"])["status"] == "failed"
 
 
+def test_unconfigured_archive_does_not_retry_or_log_missing_runner_errors(tmp_path, caplog):
+    service = configure(tmp_path)
+    task = service.submit({"strategy_id": "V3", "date": "2026-12-04"})
+    failed_at = datetime.now(UTC) - timedelta(days=1)
+    with service._db() as db:
+        db.execute("UPDATE runs SET status='failed',attempts=1,finished_at=? WHERE id=?", (failed_at.isoformat(), task["id"]))
+    config = json.loads(service.config_path.read_text())
+    atomic_json(service.config_path, {"schema_version": 1, "strategies": []})
+    service._recover_failures()
+    assert service.get_run(task["id"])["status"] == "failed"
+    assert not caplog.records
+
+    atomic_json(service.config_path, config)
+    service._recover_failures()
+    assert service.get_run(task["id"])["status"] == "queued"
+
+
 def configured_dpm(tmp_path):
     service = configure(tmp_path)
     config = json.loads(service.config_path.read_text())
@@ -425,6 +442,17 @@ def test_archived_manual_decisions_remain_readable_without_a_configured_runner(t
     assert listed == {"acknowledgements": [receipt], "latest_user_decision": None}
     with pytest.raises(ValueError, match="尚未配置"):
         service.acknowledge("DPM", request)
+
+
+def test_strategy_overview_keeps_health_and_model_but_loads_history_only_for_the_selected_strategy(tmp_path):
+    service, task = configured_dpm(tmp_path)
+    overview = {item['id']: item for item in service.list_strategies(summary=True)}
+    detail = service.get_strategy('DPM')
+    for field in ('id', 'name', 'status', 'runner_configured', 'health', 'input_as_of', 'model_version', 'reason'):
+        assert overview['DPM'][field] == detail[field]
+    assert not {'latest_run', 'latest_signals', 'paper', 'paper_accounts'} & overview['DPM'].keys()
+    assert detail['latest_run']['id'] == task['id']
+    assert detail['latest_signals']
 
 
 def test_manual_acknowledgement_rejects_forged_symbols_and_halted_inputs(tmp_path):

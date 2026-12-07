@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
-import importlib
-import io
 import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +68,7 @@ class ChoiceProvider(ResearchProvider):
             raise SourceError(self.name, "unsupported", "Choice 未声明该研究数据集")
         params = dict(params or {})
         sdk_path = str(self.config.get("sdk_path") or "")
-        if not sdk_path or not (Path(sdk_path) / "EmQuantAPI.py").is_file():
+        if not sdk_path or not (Path(sdk_path).expanduser() / "EmQuantAPI.py").is_file():
             raise SourceError(self.name, "configuration", "请在数据源中配置已安装的 Choice Python SDK 路径")
         definitions = self.config.get("dataset_mappings") or {}
         definition = definitions.get(dataset) or {}
@@ -91,10 +87,21 @@ class ChoiceProvider(ResearchProvider):
         executable = str(self.config.get("python_executable") or sys.executable)
         if getattr(sys, "frozen", False) and not self.config.get("python_executable"):
             raise SourceError(self.name, "configuration", "桌面版的 Choice SDK 需配置独立 Python 运行环境")
-        payload = {"config": self.config, "params": params, "definition": definition}
+        worker = (
+            Path(sys._MEIPASS) / "pbcio-workers" / "choice_worker.py"
+            if getattr(sys, "frozen", False) else Path(__file__).with_name("choice_worker.py")
+        )
+        if not worker.is_file():
+            raise SourceError(self.name, "configuration", "找不到 Choice 接口执行组件，请核对安装包")
+        payload = {
+            "sdk_path": str(Path(sdk_path).expanduser().resolve()),
+            "credentials": {name: resolve_secret(self.config, name) for name in ("api_key", "username", "password")},
+            "params": params,
+            "definition": definition,
+        }
         try:
             result = subprocess.run(
-                [executable, "-m", "app.data_providers.pbcio.choice"],
+                [str(Path(executable).expanduser()), str(worker)],
                 input=json.dumps(payload), capture_output=True, text=True,
                 timeout=min(60.0, max(5.0, float(self.config.get("sdk_timeout", 35)))),
                 check=False,
@@ -111,71 +118,11 @@ class ChoiceProvider(ResearchProvider):
             data = json.loads(receipt)
         except ValueError as exc:
             raise SourceError(self.name, "invalid_data", "Choice SDK 返回格式无效") from exc
+        if data.get("error_code") == "invalid_credential_format":
+            raise SourceError(self.name, "configuration", "Choice 登录信息不能包含逗号或换行")
         if data.get("error_code"):
             raise SourceError(self.name, "permission", f"Choice SDK 查询未通过（代码 {data['error_code']}）")
         if not data.get("ok"):
             raise SourceError(self.name, "sdk", "Choice SDK 查询未完成，请核对本机激活与运行环境")
         rows = normalize_choice(data["payload"], dataset, params, definition["mapping"])
         return self.result(rows, method=definition.get("method"), attribution="Choice EMQuantAPI")
-
-
-def _sdk_worker(request: dict[str, Any]) -> dict[str, Any]:
-    config = request["config"]
-    params = request["params"]
-    definition = request["definition"]
-    # The vendor discovers its native library through EmQuantAPI.pth. Register
-    # it for this worker only, without changing the user's Python installation.
-    with tempfile.TemporaryDirectory(prefix="pbcio-choice-") as directory:
-        registration = Path(directory) / "site-packages"
-        registration.mkdir()
-        (registration / "EmQuantAPI.pth").write_text(str(config["sdk_path"]), encoding="utf-8")
-        sys.path.insert(0, str(registration))
-        sys.path.insert(0, str(config["sdk_path"]))
-        sdk = importlib.import_module("EmQuantAPI").c
-        return _query_sdk(sdk, config, params, definition)
-
-
-def _query_sdk(sdk, config: dict, params: dict, definition: dict) -> dict[str, Any]:
-    username = resolve_secret(config, "username")
-    password = resolve_secret(config, "password")
-    options = "ForceLogin=0"
-    if username and password:
-        options += f",UserName={username},Password={password}"
-    login = sdk.start(options, lambda *args: 1, lambda *args: None)
-    if login.ErrorCode:
-        return {"ok": False, "error_code": login.ErrorCode}
-    try:
-        method = definition.get("method")
-        code = params.get("native_symbol") or params.get("symbol") or definition.get("code")
-        codes = ",".join(params["symbols"]) if params.get("symbols") else str(code)
-        fields = str(definition.get("fields") or "")
-        query_options = str(definition.get("options") or "Ispandas=0")
-        if method == "csd":
-            response = sdk.csd(
-                codes, fields, params.get("start_date"), params.get("end_date"), query_options,
-            )
-        elif method == "css":
-            response = sdk.css(codes, fields, query_options)
-        elif method == "edb":
-            response = sdk.edb(
-                codes, f"StartDate={params.get('start_date')},EndDate={params.get('end_date')},Ispandas=0",
-            )
-        else:
-            return {"ok": False, "error_code": "unsupported_read_query"}
-        if response.ErrorCode:
-            return {"ok": False, "error_code": response.ErrorCode}
-        return {"ok": True, "payload": {
-            key: getattr(response, key, None) for key in ("Codes", "Indicators", "Dates", "Data")
-        }}
-    finally:
-        sdk.stop()
-
-
-if __name__ == "__main__":
-    try:
-        incoming = json.load(sys.stdin)
-        with contextlib.redirect_stdout(io.StringIO()):
-            result = _sdk_worker(incoming)
-    except Exception as exc:  # noqa: BLE001 — SDK worker must return a credential-safe receipt.
-        result = {"ok": False, "error_type": type(exc).__name__}
-    print("PBCIO_RESULT=" + json.dumps(result, default=str, ensure_ascii=False))

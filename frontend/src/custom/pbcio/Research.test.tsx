@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
 import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import { Funds } from './Funds'
 import { Stocks } from './Stocks'
@@ -38,6 +39,11 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioObservations').mockResolvedValue({ symbol: '', dataset: '', rows: [], summary: {}, generation: 1 })
   vi.spyOn(api, 'pbcioSources').mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
   vi.spyOn(api, 'pbcioFinancialMetrics').mockResolvedValue({ rows: [{ label: '净利率', value: 25, unit: '%' }] })
+  vi.spyOn(api, 'pbcioQuantStrategy').mockImplementation(async id => {
+    const strategy = (await api.pbcioQuant()).strategies.find(item => item.id === id)
+    if (!strategy) throw new Error('Strategy fixture missing')
+    return strategy
+  })
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -314,13 +320,33 @@ it('keeps quarterly comparative facts in annual filings out of the annual report
 })
 
 it('enables the saved first-Saturday training clock independently from the daily inference clock', async () => {
-  vi.spyOn(api, 'pbcioQuant').mockResolvedValue({ strategies: [{ id: 'V3', name: 'V3', status: 'HEALTHY', schedule: { enabled: false, hour: 19, minute: 0 }, training_schedule: { enabled: false, hour: 8, minute: 5, day: 1, rule: 'first_saturday' } }] })
+  const strategy = { id: 'V3', name: 'V3', status: 'HEALTHY', schedule: { enabled: false, hour: 19, minute: 0 }, training_schedule: { enabled: false, hour: 8, minute: 5, day: 1, rule: 'first_saturday' } }
+  vi.spyOn(api, 'pbcioQuant').mockResolvedValue({ strategies: [strategy] })
+  client.setQueryData(QK.pbcioQuantStrategy('V3'), strategy)
   vi.spyOn(api, 'pbcioQuantRuns').mockResolvedValue({ runs: [] })
   vi.spyOn(api, 'pbcioQuantSchedule').mockResolvedValue({})
   await mount(<Strategies />, '/research/strategies?strategy=V3')
   const enable = [...host.querySelectorAll('button')].find(button => button.textContent === '启用月度候选训练')!
   await act(async () => enable.click())
   expect(api.pbcioQuantSchedule).toHaveBeenCalledWith('V3', { enabled: true, hour: 8, minute: 5, day: 1, rule: 'first_saturday' }, true)
+})
+
+it('waits for the selected strategy schedule before enabling it and uses its actual time', async () => {
+  const summary = { id: 'V3', name: 'V3', status: 'HEALTHY', runner_configured: true }
+  vi.spyOn(api, 'pbcioQuant').mockResolvedValue({ strategies: [summary] })
+  vi.spyOn(api, 'pbcioQuantRuns').mockResolvedValue({ runs: [] })
+  vi.spyOn(api, 'pbcioQuantSchedule').mockResolvedValue({})
+  let resolveDetail!: (strategy: Awaited<ReturnType<typeof api.pbcioQuantStrategy>>) => void
+  vi.spyOn(api, 'pbcioQuantStrategy').mockImplementation(() => new Promise(resolve => { resolveDetail = resolve }))
+  await mount(<Strategies />, '/research/strategies?strategy=V3')
+  const enable = [...host.querySelectorAll('button')].find(button => button.textContent === '启用日常运行')!
+  expect(api.pbcioQuantStrategy).toHaveBeenCalledExactlyOnceWith('V3')
+  expect(enable.disabled).toBe(true)
+  await act(async () => resolveDetail({ ...summary, schedule: { enabled: false, hour: 17, minute: 25 } }))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(enable.disabled).toBe(false)
+  await act(async () => enable.click())
+  expect(api.pbcioQuantSchedule).toHaveBeenCalledWith('V3', { enabled: true, hour: 17, minute: 25 }, false)
 })
 
 it('shows archived DPM confirmations without offering new actions for a missing runner', async () => {

@@ -93,8 +93,8 @@ def build_router() -> APIRouter:
             raise HTTPException(409, "量化配置或任务状态暂不可读") from None
 
     @router.get("/strategies")
-    def strategies(request: Request):
-        return {"strategies": call(current(request).list_strategies)}
+    def strategies(request: Request, summary: bool = False):
+        return {"strategies": call(current(request).list_strategies, summary=summary)}
 
     @router.get("/strategies/{strategy_id}")
     def strategy(strategy_id: str, request: Request):

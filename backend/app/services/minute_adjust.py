@@ -27,13 +27,13 @@ from datetime import time as wall_time
 from pathlib import Path
 
 import polars as pl
-from tivelo_data.legacy.minute_prices import (
+from pbcio_host_core.minute_basis import (
     MAX_ANCHOR_RATIO,
     MIN_ANCHOR_RATIO,
     marker_path,
     minute_basis_is_raw,
 )
-from tivelo_data.legacy.minute_prices import (
+from pbcio_host_core.minute_basis import (
     minute_dir as minute_dir,
 )
 

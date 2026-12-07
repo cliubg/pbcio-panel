@@ -155,75 +155,78 @@ class QuantService:
         value = record.get("as_of")
         return date.fromisoformat(value).isoformat() if value else None
 
-    def list_strategies(self) -> list[dict]:
+    def list_strategies(self, *, summary: bool = False) -> list[dict]:
         configured = self._configuration()
-        output = []
-        for strategy_id, name in STRATEGIES.items():
-            entry = configured.get(strategy_id, {})
-            runs = self.list_runs(strategy_id=strategy_id, limit=30)
-            latest = next((run for run in runs if run["mode"] != "migration"), None)
-            with self._db() as db:
-                inference_row = db.execute(
-                    "SELECT * FROM runs WHERE strategy_id=? AND mode='infer' ORDER BY created_at DESC,rowid DESC LIMIT 1",
-                    (strategy_id,),
-                ).fetchone()
-                successful = db.execute(
-                    "SELECT result FROM runs WHERE strategy_id=? AND status='succeeded' AND mode IN ('infer','replay') "
-                    "AND COALESCE(json_extract(result,'$.health'),'HEALTHY')!='HALT' "
-                    "ORDER BY (mode='infer') DESC,finished_at DESC,rowid DESC LIMIT 1",
-                    (strategy_id,),
-                ).fetchone()
-            result = json.loads(successful["result"]) if successful else {}
-            inference = self._run_record(inference_row) if inference_row else None
-            runtime_result = (inference or {}).get("result") or {}
-            if inference:
-                inference["result"] = {key: runtime_result.get(key) for key in ("health", "reason", "input_as_of", "model_version", "model_health", "data_health")}
-            training = [
-                row for row in self.list_runs(strategy_id, limit=50)
-                if row["mode"] == "train"
-            ]
-            try:
-                input_date = self.input_as_of(entry)
-                ready = bool(entry) and bool(self._entry(strategy_id))
-                reason = runtime_result.get("reason") or (inference or {}).get("error")
-            except (ValueError, OSError, TypeError, json.JSONDecodeError):
-                input_date, ready, reason = None, False, "本地输入或运行配置需要检查"
-            status = (inference or {}).get("status", "ready" if ready else "unconfigured")
-            accounts = self.list_accounts(strategy_id)
-            inherited = next((item for item in accounts["accounts"] if item.get("primary_for_strategy", True)), None)
-            output.append(
-                {
-                    "id": strategy_id,
-                    "name": name,
-                    "status": runtime_result.get("health", status) if status == "succeeded" else status,
-                    "runner_configured": ready,
-                    "health": runtime_result.get("health"),
-                    "input_as_of": result.get("input_as_of", input_date),
-                    "model_version": result.get("model_version"),
-                    "latest_run": latest,
-                    "latest_inference": inference,
-                    "latest_model_change": next((run for run in runs if run["mode"] in ("activate", "rollback")), None),
-                    "latest_training": training[0] if training else None,
-                    "model_candidates": [
-                        {"run_id": row["id"], **(row["result"] or {}).get("candidate", {}),
-                         "validation": (row["result"] or {}).get("validation")}
-                        for row in training if row["status"] == "succeeded" and (row["result"] or {}).get("candidate")
-                    ],
-                    "latest_signals": result.get("signals", [])[:100],
-                    "paper": inherited.get("paper", {}) if inherited and accounts["formal_enabled"] else result.get("paper", {}),
-                    "paper_accounts": accounts["accounts"],
-                    "formal_accounts_enabled": accounts["formal_enabled"],
-                    "research_paper": result.get("paper", {}) if accounts["formal_enabled"] else None,
-                    "metrics": result.get("metrics", {}),
-                    "schedule": entry.get("schedule", {"enabled": False, "hour": 18, "minute": 45}),
-                    "training_schedule": {"enabled": False, "day": 1, "hour": 8, "minute": 5,
-                                          "rule": "first_saturday", **entry.get("training_schedule", {})},
-                    "metadata": entry.get("metadata", {}),
-                    "input_update": self._progress(entry),
-                    "reason": reason or (None if ready else "请在本机配置已授权的私有策略运行入口"),
-                }
-            )
-        return output
+        return [self._strategy_view(strategy_id, configured.get(strategy_id, {}), summary=summary)
+                for strategy_id in STRATEGIES]
+
+    def _strategy_view(self, strategy_id: str, entry: dict, *, summary: bool = False) -> dict:
+        with self._db() as db:
+            inference_row = db.execute(
+                "SELECT * FROM runs WHERE strategy_id=? AND mode='infer' ORDER BY created_at DESC,rowid DESC LIMIT 1",
+                (strategy_id,),
+            ).fetchone()
+            successful = db.execute(
+                "SELECT result FROM runs WHERE strategy_id=? AND status='succeeded' AND mode IN ('infer','replay') "
+                "AND COALESCE(json_extract(result,'$.health'),'HEALTHY')!='HALT' "
+                "ORDER BY (mode='infer') DESC,finished_at DESC,rowid DESC LIMIT 1",
+                (strategy_id,),
+            ).fetchone()
+        result = json.loads(successful["result"]) if successful else {}
+        inference = self._run_record(inference_row) if inference_row else None
+        runtime_result = (inference or {}).get("result") or {}
+        if inference:
+            inference["result"] = {key: runtime_result.get(key) for key in (
+                "health", "reason", "input_as_of", "model_version", "model_health", "data_health",
+            )}
+        try:
+            input_date = self.input_as_of(entry)
+            ready = bool(entry) and bool(self._entry(strategy_id))
+            reason = runtime_result.get("reason") or (inference or {}).get("error")
+        except (ValueError, OSError, TypeError, json.JSONDecodeError):
+            input_date, ready, reason = None, False, "本地输入或运行配置需要检查"
+        status = (inference or {}).get("status", "ready" if ready else "unconfigured")
+        view = {
+            "id": strategy_id,
+            "name": STRATEGIES[strategy_id],
+            "status": runtime_result.get("health", status) if status == "succeeded" else status,
+            "runner_configured": ready,
+            "health": runtime_result.get("health"),
+            "input_as_of": result.get("input_as_of", input_date),
+            "model_version": result.get("model_version"),
+            "reason": reason or (None if ready else "请在本机配置已授权的私有策略运行入口"),
+        }
+        if summary:
+            return view
+
+        recent = self.list_runs(strategy_id, limit=50)
+        runs = recent[:30]
+        training = [row for row in recent if row["mode"] == "train"]
+        accounts = self.list_accounts(strategy_id)
+        inherited = next((item for item in accounts["accounts"] if item.get("primary_for_strategy", True)), None)
+        return {
+            **view,
+            "latest_run": next((run for run in runs if run["mode"] != "migration"), None),
+            "latest_inference": inference,
+            "latest_model_change": next((run for run in runs if run["mode"] in ("activate", "rollback")), None),
+            "latest_training": training[0] if training else None,
+            "model_candidates": [
+                {"run_id": row["id"], **(row["result"] or {}).get("candidate", {}),
+                 "validation": (row["result"] or {}).get("validation")}
+                for row in training if row["status"] == "succeeded" and (row["result"] or {}).get("candidate")
+            ],
+            "latest_signals": result.get("signals", [])[:100],
+            "paper": inherited.get("paper", {}) if inherited and accounts["formal_enabled"] else result.get("paper", {}),
+            "paper_accounts": accounts["accounts"],
+            "formal_accounts_enabled": accounts["formal_enabled"],
+            "research_paper": result.get("paper", {}) if accounts["formal_enabled"] else None,
+            "metrics": result.get("metrics", {}),
+            "schedule": entry.get("schedule", {"enabled": False, "hour": 18, "minute": 45}),
+            "training_schedule": {"enabled": False, "day": 1, "hour": 8, "minute": 5,
+                                  "rule": "first_saturday", **entry.get("training_schedule", {})},
+            "metadata": entry.get("metadata", {}),
+            "input_update": self._progress(entry),
+        }
 
     @staticmethod
     def _progress(entry: dict) -> dict:
@@ -267,7 +270,9 @@ class QuantService:
         return value
 
     def get_strategy(self, strategy_id: str) -> dict:
-        return next((item for item in self.list_strategies() if item["id"] == strategy_id), {})
+        if strategy_id not in STRATEGIES:
+            return {}
+        return self._strategy_view(strategy_id, self._configuration().get(strategy_id, {}))
 
     @staticmethod
     def _run_record(row: sqlite3.Row) -> dict:
@@ -588,6 +593,9 @@ class QuantService:
         return self.get_run(run_id)
 
     def _recover_failures(self, now: datetime | None = None) -> None:
+        configured = self._configuration()
+        if not configured:
+            return
         now = now or datetime.now(UTC)
         with self._db() as db:
             rows = db.execute(
@@ -596,6 +604,8 @@ class QuantService:
                 "AND json_extract(result,'$.health')='HALT'"
             ).fetchall()
         for row in rows:
+            if row["strategy_id"] not in configured:
+                continue
             run = self._run_record(row)
             try:
                 entry = self._entry(run["strategy_id"])

@@ -38,6 +38,7 @@ export const QK = {
   pbcioJob: (id: string) => ['pbcio', 'job', id] as const,
   pbcioFavorites: ['pbcio', 'favorites'] as const,
   pbcioQuant: ['pbcio', 'quant'] as const,
+  pbcioQuantStrategy: (id: string) => ['pbcio', 'quant', id] as const,
   pbcioQuantRuns: ['pbcio', 'quant-runs'] as const,
   pbcioSpread: (params: Record<string, string | number>) => ['pbcio', 'spread', params] as const,
   pbcioBasis: (params: Record<string, string>) => ['pbcio', 'basis', params] as const,

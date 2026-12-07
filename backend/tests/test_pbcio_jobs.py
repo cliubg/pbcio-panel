@@ -41,6 +41,19 @@ def test_list_summaries_keep_scope_and_status_while_full_receipts_remain_availab
     assert worker.get(job['id'])['result']['metadata']['raw_details'] == 'x' * 50000
 
 
+def test_cached_request_and_summary_values_are_independent_of_callers(tmp_path):
+    worker = ResearchJobs(tmp_path, lambda _: {'rows_received': 1}, lambda: [])
+    request = {'source': 'sample', 'dataset': 'daily', 'params': {'window': {'kind': 'trading-days'}}}
+    initial = worker.submit(request)
+    summary = worker.list_summaries()[0]
+    summary['request']['params']['window']['kind'] = 'changed-in-response'
+    duplicate = worker.submit(request)
+    duplicate['request']['params']['window']['kind'] = 'changed-in-duplicate'
+    assert worker.list()[0]['request'] == request
+    assert worker.get(initial['id'])['request'] == request
+    assert len(worker.list()) == 1
+
+
 def test_duplicate_pending_request_reuses_job_and_success_is_persisted(tmp_path):
     executed = []
 

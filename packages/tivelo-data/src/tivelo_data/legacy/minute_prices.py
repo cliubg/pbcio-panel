@@ -1,20 +1,20 @@
-"""The v1 stock/ETF repository uses one shared raw-price migration marker."""
+"""Compatibility exports for the shared v1 minute-price basis."""
 
-from pathlib import Path
+from pbcio_host_core.minute_basis import (
+    MAX_ANCHOR_RATIO as MAX_ANCHOR_RATIO,
+)
+from pbcio_host_core.minute_basis import (
+    MIN_ANCHOR_RATIO as MIN_ANCHOR_RATIO,
+)
+from pbcio_host_core.minute_basis import (
+    marker_path as marker_path,
+)
+from pbcio_host_core.minute_basis import (
+    minute_basis_is_raw as minute_basis_is_raw,
+)
+from pbcio_host_core.minute_basis import (
+    minute_dir as minute_dir,
+)
 
-from .repository_files import MINUTE_MARKER, MINUTE_TABLE
-
-MIN_ANCHOR_RATIO = 0.2
-MAX_ANCHOR_RATIO = 5.0
-
-
-def minute_dir(data_dir: Path | str) -> Path:
-    return Path(data_dir) / MINUTE_TABLE
-
-
-def marker_path(data_dir: Path | str) -> Path:
-    return minute_dir(data_dir) / MINUTE_MARKER
-
-
-def minute_basis_is_raw(data_dir: Path | str) -> bool:
-    return marker_path(data_dir).exists()
+from .repository_files import MINUTE_MARKER as MINUTE_MARKER
+from .repository_files import MINUTE_TABLE as MINUTE_TABLE

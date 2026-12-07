@@ -2935,7 +2935,9 @@ export const api = {
     request('/api/custom/pbcio/favorites', { method: 'POST', body: JSON.stringify({ symbol, enabled }) }),
   pbcioReminders: () => request<{ reminders: import('./pbcioTypes').ResearchRow[]; events: import('./pbcioTypes').ResearchRow[]; health: import('./pbcioTypes').ResearchRow }>('/api/custom/pbcio/reminders'),
   pbcioSaveReminder: (body: Record<string, unknown>) => request('/api/custom/pbcio/reminders', { method: 'POST', body: JSON.stringify(body) }),
-  pbcioQuant: () => request<{ strategies: import('./pbcioTypes').QuantStrategy[] }>('/api/custom/pbcio-quant/strategies'),
+  pbcioQuant: () => request<{ strategies: import('./pbcioTypes').QuantStrategy[] }>('/api/custom/pbcio-quant/strategies?summary=true'),
+  pbcioQuantStrategy: (id: string) =>
+    request<import('./pbcioTypes').QuantStrategy>('/api/custom/pbcio-quant/strategies/' + encodeURIComponent(id)),
   pbcioQuantRuns: () => request<{ runs: import('./pbcioTypes').ResearchRow[] }>('/api/custom/pbcio-quant/runs'),
   pbcioQuantRun: (body: Record<string, unknown>) =>
     request('/api/custom/pbcio-quant/runs', { method: 'POST', body: JSON.stringify(body) }),
