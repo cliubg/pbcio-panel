@@ -6,7 +6,7 @@ import pytest
 
 from app import secrets_store
 from app.custom.pbcio.service import ResearchService
-from app.data_providers.pbcio import SourceError, create_provider, fuyao_futures
+from app.data_providers.pbcio import SourceError, create_provider, fuyao
 from app.services.source_credentials import resolve_credentials
 
 
@@ -24,7 +24,7 @@ def test_futures_research_connection_reuses_the_native_key(tmp_path):
 
 
 def test_actual_contract_and_designated_index_preserve_date_and_missing_settlement(monkeypatch):
-    monkeypatch.setattr(fuyao_futures._PACER, "wait", lambda *_: None)
+    monkeypatch.setattr(fuyao._PACER, "wait", lambda *_: None)
     observed = []
     ts = int(datetime(2026, 12, 4, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp() * 1000)
 

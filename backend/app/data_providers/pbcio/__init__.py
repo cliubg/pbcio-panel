@@ -16,7 +16,7 @@ from .choice import ChoiceProvider
 from .csi import CsiProvider
 from .eastmoney import EastmoneyProvider
 from .eia import EiaSpotProvider
-from .fuyao_futures import FuyaoFuturesProvider
+from .fuyao import FuyaoResearchProvider
 from .hsi import HsiProvider
 from .ifind import IfindProvider
 from .ifind_http import IfindHttpProvider
@@ -82,7 +82,7 @@ _PROVIDERS: dict[str, type[ResearchProvider]] = {
         ChinamoneyProvider, ChoiceProvider, EastmoneyProvider, ShenwanProvider, HsiProvider,
         TickflowFreeProvider,
         IfindProvider,
-        FuyaoFuturesProvider,
+        FuyaoResearchProvider,
         WindProvider,
         CsiProvider,
         SinaProvider,
@@ -210,7 +210,7 @@ def provider_specs() -> list[dict[str, Any]]:
             ],
         ),
         "fuyao": (
-            "Fuyao 股指期货", "共用现有 Fuyao Key。提供 IF、IH、IC、IM 实际合约日线与四个现货基准。",
+            "Fuyao 指数、期货与基金", "共用现有 Fuyao Key。提供实际股指期货合约、对应现货指数、公募目录、档案、经理和净值。",
             [],
         ),
         "eastmoney": (

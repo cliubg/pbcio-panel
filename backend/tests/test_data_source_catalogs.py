@@ -136,7 +136,9 @@ def test_pbcio_sources_are_registered_in_the_host_catalog(tmp_path):
     assert 'series' in cards['eia']['datasets'] and cards['eia']['terms_url'].startswith('https://www.eia.gov/')
     assert set(cards['wind']['datasets']) == {'daily', 'fund_profiles', 'fund_managers', 'fund_nav'}
     assert cards['fuyao']['native_plugin'] == 'fuyao'
-    assert set(cards['fuyao']['datasets']) == {'daily', 'futures_contracts', 'futures_daily'}
+    assert set(cards['fuyao']['datasets']) == {
+        'daily', 'futures_contracts', 'futures_daily', 'catalog', 'fund_profiles', 'fund_managers', 'fund_nav',
+    }
     tushare = cards['tushare']
     assert tushare['name'] == 'pbcio.research:tushare'
     assert tushare['dataset_labels']['fund_nav'] == '基金净值'

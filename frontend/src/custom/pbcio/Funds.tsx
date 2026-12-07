@@ -133,7 +133,11 @@ export function Funds() {
               {performance.data && <><ComparisonChart series={performance.data.series} scope={symbol + benchmark + '-comparison'} /><p className="text-xs text-secondary">{performance.data.basis} · 产品正式业绩基准见基金档案。{performance.data.missing_adjusted_nav ? ' 缺复权值 ' + performance.data.missing_adjusted_nav + ' 日。' : ''}</p></>}
               {performance.data?.comparison_note && <p className="text-xs text-secondary">{performance.data.comparison_note}</p>}
               <p className="text-xs text-secondary">累计净值为原始披露字段。此图展示单位净值，收益比较需匹配分红及复权因子。</p>
-              <Records rows={navRows.slice(-20).reverse()} columns={[['date', '净值日'], ['unit_nav', '单位净值'], ['accum_nav', '累计净值'], ['announcement_date', '公告日'], ['currency', '币种'], ['source', '来源']]} />
+              <Records rows={navRows.slice(-20).reverse()} columns={[
+                ['date', '净值日'], ['unit_nav', '单位净值'],
+                ...((navRows.some(row => row.adj_nav != null) ? [['adj_nav', '复权净值']] : []) as [string, string][]),
+                ['accum_nav', '累计净值'], ['announcement_date', '公告日'], ['currency', '币种'], ['source', '来源'],
+              ]} />
             </>}
             {view === 'dividends' && <><Notice error={dividends.error} loading={dividends.isLoading} />
               <p className="text-xs text-secondary">金额按源披露的每份单位，未报告原币时保留空值，不默认换成人民币。</p>

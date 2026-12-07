@@ -1,4 +1,4 @@
-"""Actual CFFEX contracts and their benchmark closes from the existing Fuyao connection."""
+"""Research datasets from the native Fuyao connection."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pbcio_host_core.pacing import RequestPacer
 from app.market_time import cn_today
 
 from .base import FetchResult, ResearchProvider, SourceError, iso_date, numeric, resolve_secret
+from .fuyao_funds import fetch_fund_data
 
 _API = "https://fuyao.aicubes.cn"
 _TZ = ZoneInfo("Asia/Shanghai")
@@ -19,9 +20,9 @@ _BENCHMARKS = {"000300.SH", "000016.SH", "000905.SH", "000852.SH"}
 _PACER = RequestPacer()
 
 
-class FuyaoFuturesProvider(ResearchProvider):
+class FuyaoResearchProvider(ResearchProvider):
     name = "fuyao"
-    datasets = ("futures_contracts", "futures_daily", "daily")
+    datasets = ("futures_contracts", "futures_daily", "daily", "catalog", "fund_profiles", "fund_managers", "fund_nav")
 
     def _query(self, path: str, params: dict) -> dict:
         key = resolve_secret(self.config, "api_key")
@@ -72,6 +73,9 @@ class FuyaoFuturesProvider(ResearchProvider):
         if dataset not in self.datasets:
             raise SourceError(self.name, "unsupported", "Fuyao 未接入该研究数据集")
         params = params or {}
+        if dataset == "catalog" or dataset.startswith("fund_"):
+            rows, metadata = fetch_fund_data(self._query, dataset, params)
+            return self.result(rows, **metadata)
         symbol = str(params.get("symbol") or "").strip().upper()
         if dataset == "daily":
             if symbol not in _BENCHMARKS:

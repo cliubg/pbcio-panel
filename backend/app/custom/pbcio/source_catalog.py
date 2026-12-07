@@ -57,6 +57,7 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['daily'] = '指数日线'
             elif name == 'fuyao':
                 labels['daily'] = '现货基准指数日线'
+                labels['catalog'] = '境内公募目录'
             terms = SOURCE_TERMS.get(name)
             series = SOURCE_SERIES.get(name)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
