@@ -116,7 +116,7 @@ class TdxQuantConnection:
             raise TiveloError(
                 ErrorCode.UNSUPPORTED_CAPABILITY, "Install tivelo-data[cn-tdxquant]"
             ) from None
-        if sdk != "1.2.2":
+        if sdk not in {"1.2.2", "1.3.6"}:
             raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "Unsupported TdxAiData SDK version")
         self.sdk = sdk
         self.config = config

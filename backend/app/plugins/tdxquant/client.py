@@ -42,6 +42,7 @@ SNAPSHOT_FIELDS = (
     "Now", "Open", "Max", "Min", "LastClose", "Volume", "Amount", "RefreshTime",
     "Buyp", "Buyv", "Sellp", "Sellv",
 )
+DEPTH_FIELDS = ("Buyp", "Buyv", "Sellp", "Sellv", "RefreshTime")
 
 _RETRIES = 3
 _NONE_RETRIES = 2  # 空返回(可能是永久性坏代码)只补试一次
@@ -157,7 +158,14 @@ class TdxQuantClient:
         raise last
 
     # ---- 快照 ----
-    def snapshot_batch(self, codes: list[str]) -> dict[str, dict]:
+    def snapshot_one(self, code: str) -> dict:
+        payload = self._raw("get_real_dats", code)
+        if not isinstance(payload, dict):
+            raise TdxQuantError("通达信个股快照格式无效")
+        value = payload.get("Value")
+        return value if isinstance(value, dict) else payload
+
+    def snapshot_batch(self, codes: list[str], *, fields: tuple[str, ...] = SNAPSHOT_FIELDS) -> dict[str, dict]:
         """批量快照 → {code: row(字段见 SNAPSHOT_FIELDS)}。SDK 内部已做批处理。
 
         空闲后首连易 "Invalid server response"(实测重试即恢复), 批级失败必须
@@ -167,7 +175,7 @@ class TdxQuantClient:
             return {}
         native = self._native_cls.get_instance()
         if hasattr(native, "get_market_snapshot_batch") and hasattr(self._tqs, "_batch_records"):
-            payload = self._raw("get_market_snapshot_batch", ",".join(codes), ",".join(SNAPSHOT_FIELDS))
+            payload = self._raw("get_market_snapshot_batch", ",".join(codes), ",".join(fields))
             rows = self._tqs._batch_records(payload, codes)
             if rows:
                 return rows
@@ -176,7 +184,7 @@ class TdxQuantClient:
         for _attempt in range(_RETRIES):
             try:
                 rows = self._tqs.get_market_snapshot_batch(
-                    stock_list=list(codes), field_list=list(SNAPSHOT_FIELDS)
+                    stock_list=list(codes), field_list=list(fields)
                 )
             except Exception as exc:  # noqa: BLE001 — SDK 内部异常类型不可枚举
                 last = TdxQuantError(f"snapshot_batch({len(codes)} 只): {exc}")

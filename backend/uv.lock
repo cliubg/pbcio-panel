@@ -1836,11 +1836,11 @@ wheels = [
 
 [[package]]
 name = "tdxaidata"
-version = "1.2.2"
+version = "1.3.6"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/0f/a8/3b1a4341769c081b3bdbc4e6c9991ac05c49585e256965cd9402f066daa6/tdxaidata-1.2.2.tar.gz", hash = "sha256:794011131704a7827746b89da490e43345ddd442644d6100890d39063485171e", size = 4430612, upload-time = "2026-09-30T10:08:12.158Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/c3/ffce75535ef17798a7076606b977fe991363ddda5cd361a4dbbbd8a8dd57/tdxaidata-1.3.6.tar.gz", hash = "sha256:01d76a0fc7077aa5ebaf2a158747a51059b34a3691d7a2af5531324784b5a037", size = 9440856, upload-time = "2026-12-04T11:16:56.589Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dc/c1/29b840db422aa32c87baedf2d402ccb8cbba8964d33caff3b20e5b3ddad4/tdxaidata-1.2.2-py3-none-any.whl", hash = "sha256:ceaf0be18cb54cd197e79cca5590d4ba7d7c3620b899e818d472d032f2c33849", size = 4443080, upload-time = "2026-09-30T10:08:07.807Z" },
+    { url = "https://files.pythonhosted.org/packages/41/cf/1740e5b7c3814e0189edddf05da05b55cc6fef459dd5f8b33df87637c677/tdxaidata-1.3.6-py3-none-any.whl", hash = "sha256:90eda137aa468ee15f191cb63bdd964d2d0e581c70ae490f2f51fe17ebc79ed8", size = 9466578, upload-time = "2026-12-04T11:16:49.429Z" },
 ]
 
 [[package]]
@@ -1952,7 +1952,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5" },
     { name = "sse-starlette", specifier = ">=2.0" },
-    { name = "tdxaidata", specifier = ">=1.2.2" },
+    { name = "tdxaidata", specifier = "==1.3.6" },
     { name = "tickflow", extras = ["all"], specifier = ">=0.1.23" },
     { name = "tivelo-backtest", editable = "../packages/tivelo-backtest" },
     { name = "tivelo-contracts", extras = ["signatures"], editable = "../packages/tivelo-contracts" },
@@ -2055,7 +2055,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=24,<25" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
     { name = "pyyaml", marker = "extra == 'cn-http'", specifier = ">=6,<7" },
-    { name = "tdxaidata", marker = "extra == 'cn-tdxquant'", specifier = "==1.2.2" },
+    { name = "tdxaidata", marker = "extra == 'cn-tdxquant'", specifier = "==1.3.6" },
     { name = "tickflow", marker = "extra == 'cn-tickflow'", specifier = "==0.1.25" },
     { name = "tivelo-contracts", editable = "../packages/tivelo-contracts" },
     { name = "tivelo-extensions", marker = "extra == 'extensions'", editable = "../packages/tivelo-extensions" },

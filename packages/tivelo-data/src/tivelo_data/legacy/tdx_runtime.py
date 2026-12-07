@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -97,6 +98,8 @@ def write_token_ini(ini: Path, api_key: str) -> None:
         idx = next(i for i, line in enumerate(out) if line.strip().lower() == "[token]")
         out.insert(idx + 1, f"token={api_key}")
     ini.write_text("\n".join(out) + "\n", encoding="utf-8")
+    if os.name != "nt":
+        ini.chmod(0o600)
 
 
 def materialize_lib(api_key: str, lib_root: Path, source: Path | None = None) -> Path:
@@ -109,18 +112,25 @@ def materialize_lib(api_key: str, lib_root: Path, source: Path | None = None) ->
     dll = src / LIB_DLL_NAME
     if not dll.exists():
         raise TdxQuantError(f"tdxaidata lib 缺少 {LIB_DLL_NAME}: {src}")
-    lib_root.mkdir(parents=True, exist_ok=True)
+    lib_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt":
+        lib_root.chmod(0o700)
     marker = lib_root / ".tdxquant_lib_marker"
     stat = dll.stat()
     want = f"{hashlib.sha256(api_key.encode()).hexdigest()}:{stat.st_mtime_ns}:{stat.st_size}"
     copied = lib_root / LIB_DLL_NAME
-    if marker.exists() and marker.read_text(encoding="utf-8") == want and copied.exists():
+    token_files = (lib_root / "TdxAiData.ini", lib_root / "user.ini")
+    if (marker.exists() and marker.read_text(encoding="utf-8") == want and copied.exists()
+            and all(path.is_file() for path in token_files)):
+        if os.name != "nt":
+            for path in token_files:
+                path.chmod(0o600)
         return copied
     for item in src.iterdir():
         if item.is_file():
             shutil.copy2(item, lib_root / item.name)
-    for ini_name in ("TdxAiData.ini", "user.ini"):
-        write_token_ini(lib_root / ini_name, api_key)
+    for path in token_files:
+        write_token_ini(path, api_key)
     marker.write_text(want, encoding="utf-8")
     return copied
 

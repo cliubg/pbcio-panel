@@ -40,7 +40,9 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 
+from app.market_time import trading_minutes_elapsed_from_dt
 from app.plugins.tdxquant.client import (
+    DEPTH_FIELDS,
     SNAPSHOT_FIELDS,
     TdxQuantAuthError,
     TdxQuantClient,
@@ -383,7 +385,11 @@ def _minute_rows(
 
 
 def _minute_count_for_window(start_dt: datetime | None, end_dt: datetime) -> int:
-    """窗口 → 单次 count 请求根数(交易日×240 + 两日余量, 封顶 _MINUTE_MAX_COUNT)。"""
+    """单日只请求窗口内的交易分钟，跨日保留停牌和节假日余量。"""
+    if start_dt is not None and start_dt.date() == end_dt.date():
+        first = max(1, math.ceil(trading_minutes_elapsed_from_dt(start_dt)))
+        last = math.floor(trading_minutes_elapsed_from_dt(end_dt))
+        return max(1, last - first + 1)
     span_days = (end_dt.date() - start_dt.date()).days if start_dt else 30
     return max(240, min(_MINUTE_MAX_COUNT, int(span_days * 5 / 7 * _MINUTE_BARS_PER_DAY) + 480))
 
@@ -775,8 +781,9 @@ class TdxQuantProvider:
     ) -> pl.DataFrame:
         """全量分钟修复轮: 当日窗口逐标的拉取, 只保留今日 1m 行。
 
-        count 模式尾部天然带前一日余量, 按 today_only 过滤; 单标的请求
-        240+count 余量根。全市场一轮 5579 次调用(含节流约 10 分钟量级),
+        按已结束的当日交易分钟数请求，返回值仍按 today_only 过滤。
+        count 保留以兼容调用方，修复轮始终覆盖当日已结束的交易分钟。
+        全市场一轮逐标的调用，
         由 minute_refresh 以修复轮节奏调度。
         """
         if not symbols or asset_type != "stock":
@@ -788,9 +795,9 @@ class TdxQuantProvider:
             )
             return pl.DataFrame(schema=_MINUTE_SCHEMA)
         client = self._get_client()
-        now = datetime.now()
+        now = datetime.now(_BEIJING).replace(tzinfo=None)
         today = now.date()
-        fetch = max(_MINUTE_BARS_PER_DAY, min(count, 480)) + _MINUTE_BARS_PER_DAY
+        fetch = max(1, math.floor(trading_minutes_elapsed_from_dt(now)))
         out: list[pl.DataFrame] = []
         blank_streak = 0
         failures = 0
@@ -850,7 +857,7 @@ class TdxQuantProvider:
                 logger.warning("TdxQuant 增量轮股票池枚举失败: %s", e)
                 return pl.DataFrame(schema=_MINUTE_SCHEMA)
         count = max(1, min(int(count), 30))
-        now = datetime.now()
+        now = datetime.now(_BEIJING).replace(tzinfo=None)
         out: list[pl.DataFrame] = []
         blank_streak = 0
         failures = 0
@@ -892,21 +899,25 @@ class TdxQuantProvider:
     # ---- depth5 ----
     def get_depth_batch(self, symbols: list[str]) -> dict[str, dict]:
         """五档盘口 → {symbol: 标准盘口字典}。数量单位手(透传), 价格转 float。"""
-        client = self._get_client()
         out: dict[str, dict] = {}
-        fallback_ms = int(time.time() * 1000)
         for i in range(0, len(symbols), _SNAPSHOT_BATCH):
             batch = symbols[i : i + _SNAPSHOT_BATCH]
             try:
-                rows = client.snapshot_batch(batch)
+                out.update(self._read_depth(batch))
             except TdxQuantError as e:
                 logger.warning("TdxQuant 五档批次失败(第 %d 批): %s", i // _SNAPSHOT_BATCH + 1, e)
-                continue
-            for code, row in rows.items():
-                entry = self._depth_entry(row, fallback_ms)
-                if entry is not None:
-                    out[code] = entry
         return out
+
+    def _read_depth(self, symbols: list[str]) -> dict[str, dict]:
+        client = self._get_client()
+        if len(symbols) == 1:
+            code = symbols[0]
+            rows = {code: client.snapshot_one(code)}
+        else:
+            rows = client.snapshot_batch(symbols, fields=DEPTH_FIELDS)
+        fallback_ms = int(time.time() * 1000)
+        return {code: entry for code, row in rows.items()
+                if (entry := self._depth_entry(row, fallback_ms)) is not None}
 
     def _depth_entry(self, row: dict, fallback_ms: int) -> dict | None:
         def _prices(name: str) -> list[float] | None:
@@ -959,9 +970,16 @@ class TdxQuantProvider:
             syms = [s for s in (symbols or [])][:3] or ["600519.SH"]
             failures = []
             try:
-                end = datetime.now()
-                df = (self.get_intraday_batch(syms, on_failure=failures.append) if dataset == "full_minute"
-                      else self.get_minute(syms, end - timedelta(days=3), end))
+                if dataset == "full_minute":
+                    df = self.get_intraday_batch(syms, on_failure=failures.append)
+                else:
+                    end = datetime.now(_BEIJING).replace(tzinfo=None)
+                    client = self._get_client()
+                    rows = []
+                    for symbol in syms:
+                        raw = client.his_dats(symbol, end, 12, period="1m")
+                        rows.extend(_minute_rows(symbol, raw, None, end))
+                    df = pl.DataFrame(rows, schema=_MINUTE_SCHEMA)
             except TdxQuantError as e:
                 return {"provider": self.name, "dataset": dataset, "rows": 0, "error": str(e)}
             if dataset == "full_minute" and self._auth_cooldown_active():
@@ -976,22 +994,29 @@ class TdxQuantProvider:
                         row[k] = v.isoformat()
             return {"provider": self.name, "dataset": dataset, "rows": df.height,
                     "columns": df.columns, "preview": head}
-        if dataset in ("realtime", "depth5"):
+        if dataset == "realtime":
             syms = [s for s in (symbols or [])][:5] or ["600519.SH", "000001.SZ"]
             try:
                 rows = self._get_client().snapshot_batch(syms)
             except TdxQuantError as e:
                 return {"provider": self.name, "dataset": dataset, "rows": 0, "error": str(e)}
             fallback_ms = int(time.time() * 1000)
-            if dataset == "realtime":
-                head = [r for r in (_map_snapshot_row(c, row, fallback_ms) for c, row in rows.items()) if r]
-                return {"provider": self.name, "dataset": dataset, "rows": len(rows),
-                        "columns": list(head[0].keys()) if head else list(SNAPSHOT_FIELDS),
-                        "preview": head[:5]}
-            depths = {c: d for c, d in ((c, self._depth_entry(row, fallback_ms)) for c, row in rows.items()) if d}
+            head = [r for r in (_map_snapshot_row(c, row, fallback_ms) for c, row in rows.items()) if r]
+            return {"provider": self.name, "dataset": dataset, "rows": len(rows),
+                    "columns": list(head[0].keys()) if head else list(SNAPSHOT_FIELDS),
+                    "preview": head[:5]}
+        if dataset == "depth5":
+            syms = [s for s in (symbols or [])][:5] or ["000001.SZ"]
+            try:
+                depths = self._read_depth(syms)
+            except TdxQuantError as e:
+                return {"provider": self.name, "dataset": dataset, "rows": 0, "error": str(e)}
+            if not depths:
+                return {"provider": self.name, "dataset": dataset, "rows": 0,
+                        "error": "通达信未返回所选标的的五档盘口"}
             return {"provider": self.name, "dataset": dataset, "rows": len(depths),
                     "columns": ["symbol", "bid_prices", "bid_volumes", "ask_prices", "ask_volumes", "timestamp"],
-                    "preview": [{"symbol": c, **d} for c, d in list(depths.items())[:5]]}
+                    "preview": [{"symbol": c, **d} for c, d in depths.items()]}
         return {"provider": self.name, "dataset": dataset, "rows": 0,
                 "error": f"tdx 插件未接入 {dataset} 数据集(自动回退 TickFlow)"}
 

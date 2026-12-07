@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import math
+import os
+import stat
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +34,9 @@ class _FakeClient:
         self.universe_error: Exception | None = None
         self.snapshot_results: list[object] = []  # 每次 snapshot_batch 弹出一个(dict 或 Exception)
         self.snapshot_calls: list[list[str]] = []
+        self.snapshot_fields: list[tuple[str, ...]] = []
+        self.single_snapshots: dict[str, dict] = {}
+        self.single_calls: list[str] = []
         self.his: dict[str, object] = {}  # code -> raw dict | Exception
         self.his_default: object = {}
         self.his_calls: list[dict] = []
@@ -46,14 +51,19 @@ class _FakeClient:
             raise self.universe_error
         return list(self.universe)
 
-    def snapshot_batch(self, codes):
+    def snapshot_batch(self, codes, *, fields=tc.SNAPSHOT_FIELDS):
         self.snapshot_calls.append(list(codes))
+        self.snapshot_fields.append(fields)
         if not self.snapshot_results:
             return {}
         item = self.snapshot_results.pop(0)
         if isinstance(item, Exception):
             raise item
         return item
+
+    def snapshot_one(self, code):
+        self.single_calls.append(code)
+        return self.single_snapshots[code]
 
     def his_dats(self, code, end_d, count, period="1d"):
         self.his_calls.append({"code": code, "end": end_d, "count": count, "period": period})
@@ -135,6 +145,21 @@ def test_materialize_lib_marker_skips_recopy(tmp_path, monkeypatch):
     tc.materialize_lib("TDX-KEY-B", lib_root, source=src)  # 换 Key → 重物化
     assert copies
     assert "token=TDX-KEY-B" in (lib_root / "user.ini").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows uses filesystem access control lists")
+def test_materialize_lib_makes_existing_token_files_private(tmp_path):
+    source = _make_source_lib(tmp_path)
+    library = tmp_path / "tdxquant_lib"
+    tc.materialize_lib("TDX-fixture", library, source=source)
+    library.chmod(0o755)
+    files = [library / "TdxAiData.ini", library / "user.ini"]
+    for item in files:
+        item.chmod(0o644)
+
+    tc.materialize_lib("TDX-fixture", library, source=source)
+    assert stat.S_IMODE(library.stat().st_mode) == 0o700
+    assert all(stat.S_IMODE(item.stat().st_mode) == 0o600 for item in files)
 
 
 def test_write_token_ini_adds_missing_section(tmp_path):
@@ -634,6 +659,29 @@ def test_depth_batch_maps_five_levels(monkeypatch):
     assert entry["ask_volumes"] == [1, 3]
     expect = datetime(2026, 10, 11, 15, 30, 17, tzinfo=_BEIJING)
     assert entry["timestamp"] == int(expect.timestamp() * 1000)
+    assert fake.snapshot_fields == [("Buyp", "Buyv", "Sellp", "Sellv", "RefreshTime")]
+
+
+def test_depth_probe_and_single_symbol_read_use_the_vendor_single_snapshot(monkeypatch):
+    monkeypatch.setattr(tp, "datetime", _FixedDT)
+    symbol = "000001.SZ"
+    fake = _FakeClient()
+    fake.single_snapshots[symbol] = _snap_row()
+    fake.snapshot_results = [tc.TdxQuantError("batch snapshot unavailable")]
+    provider = _provider(fake)
+
+    receipt = provider.test_dataset("depth5", [symbol])
+    assert receipt["rows"] == 1
+    assert receipt["preview"][0] == {"symbol": symbol, **provider.get_depth_batch([symbol])[symbol]}
+    assert fake.single_calls == [symbol, symbol] and fake.snapshot_calls == []
+
+
+def test_client_single_snapshot_preserves_full_depth_fields(monkeypatch):
+    client = _client_with_raw(monkeypatch, [], [])
+    document = _snap_row()
+    native = SimpleNamespace(get_real_dats=lambda code: {"Value": document} if code == "000001.SZ" else None)
+    client._native_cls = SimpleNamespace(get_instance=lambda: native)
+    assert client.snapshot_one("000001.SZ") == document
 
 
 # ---------------------------------------------------------------- availability / 能力
@@ -870,7 +918,7 @@ def test_get_intraday_latest_universe_default():
 
 
 def test_test_dataset_minute(monkeypatch):
-    # 试拉窗口 [now-3d, now] 依赖真实时钟, 冻结到 _FixedDT 保证任意时区/时刻可复现
+    # 固定试拉截止时间，避免测试依赖真实交易时间。
     monkeypatch.setattr(tp, "datetime", _FixedDT)
     fake = _FakeClient()
     fake.his = {"600519.SH": _minute_raw([
@@ -879,6 +927,32 @@ def test_test_dataset_minute(monkeypatch):
     out = _provider(fake).test_dataset("minute", ["600519.SH"])
     assert out["rows"] == 1
     assert "datetime" in out["columns"]
+    assert fake.his_calls[0]["count"] == 12
+
+
+def test_current_session_repair_requests_only_completed_beijing_minutes(monkeypatch):
+    class MarketDay(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            current = datetime(2026, 10, 9, 13, 30, 17, tzinfo=_BEIJING)
+            return current.astimezone(tz) if tz else current.replace(tzinfo=None)
+
+    monkeypatch.setattr(tp, "datetime", MarketDay)
+    fake = _FakeClient()
+    fake.his_default = _minute_raw([("20261009", 133000, 10, 10, 10, 10, 100, 1)])
+    receipt = _provider(fake).test_dataset("full_minute", ["000001.SZ"])
+    assert receipt["rows"] == 1
+    assert fake.his_calls[0]["count"] == 150
+
+
+def test_same_day_minute_query_uses_trading_minutes_across_the_lunch_break():
+    fake = _FakeClient()
+    fake.his_default = _minute_raw([("20261009", 113000, 10, 10, 10, 10, 100, 1)])
+    rows = _provider(fake).get_minute(
+        ["000001.SZ"], datetime(2026, 10, 9, 11, 29), datetime(2026, 10, 9, 13, 3),
+    )
+    assert rows.height == 1
+    assert fake.his_calls[0]["count"] == 5
 
 
 # ---------------------------------------------------------------- provider: 试拉
