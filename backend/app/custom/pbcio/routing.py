@@ -9,10 +9,12 @@ from .store import now_iso, read_json, write_json
 
 
 def preview(service, *, dataset: str, source: str, symbol: str = "", scope: str = "symbol") -> dict:
+    from app.data_providers.pbcio import configured_datasets
+
     specs = {item["name"]: item for item in service.source_specs()}
     if dataset not in specs.get(source, {}).get("datasets", []):
         raise ValueError("该来源不支持所选数据集")
-    if dataset in {"catalog", "issuer_reference", "fund_classifications", "futures_contracts"}:
+    if dataset in {"catalog", "issuer_reference", "fund_classifications", "futures_contracts", "capabilities"}:
         raise ValueError("目录按发布者维护，请在来源配置管理；不通过行情读取路由切换")
     if scope not in {"symbol", "us_stocks"} or (scope == "us_stocks" and dataset != "daily"):
         raise ValueError("读取范围无效")
@@ -23,6 +25,8 @@ def preview(service, *, dataset: str, source: str, symbol: str = "", scope: str 
     providers = service.store.manifest()["datasets"].get(dataset, {})
     entries = providers.get(source, {})
     saved = config["sources"].get(source, {})
+    if dataset not in configured_datasets(source, saved.get("config", {})):
+        raise ValueError("该来源的当前连接方式不支持所选数据")
     health = read_json(service.store.root / "source_health" / f"{source}.json", {}).get(dataset, {})
     warnings = []
     semantic_block = False

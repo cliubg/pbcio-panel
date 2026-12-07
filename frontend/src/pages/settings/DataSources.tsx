@@ -513,6 +513,10 @@ export function PluginKeyConfig({ plugin }: { plugin: PluginDataSourceItem }) {
         </button>
       </form>
 
+      {save.data?.ok && save.data.validation_message && save.data.validation_message !== 'ok' && (
+        <p role="status" className="mt-3 text-xs text-secondary">{save.data.validation_message}</p>
+      )}
+
       {/* 无效 Key —— 先探后存: 探测失败时不存储 */}
       {save.data && !save.data.ok && (
         <div className="mt-3 text-xs text-danger flex items-center gap-1.5">
@@ -624,11 +628,13 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
     if (target) setSelected(target)
   }, [requestedSource, sources.data]) // source lists refresh after saved settings
 
-  const selectSource = (name: string) => {
+  const selectSource = (name: string, routing = false) => {
     setSelected(name)
     const next = new URLSearchParams(searchParams)
     next.set('source', name)
-    next.delete('source_view')
+    if (routing) next.set('source_view', 'routing')
+    else next.delete('source_view')
+    next.delete('use_source')
     setSearchParams(next, { replace: true })
     detailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
   }
@@ -864,7 +870,12 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                         : ''}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
-                    {managed ? <button type="button" onClick={event => { event.stopPropagation(); selectSource(item.name) }} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20">配置</button> : pluginUnavailable ? (
+                    {managed ? <>
+                      <button type="button" onClick={event => { event.stopPropagation(); selectSource(item.name) }} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20">配置</button>
+                      <button type="button" aria-label={`套用 ${item.display_name}`} disabled={!managed.enabled}
+                        onClick={event => { event.stopPropagation(); selectSource(item.name, true) }}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-40">套用</button>
+                    </> : pluginUnavailable ? (
                       // 安装/卸载按钮只对"纯依赖型"插件(runtime≠none 且无 api_key_env)显示;
                       // 带 Key 配置的插件不可用时, 卡片本身可点击进详情配 Key(如 TdxQuant 依赖已内置)。
                       plugin?.origin !== 'external' && plugin?.runtime !== 'none' && !plugin?.api_key_env && (

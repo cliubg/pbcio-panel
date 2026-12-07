@@ -43,6 +43,7 @@ import pyarrow.parquet as pq
 from app.data_providers.base import ProviderRequestError
 from app.data_providers.normalizer import DAILY_COLS, normalize_daily
 from app.indicators.pipeline import filter_halt_days
+from app.market_time import cn_today
 from app.plugins.fuyao import client as fuyao_client
 from app.plugins.fuyao.client import (
     HISTORICAL_BATCH_LIMIT,
@@ -100,12 +101,26 @@ def availability() -> tuple[bool, str]:
 
 
 def probe_api_key(api_key: str) -> tuple[bool, str]:
-    """用候选 Key 实探一次快照接口(先探后存, 对齐 /tickflow-key 语义)。不落盘。"""
+    """测试现有接口权限。实时快照过期时允许用历史日线验证连接。"""
     client = None
     try:
         client = fuyao_client.FuyaoClient(api_key=api_key, timeout=10.0)
-        client.snapshot_page(limit=1)
-        return True, "ok"
+        try:
+            quotes, _ = client.snapshot_page(limit=1)
+        except FuyaoError as error:
+            if str(error.code) != "5003":
+                raise
+            today = cn_today()
+            try:
+                history = client.historical_kline(
+                    "000001.SZ", _ms_of_date(today - timedelta(days=7)), _ms_of_date(today), checked=True,
+                )
+            except FuyaoError:
+                return False, "实时快照已过期，历史日线连接也未通过。"
+            if history:
+                return True, "历史日线连接已验证。实时快照等待来源更新。"
+            return False, "实时快照已过期，历史接口暂无验证数据。"
+        return (True, "ok") if quotes else (False, "实时快照接口暂无验证数据。")
     except FuyaoError as e:
         return False, f"Key 无效或网络失败: {e}"
     finally:

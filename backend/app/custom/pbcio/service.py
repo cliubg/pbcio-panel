@@ -116,6 +116,8 @@ class ResearchService:
         return provider_specs()
 
     def sources(self) -> dict:
+        from app.data_providers.pbcio import configured_datasets
+
         config = self.config()
         coverage = self.store.coverage()
         issues = read_json(self.store.root / "source_issues.json", [])
@@ -126,10 +128,16 @@ class ResearchService:
             saved = config["sources"].get(name, {})
             values = saved.get("config", {})
             redacted, storage = credential_view(spec, saved, stored)
+            connection = read_json(self.store.root / "connection_tests" / f"{name}.json", None)
+            if name == "ifind" and connection:
+                mode = "http" if values.get("http_api") is True else "mcp"
+                if connection.get("transport", "mcp") != mode:
+                    connection = None
             items.append({
-                **spec, "enabled": saved.get("enabled", False), "config": redacted,
+                **spec, "datasets": list(configured_datasets(name, values)),
+                "enabled": saved.get("enabled", False), "config": redacted,
                 "credential_storage": storage,
-                "connection_test": read_json(self.store.root / "connection_tests" / f"{name}.json", None),
+                "connection_test": connection,
                 "configured": bool(values) or not any(f.get("required") for f in spec.get("config_fields", [])),
                 "coverage": [row for row in coverage if row["source"] == name],
                 "health": read_json(self.store.root / "source_health" / f"{name}.json", {}),
@@ -168,24 +176,30 @@ class ResearchService:
             write_json(self.config_path, config, private=True)
         return {"routes": routes}
 
-    def configure_source(self, name: str, values: dict, enabled: bool) -> dict:
+    def configure_source(self, name: str, values: dict, enabled: bool | None) -> dict:
+        from app.data_providers.pbcio import configured_datasets
+
         specs = {spec["name"]: spec for spec in self.source_specs()}
         if name not in specs:
             raise ValueError("未注册的数据源")
         with self._lock:
             config = self.config()
-            saved, additions = prepare_credentials(specs[name], config["sources"].get(name, {}), values)
+            previous = config["sources"].get(name, {})
+            saved, additions = prepare_credentials(specs[name], previous, values) if values else (previous, {})
             if additions:
                 secrets_store.save(additions, data_dir=self.data_dir)
-            config["sources"][name] = {**saved, "enabled": enabled}
-            if not enabled:
-                for plan in config["schedules"]:
-                    request = plan.get("request", {})
-                    if request.get("source") == name and not request.get("params", {}).get("follow_routes"):
-                        plan["enabled"] = False
-                        plan["paused_with_source"] = True
+            active = bool(previous.get("enabled")) if enabled is None else enabled
+            config["sources"][name] = {**saved, "enabled": active}
+            supported = configured_datasets(name, saved.get("config", {}))
+            for plan in config["schedules"]:
+                request = plan.get("request", {})
+                if request.get("source") != name or request.get("params", {}).get("follow_routes"):
+                    continue
+                if not active or request.get("dataset") not in supported:
+                    plan["enabled"] = False
+                    plan["paused_with_source"] = True
             write_json(self.config_path, config, private=True)
-        return {"saved": True, "source": name}
+        return {"saved": True, "source": name, "enabled": active}
 
     def migrate_source_credentials(self, *, dry_run: bool = True) -> dict:
         with self._lock:
@@ -218,8 +232,10 @@ class ResearchService:
         if spec is None:
             raise ValueError('未注册的数据源')
         saved = self.config()['sources'].get(name, {})
-        request = probe_request(name)
+        request = probe_request(name, saved.get('config'))
         receipt = {'source': name, 'dataset': request['dataset'], 'checked_at': now_iso(), 'published': False}
+        if name == 'ifind':
+            receipt['transport'] = 'http' if request['dataset'] == 'daily' else 'mcp'
         try:
             connection = resolve_credentials(spec, saved, self.data_dir)
             config = {**connection, 'retries': 0}
@@ -241,6 +257,8 @@ class ResearchService:
         return receipt
 
     def set_schedules(self, schedules: list[dict]) -> dict:
+        from app.data_providers.pbcio import configured_datasets
+
         known = {spec["name"]: set(spec.get("datasets", [])) for spec in self.source_specs()}
         for schedule in schedules:
             request = schedule.get("request", {})
@@ -251,9 +269,18 @@ class ResearchService:
                 raise ValueError("研究数据更新间隔至少五分钟")
         with self._lock:
             config = self.config()
-            config["schedules"] = schedules
+            effective = []
+            for plan in schedules:
+                request = plan["request"]
+                saved = config["sources"].get(request["source"], {})
+                if (plan.get("enabled") and not request.get("params", {}).get("follow_routes")
+                        and (not saved.get("enabled")
+                             or request["dataset"] not in configured_datasets(request["source"], saved.get("config", {})))):
+                    plan = {**plan, "enabled": False, "paused_with_source": True}
+                effective.append(plan)
+            config["schedules"] = effective
             write_json(self.config_path, config, private=True)
-        return {"schedules": schedules}
+        return {"schedules": effective}
 
     def submit(self, source: str, dataset: str, params: dict, priority: int = 1) -> dict:
         saved = self.config()["sources"].get(source, {})
@@ -327,7 +354,9 @@ class ResearchService:
                     queued.append(self.jobs.submit({"source": provider, "dataset": request["dataset"], "params": batch}, priority=int(request.get("priority", 2))))
             return {"queued_jobs": len(queued), "child_job_ids": [job["id"] for job in queued], "source_counts": {key: len(value) for key, value in groups.items()}, "disabled_sources": disabled, "metadata": {"partial": bool(disabled)}}
         if not saved.get("enabled"):
-            raise ValueError("数据源已停用")
+            reason = "数据源已停用，本次未请求接口"
+            self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "error": reason})
+            return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0, "reason": reason}
         latest_days = params.pop("latest_business_days", None)
         if latest_days:
             scope = scope_watermark_key(source, request["dataset"], params)
@@ -455,7 +484,10 @@ class ResearchService:
             scope = {key: params[key] for key in ("market", "asset_type", "level", "industry_type") if key in params}
             if scope:
                 metadata["scope"] = scope
-        committed = self.store.publish(dataset, source, result.rows, metadata, entity_metadata=result.entity_metadata)
+        with self._lock:
+            if self.config()["sources"].get(source, {}) != saved:
+                raise SourceError(source, "configuration_changed", "来源配置在取数期间改变，本次未发布，保留上次有效数据")
+            committed = self.store.publish(dataset, source, result.rows, metadata, entity_metadata=result.entity_metadata)
         issues_path = self.store.root / "source_issues.json"
         with self.store._publish_guard():
             issues = read_json(issues_path, [])

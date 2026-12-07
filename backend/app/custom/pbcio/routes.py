@@ -61,7 +61,7 @@ def _service(request: Request):
 
 class SourceConfig(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
-    enabled: bool = False
+    enabled: bool | None = None
 
 
 class CredentialMigrationRequest(BaseModel):

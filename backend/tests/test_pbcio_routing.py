@@ -64,3 +64,34 @@ def test_rollback_refuses_to_overwrite_a_subsequent_choice(tmp_path):
     service.set_routes({'daily:US': 'yahoo', 'daily:AAPL.US': 'yahoo'})
     with pytest.raises(ValueError, match='再次变更'):
         rollback(service, saved['event']['id'])
+
+
+def test_stopping_a_source_holds_existing_quotes_and_stops_only_its_updates(tmp_path):
+    service = configured(tmp_path)
+    service.configure_source('sina', {'timeout': 7, 'api_key': 'fixture-source-key'}, True)
+    request = {'dataset': 'daily', 'symbol': 'AAPL.US', 'source': 'sina'}
+    selection = preview(service, **request)
+    assert selection['can_apply']
+    apply(service, **request, preview_token=selection['preview_token'], acknowledge_changes=True)
+    job = service.submit('sina', 'daily', {'symbol': 'AAPL.US'})['job']
+    original = service.config()['sources']['sina']
+    plan = service.config()['schedules'][0]
+    service.set_schedules([plan, {
+        'id': 'other-source', 'enabled': True, 'interval_minutes': 1440,
+        'request': {'source': 'yahoo', 'dataset': 'daily', 'params': {'symbol': 'AAPL.US'}},
+    }])
+    assert service.configure_source('sina', {}, False)['enabled'] is False
+    saved = service.config()
+    assert saved['sources']['sina']['credential_refs'] == original['credential_refs']
+    assert saved['sources']['sina']['config'] == original['config']
+    assert [item['enabled'] for item in saved['schedules']] == [False, True]
+    assert service.observations('daily', 'AAPL.US')['rows'][-1]['close'] == 120
+    assert not preview(service, **request)['can_apply']
+    result = service.jobs.run_one(job['id'])
+    assert result['status'] == 'skipped' and result['result']['rows_received'] == 0
+    assert '停用' in result['result']['reason']
+    stale = service.set_schedules([plan, saved['schedules'][1]])
+    assert [item['enabled'] for item in stale['schedules']] == [False, True]
+    assert not service.configure_source('sina', {'timeout': 8}, None)['enabled']
+    assert service.configure_source('sina', {}, True)['enabled']
+    assert [item['enabled'] for item in service.config()['schedules']] == [False, True]

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api, type ExtDataConfig } from '@/lib/api'
@@ -24,8 +24,12 @@ it('shows original and contributed sources as the same cards and opens details w
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
+  function SourceRoute() {
+    const [params] = useSearchParams()
+    return <output id="source-route">{params.get('source_view')} {params.get('source')}</output>
+  }
   try {
-    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider></MemoryRouter>))
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SettingsDataSourcesPanel /><SourceRoute /></QueryClientProvider></MemoryRouter>))
     await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
     expect(host.textContent).toContain('TickFlow')
     expect(host.textContent).toContain('Tushare')
@@ -37,6 +41,8 @@ it('shows original and contributed sources as the same cards and opens details w
     await act(async () => source.click())
     await act(async () => new Promise(resolve => setTimeout(resolve, 180)))
     expect(host.textContent).toContain('连接设置：Tushare')
+    await act(async () => source.querySelector<HTMLButtonElement>('[aria-label="套用 Tushare"]')!.click())
+    expect(host.querySelector('#source-route')?.textContent).toBe('routing pbcio.research:tushare')
   } finally {
     await act(async () => root.unmount())
     client.clear(); host.remove()

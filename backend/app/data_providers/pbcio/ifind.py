@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import FetchResult, ResearchProvider, SourceError, iso_date, numeric, resolve_secret
+from .ifind_http import IfindHttpProvider
 
 _SERVERS = {
     "index": "hexin-ifind-ds-index-mcp", "bond": "hexin-ifind-ds-bond-mcp",
@@ -244,6 +245,8 @@ class IfindProvider(ResearchProvider):
         return result
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
+        if self.config.get("http_api") is True:
+            return IfindHttpProvider(self.config, client=self._client).fetch(dataset, params)
         params = dict(params or {})
         if dataset not in self.datasets:
             raise SourceError(self.name, "unsupported", "iFinD 数据集未注册")

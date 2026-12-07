@@ -811,6 +811,7 @@ def save_plugin_key(req: PluginKeyIn) -> dict:
         "api_key_masked": secrets_store.mask(key),
         "plugin_available": bool(status and status.get("available")),
         "plugin": status,
+        "validation_message": message.replace(key, "[凭据已遮盖]") if isinstance(message, str) else "",
     }
 
 

@@ -2371,6 +2371,7 @@ export interface PluginKeyResult {
   api_key_masked?: string
   plugin_available?: boolean
   plugin?: PluginDataSourceItem | null
+  validation_message?: string
 }
 
 export interface DatasetConfig {
@@ -2889,8 +2890,8 @@ export const api = {
   pbcioSources: () => request<{
     sources: import('./pbcioTypes').ResearchSource[]; routes: Record<string, string>; schedules: Record<string, unknown>[]; generation: number; plan_coverage?: Record<string, { scope: string; last_date: string | null; updated_at?: string | null }>
   }>('/api/custom/pbcio/sources'),
-  pbcioSaveSource: (name: string, config: Record<string, unknown>, enabled: boolean) =>
-    request('/api/custom/pbcio/sources/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ config, enabled }) }),
+  pbcioSaveSource: (name: string, config: Record<string, unknown>, enabled?: boolean) =>
+    request<{ enabled?: boolean; saved?: boolean }>('/api/custom/pbcio/sources/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ config, enabled }) }),
   pbcioTestSource: (name: string) => request<import('./pbcioTypes').ResearchRow>('/api/custom/pbcio/sources/' + encodeURIComponent(name) + '/test', { method: 'POST' }),
   pbcioMigrateCredentials: (dryRun = true) =>
     request<{ dry_run: boolean; migrated_fields: number; backup_id: string | null; sources: { source: string; fields: string[] }[] }>(

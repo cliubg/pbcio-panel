@@ -145,6 +145,24 @@ def test_write_token_ini_adds_missing_section(tmp_path):
     assert "token=K1" in text and "[Other]" in text and "foo=1" in text
 
 
+def test_native_session_reloads_only_when_credential_changes(monkeypatch, tmp_path):
+    from threading import Lock
+
+    stopped = []
+    library = tmp_path / "test.dylib"
+    native = SimpleNamespace(_is_started=False, _start_lock=Lock(),
+                             _dll=SimpleNamespace(stop=lambda: stopped.append(True)))
+    shim = SimpleNamespace(get_instance=lambda: native)
+    monkeypatch.setattr(tc, "_ACTIVE_SESSION", None)
+    monkeypatch.setenv(tc.LIB_ENV, str(library))
+    first = tc._bind_native_session(shim, library, "TDX-fixture-1")
+    native._is_started = True
+    assert tc._bind_native_session(shim, library, "TDX-fixture-1") == first
+    assert stopped == [] and native._is_started
+    second = tc._bind_native_session(shim, library, "TDX-fixture-2")
+    assert second != first and stopped == [True] and not native._is_started
+
+
 # ---------------------------------------------------------------- client: 重试语义
 def _client_with_raw(monkeypatch, returns: list[object], sleep_log: list[float]):
     c = object.__new__(tc.TdxQuantClient)

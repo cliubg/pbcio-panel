@@ -8,10 +8,13 @@ DLL 与运行时 ini 随 wheel 分发。两个实测约束决定本模块的形�
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
+import threading
 import time
+from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path
 
@@ -44,6 +47,29 @@ _RETRIES = 3
 _NONE_RETRIES = 2  # 空返回(可能是永久性坏代码)只补试一次
 _RETRY_SLEEP_S = 0.6
 _UNIVERSE_TTL_S = 12 * 3600.0
+_SESSION_LOCK = threading.RLock()
+_ACTIVE_SESSION: str | None = None
+
+
+def _bind_native_session(native_cls, library_path: Path, api_key: str) -> str:
+    """Reload the process-wide SDK session after a verified credential change."""
+    global _ACTIVE_SESSION
+    identity = hashlib.sha256(f"{library_path.resolve()}\0{api_key}".encode()).hexdigest()
+    with _SESSION_LOCK:
+        os.environ[LIB_ENV] = str(library_path)
+        native = native_cls.get_instance()
+        if identity != _ACTIVE_SESSION:
+            lifecycle_lock = getattr(native, "_start_lock", None)
+            with lifecycle_lock if lifecycle_lock is not None else nullcontext():
+                if getattr(native, "_is_started", False):
+                    library = getattr(native, "_dll", None)
+                    if library is None or not hasattr(library, "stop"):
+                        raise TdxQuantError("通达信原生会话无法重新加载，请重启本地后台")
+                    library.stop()
+                    native._is_started = False
+                native._dll_path = str(library_path)
+            _ACTIVE_SESSION = identity
+    return identity
 
 
 class TdxQuantClient:
@@ -54,13 +80,15 @@ class TdxQuantClient:
 
         self.api_key = api_key
         self._lib_root = lib_root or (settings.data_dir / "user_data" / "tdxquant_lib")
-        dll = materialize_lib(api_key, self._lib_root)
-        os.environ[LIB_ENV] = str(dll)
-        from tdxaidata import tqs
-        from tdxaidata.tdxaidata import _NativeTdxAiData
+        with _SESSION_LOCK:
+            dll = materialize_lib(api_key, self._lib_root)
+            os.environ[LIB_ENV] = str(dll)
+            from tdxaidata import tqs
+            from tdxaidata.tdxaidata import _NativeTdxAiData
 
-        self._tqs = tqs
-        self._native_cls = _NativeTdxAiData
+            self._tqs = tqs
+            self._native_cls = _NativeTdxAiData
+            self._session_identity = _bind_native_session(self._native_cls, dll, api_key)
         self._universe: list[str] = []
         self._universe_at = 0.0
         self._warmup()
@@ -72,11 +100,14 @@ class TdxQuantClient:
         """
         for _ in range(attempts):
             try:
-                rows = self._tqs.get_market_snapshot_batch(
-                    stock_list=["600519.SH"], field_list=["Now"]
-                )
+                with _SESSION_LOCK:
+                    raw = self._native_cls.get_instance().get_market_snapshot_batch("600519.SH", "Now")
+                _raise_response_error(raw, self.api_key)
+                rows = self._tqs._clean(raw)
                 if isinstance(rows, dict) and rows:
                     return
+            except TdxQuantAuthError:
+                return
             except Exception:  # noqa: BLE001 — 就绪探测, 任何异常都重试
                 pass
             time.sleep(1.2)
@@ -95,7 +126,11 @@ class TdxQuantClient:
         last: Exception = TdxQuantError(f"{method} 未知失败")
         for attempt in range(_RETRIES):
             try:
-                raw = getattr(self._native_cls.get_instance(), method)(*args)
+                with _SESSION_LOCK:
+                    identity = getattr(self, "_session_identity", _ACTIVE_SESSION)
+                    if identity != _ACTIVE_SESSION:
+                        raise TdxQuantAuthError("通达信来源配置已更新，请重新发起查询")
+                    raw = getattr(self._native_cls.get_instance(), method)(*args)
                 _raise_response_error(raw, getattr(self, "api_key", ""))
                 out = self._tqs._clean(raw)
                 if out is not None:
@@ -121,7 +156,8 @@ class TdxQuantClient:
             out: list[str] = []
             try:
                 for market in _MARKETS:
-                    lst = self._tqs.get_stock_list(market=market, list_type=0)
+                    with _SESSION_LOCK:
+                        lst = self._tqs.get_stock_list(market=market, list_type=0)
                     out.extend(code for code in (lst or []) if isinstance(code, str) and code)
             except Exception as exc:  # noqa: BLE001 — SDK 内部异常类型不可枚举
                 last = TdxQuantError(f"get_stock_list: {exc}")
@@ -141,6 +177,13 @@ class TdxQuantClient:
         """
         if not codes:
             return {}
+        native = self._native_cls.get_instance()
+        if hasattr(native, "get_market_snapshot_batch") and hasattr(self._tqs, "_batch_records"):
+            payload = self._raw("get_market_snapshot_batch", ",".join(codes), ",".join(SNAPSHOT_FIELDS))
+            rows = self._tqs._batch_records(payload, codes)
+            if rows:
+                return rows
+            raise TdxQuantError(f"snapshot_batch({len(codes)} 只): 空返回")
         last: TdxQuantError = TdxQuantError(f"snapshot_batch({len(codes)} 只): 未知失败")
         for _attempt in range(_RETRIES):
             try:

@@ -15,6 +15,65 @@ vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssist
 
 afterEach(() => vi.restoreAllMocks())
 
+it('keeps both iFinD access methods in the same card and only shows fields for the selected method', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:ifind', source_name: 'ifind', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '同花顺 iFinD', datasets: ['daily', 'fund_nav'], config: {}, enabled: true, configured: true,
+    config_fields: [
+      { name: 'http_api', label: '使用 HTTP 数据接口', default: false },
+      { name: 'refresh_token', label: 'HTTP Refresh Token', secret: true },
+      { name: 'mcp_config_path', label: 'MCP 配置文件' },
+    ],
+  }
+  const save = vi.spyOn(api, 'pbcioSaveSource').mockResolvedValue({ enabled: true })
+  const client = new QueryClient()
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    expect(host.querySelector('[aria-label="MCP 配置文件"]')).toBeTruthy()
+    expect(host.querySelector('[aria-label="HTTP Refresh Token"]')).toBeNull()
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="使用 HTTP 数据接口"]')!.click())
+    expect(host.querySelector('[aria-label="MCP 配置文件"]')).toBeNull()
+    expect(host.querySelector<HTMLInputElement>('[aria-label="HTTP Refresh Token"]')?.type).toBe('password')
+    expect(host.textContent).toContain('保存后会暂停这张卡片上需要 MCP 的更新计划')
+    const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '保存配置')!
+    await act(async () => submit.click())
+    expect(save).toHaveBeenCalledWith('ifind', expect.objectContaining({ http_api: true }))
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
+
+it('stops a source directly from its detail and blocks synchronization without saving unsaved fields', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:wind', source_name: 'wind', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '万得 Wind API', datasets: ['daily'], config: {}, enabled: true, configured: true,
+    config_fields: [{ name: 'api_key', label: 'Wind API Key', secret: true }],
+    update_plans: [{ id: 'daily', enabled: true, request: { dataset: 'daily', source: 'wind', params: { symbol: '000300.SH' } } }],
+  }
+  const save = vi.spyOn(api, 'pbcioSaveSource').mockResolvedValue({ enabled: false })
+  const client = new QueryClient()
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent === label)!
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    await act(async () => button('停用').click())
+    await vi.waitFor(() => expect(button('立即同步').disabled).toBe(true))
+    expect(save).toHaveBeenCalledExactlyOnceWith('wind', {}, false)
+    expect(button('套用').disabled).toBe(true)
+    expect(host.textContent).toContain('已停用')
+    expect(button('启用')).toBeTruthy()
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
+
 it('defaults to named oil series and submits the selected series without typing a code', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const source: ManagedDataSourceItem = {
@@ -170,7 +229,7 @@ it('configures, tests and synchronizes a selected source without exposing JSON i
     expect(host.textContent).not.toContain('在用 A 股行情能力')
     expect(host.querySelector('[aria-label="同步内容"]')?.textContent).toContain('场外基金净值更新')
     await click('保存配置')
-    expect(save).toHaveBeenCalledExactlyOnceWith('tushare', { token: '********', timeout: 20 }, true)
+    expect(save).toHaveBeenCalledExactlyOnceWith('tushare', { token: '********', timeout: 20 })
     await click('测试连接')
     expect(test).toHaveBeenCalledExactlyOnceWith('tushare')
     expect(host.textContent).toContain('测试通过')

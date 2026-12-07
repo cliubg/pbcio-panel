@@ -403,6 +403,17 @@ def test_probe_api_key_invalid_key(monkeypatch):
     assert ok is False and "无效" in reason
 
 
+def test_probe_api_key_checks_history_when_realtime_snapshot_has_expired(monkeypatch):
+    class ExpiredSnapshot(_FakeClient):
+        def historical_kline(self, symbol, start_ms, end_ms, *, checked):
+            assert symbol == "000001.SZ" and start_ms < end_ms and checked
+            return [_row()]
+
+    _patch_client_cls(monkeypatch, ExpiredSnapshot([[]], 0, error=fc.FuyaoError("快照已过期", code=5003)))
+    ok, reason = fp.probe_api_key("sk-candidate")
+    assert ok and "历史日线" in reason and "实时快照" in reason
+
+
 def test_loader_probe_plugin_key_dispatch(monkeypatch):
     import app.plugins.fuyao.provider as provider_mod
     from app.data_providers.custom import loader

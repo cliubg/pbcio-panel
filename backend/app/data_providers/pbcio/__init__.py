@@ -18,6 +18,7 @@ from .eastmoney import EastmoneyProvider
 from .eia import EiaSpotProvider
 from .hsi import HsiProvider
 from .ifind import IfindProvider
+from .ifind_http import IfindHttpProvider
 from .macro import (
     TREASURY_CURVE_SYMBOL,
     ChinabondProvider,
@@ -39,7 +40,7 @@ __all__ = [
 ]
 
 
-def probe_request(name: str) -> dict[str, Any]:
+def probe_request(name: str, config: dict | None = None) -> dict[str, Any]:
     from datetime import date, timedelta
 
     window = {'start_date': (date.today() - timedelta(days=14)).isoformat(), 'end_date': date.today().isoformat()}
@@ -67,6 +68,8 @@ def probe_request(name: str) -> dict[str, Any]:
     if name not in definitions:
         raise SourceError(name, 'unknown_source', '未知数据源')
     dataset, params = definitions[name]
+    if name == 'ifind' and (config or {}).get('http_api') is True:
+        dataset, params = 'daily', {'symbol': '600000.SH', **window}
     return {'source': name, 'dataset': dataset, 'params': params}
 
 _PROVIDERS: dict[str, type[ResearchProvider]] = {
@@ -94,6 +97,12 @@ def create_provider(
     if provider is None:
         raise SourceError(name, "unknown_source", "未知研究数据源")
     return provider(config, client=client)
+
+
+def configured_datasets(name: str, config: dict) -> tuple[str, ...]:
+    if name == "ifind" and config.get("http_api") is True:
+        return IfindHttpProvider.datasets
+    return _PROVIDERS[name].datasets
 
 
 def _field(
@@ -214,8 +223,11 @@ def provider_specs() -> list[dict[str, Any]]:
             [],
         ),
         "ifind": (
-            "同花顺 iFinD MCP", "引用已有远程 MCP 授权，只读查询并核验证券、历史日期和单位",
+            "同花顺 iFinD", "使用已有 HTTP API 权益或远程 MCP 配置，只读查询并核验日期与证券身份",
             [
+                _field("http_api", "使用 HTTP 数据接口", default=False),
+                _field("refresh_token", "HTTP Refresh Token", secret=True),
+                _field("refresh_token_env", "HTTP 凭据环境变量"),
                 _field("mcp_config_path", "已有私有 MCP 配置文件路径"),
                 _field("server", "连接检查服务名", default="hexin-ifind-ds-index-mcp"),
                 _field("server_mapping", "数据领域与已授权服务名", default={}),
