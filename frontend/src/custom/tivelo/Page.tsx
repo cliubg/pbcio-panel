@@ -417,28 +417,38 @@ export function JobDetail({
                 <p className="text-secondary">策略回测需要同一范围的原始日K和完整复权因子。可按下方覆盖信息补齐数据，再生成快照。</p>
               )}
               <ul aria-label="快照数据覆盖" className="divide-y divide-border">
-                {snapshot.data.datasets.map((dataset) => (
-                  <li key={dataset.version_id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
-                    <span className="min-w-0 break-words font-medium sm:w-24" title={dataset.dataset_id}>
-                      {dataset.dataset_id === 'daily-raw' ? '原始日K' : dataset.dataset_id === 'factors' ? '复权因子' : dataset.dataset_id}
-                    </span>
-                    <p className="order-last w-full min-w-0 break-words text-xs text-secondary tabular-nums sm:order-none sm:w-auto sm:flex-1">
-                      <span title={dataset.source_ids.join('、')}>
-                        {dataset.source_ids.map(source => source === 'local_archive' ? '本地行情' : source).join('、')}
+                {snapshot.data.datasets.map((dataset) => {
+                  const localFactors = local && dataset.dataset_id === 'factors'
+                  const olderFactors = localFactors && dataset.scope?.coverage_basis !== 'confirmed_event_windows'
+                  const providerNames = localFactors && Array.isArray(dataset.scope?.providers)
+                    ? dataset.scope.providers.map(source => source === 'fuyao' ? '扶摇' : source).join('、')
+                    : ''
+                  const verified = dataset.coverage.status === 'complete' && !olderFactors
+                  return (
+                    <li key={dataset.version_id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
+                      <span className="min-w-0 break-words font-medium sm:w-24" title={dataset.dataset_id}>
+                        {dataset.dataset_id === 'daily-raw' ? '原始日K' : dataset.dataset_id === 'factors' ? '复权因子' : dataset.dataset_id}
                       </span>
-                      {' · '}{dataset.coverage.row_count} 行
-                      {' · '}{({ latest_reconstruction: '按采集时点重建', historical_versions: '保留历史版本', unknown: '历史可见性未知' })[dataset.knowledge_basis]}
-                    </p>
-                    <span className={cn('ml-auto text-right text-xs tabular-nums', dataset.coverage.status === 'complete' ? 'text-secondary' : 'text-red-700 dark:text-red-300')}>
-                      {({ complete: '覆盖完整', partial: '覆盖不完整', empty: '无行情', error: '采集失败' })[dataset.coverage.status]}
-                      {' · '}{dataset.coverage.completed_units}/{dataset.coverage.requested_units}
-                      {local ? (dataset.dataset_id === 'factors' ? ' 只股票' : ' 条本地日线') : ' 个覆盖单位'}
-                    </span>
-                    {dataset.coverage.issues?.[0] && <p className="order-last w-full break-words text-xs text-secondary">
-                      {dataset.coverage.issues[0].instrument_id && `${dataset.coverage.issues[0].instrument_id} · `}{dataset.coverage.issues[0].detail}
-                    </p>}
-                  </li>
-                ))}
+                      <p className="order-last w-full min-w-0 break-words text-xs text-secondary tabular-nums sm:order-none sm:w-auto sm:flex-1">
+                        <span title={dataset.source_ids.join('、')}>
+                          {providerNames || dataset.source_ids.map(source => source === 'local_archive' ? '本地行情' : source).join('、')}
+                        </span>
+                        {' · '}{dataset.coverage.row_count} 行
+                        {' · '}{({ latest_reconstruction: '按采集时点重建', historical_versions: '保留历史版本', unknown: '历史可见性未知' })[dataset.knowledge_basis]}
+                      </p>
+                      <span className={cn('ml-auto text-right text-xs tabular-nums', verified ? 'text-secondary' : 'text-red-700 dark:text-red-300')}>
+                        {olderFactors ? '旧归档，区间待核' : (
+                          <>{({ complete: '覆盖完整', partial: '覆盖不完整', empty: localFactors ? '覆盖待核' : '无行情', error: '采集失败' })[dataset.coverage.status]}
+                            {' · '}{dataset.coverage.completed_units}/{dataset.coverage.requested_units}
+                            {local ? (localFactors ? ' 只股票' : ' 条本地日线') : ' 个覆盖单位'}</>
+                        )}
+                      </span>
+                      {dataset.coverage.issues?.[0] && <p className="order-last w-full break-words text-xs text-secondary">
+                        {dataset.coverage.issues[0].instrument_id && `${dataset.coverage.issues[0].instrument_id} · `}{dataset.coverage.issues[0].detail}
+                      </p>}
+                    </li>
+                  )
+                })}
               </ul>
               <details className="group text-xs text-secondary">
                 <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 hover:text-foreground focus-visible:outline focus-visible:outline-accent [&::-webkit-details-marker]:hidden">

@@ -107,7 +107,9 @@ def _snapshot_values(snapshot, selection, published_at):
         datasets.append({
             **_fields(dataset, ("dataset_id", "record_type", "version_id", "knowledge_basis", "price_basis")),
             "source_ids": dataset["source_ids"][:8],
-            "scope": _fields(dataset["scope"], ("start", "end", "market_id", "asset_class", "coverage_basis", "bar_convention_id")),
+            "scope": _fields(
+                dataset["scope"], ("start", "end", "market_id", "asset_class", "coverage_basis", "bar_convention_id", "providers"),
+            ),
             "coverage": {
                 **_fields(coverage, ("status", "requested_units", "completed_units", "row_count")),
                 "issues": [

@@ -90,7 +90,7 @@ def _factor_facts(inputs, instruments, start):
         yield _factor(instruments[symbol], start, baseline, inputs.observed_at, 1.0)
     for symbol, day, event in inputs.factor_events.iter_rows():
         # The cumulative series is normalised after any event on the baseline day.
-        if day > start:
+        if symbol in levels and day > start:
             levels[symbol] *= event
             yield _factor(instruments[symbol], day, baseline, inputs.observed_at, levels[symbol])
 
@@ -168,7 +168,7 @@ def write_local_daily_bundle(directory: Path, plan: LocalDailyPlan, inputs: Loca
         if counts.get(symbol, 0) < len(inputs.observed_day_partitions)
     ]
     unknown_factors = [
-        {"instrument_id": instrument, "detail": "所选日期之前和期间没有可用于确认本地覆盖的除权记录"}
+        {"instrument_id": instrument, "detail": "所选日期的除权数据覆盖未核实，请同步复权因子后重新生成快照"}
         for symbol, instrument in instruments.items() if symbol not in inputs.factor_covered_symbols
     ]
     datasets = [
@@ -178,7 +178,8 @@ def write_local_daily_bundle(directory: Path, plan: LocalDailyPlan, inputs: Loca
             _coverage(len(instruments) * len(inputs.observed_day_partitions), bars.height, partial), price_basis="raw",
         ),
         _dataset(
-            directory, "factors", factors, interval,
+            directory, "factors", factors,
+            {**interval, "coverage_basis": "confirmed_event_windows", "providers": list(inputs.factor_providers)},
             _coverage(len(instruments), len(inputs.factor_covered_symbols), unknown_factors), price_basis=None,
         ),
     ]
@@ -220,7 +221,11 @@ def read_local_daily_bundle(
                         pass
         start, end = date.fromisoformat(contents["start"]), date.fromisoformat(contents["end"])
         scope = None
-        if factors["coverage"]["status"] == "complete" and bars["coverage"]["status"] in {"complete", "partial"}:
+        verified_window = factors["scope"].get("coverage_basis") == "confirmed_event_windows"
+        if (
+            verified_window and factors["coverage"]["status"] == "complete"
+            and bars["coverage"]["status"] in {"complete", "partial"}
+        ):
             scope = DailySnapshotScope(
                 start, end, {identifier: symbol for symbol, identifier in contents["symbols"].items()},
                 _SOURCE, f"v1:{_SOURCE}:{start}", tuple(bars["artifacts"]), tuple(factors["artifacts"]),
@@ -228,6 +233,12 @@ def read_local_daily_bundle(
         cutoff = _aware(contents["observed_at"])
         if cutoff < _midnight(end + timedelta(days=1)):
             raise ValueError("快照观察时间早于区间定版")
+        if not verified_window:
+            # Present current verification status without changing the archived manifest or its identity.
+            factors["coverage"] = {
+                **factors["coverage"], "status": "empty", "completed_units": 0,
+                "issues": [{"detail": "旧快照缺少区间核验。同步复权因子后可重新生成。"}],
+            }
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
         raise JobError("ARTIFACT_CORRUPT", "本地日线快照清单或数据校验失败") from exc
     return LocalDailyBundle(snapshot_id, cutoff, scope, datasets)

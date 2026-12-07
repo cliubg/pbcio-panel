@@ -1,4 +1,4 @@
-import { useRef, useMemo, useEffect } from 'react'
+import { useRef, useMemo, useEffect, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { Loader2, CheckCircle2, XCircle } from 'lucide-react'
 import { formatDuration, formatLogTime } from '@/lib/format'
@@ -117,10 +117,20 @@ export function ActiveJobCard({ job }: { job: PipelineJob }) {
         const cell = (stage: string | null, v: string) =>
           stage && skipped.has(stage) ? '跳过' : v
         // 按结果里实际存在的字段渲染: 独立除权因子同步没有日K/分钟K字段, 不显示 "0 天"
-        const pills: { label: string; value: string }[] = []
+        const pills: { label: string; value: string; detail?: ReactNode }[] = []
         if (job.result.universe_size != null) pills.push({ label: '标的池', value: String(job.result.universe_size) })
         if (job.result.daily_days != null) pills.push({ label: '日 K', value: cell(null, `${job.result.daily_days} 天`) })
-        if (job.result.adj_factor_symbols != null) pills.push({ label: '除权因子', value: cell('sync_adj', `${job.result.adj_factor_symbols} 只`) })
+        if (job.result.adj_factor_symbols != null) pills.push({ label: '除权因子变更', value: cell('sync_adj', `${job.result.adj_factor_symbols} 只`) })
+        const coverage = job.result.adj_coverage
+        if (coverage) pills.push({
+          label: '除权区间核验',
+          value: coverage.through ? `${coverage.confirmed_symbols}/${coverage.requested_symbols} 只` : '待核实',
+          detail: coverage.start && coverage.through && <>
+            <time className="whitespace-nowrap" dateTime={coverage.start}>{coverage.start}</time>
+            <span>至</span>
+            <time className="whitespace-nowrap" dateTime={coverage.through}>{coverage.through}</time>
+          </>,
+        })
         if (job.result.enriched_days != null) pills.push({ label: 'enriched', value: cell(null, `${job.result.enriched_days} 行`) })
         if (job.result.remaining_gaps != null) pills.push({ label: '剩余缺口', value: `${job.result.remaining_gaps} 条` })
         if (job.result.minute_added != null) {

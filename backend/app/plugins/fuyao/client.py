@@ -225,13 +225,13 @@ class FuyaoClient(FuyaoHistoryClient):
         """
         return self._get(f"/api/dump/market-dumps/{dump_kind}/download-url", {})
 
-    def download_dump(self, dump_kind: str, dest: Path) -> Path:
+    def download_dump(self, dump_kind: str, dest: Path, *, presigned_url: str | None = None) -> Path:
         """下载 dump 到 dest(先写 .part 临时文件, 成功后原子改名)。失败抛 FuyaoError。
 
         预签名 URL 指向对象存储, 请求不得携带 X-api-key 头 → 用独立裸请求,
         不经过持有认证头的 self._http。
         """
-        url = str(self.dump_download_url(dump_kind).get("presigned_url") or "")
+        url = presigned_url if presigned_url is not None else str(self.dump_download_url(dump_kind).get("presigned_url") or "")
         if not url:
             raise FuyaoError(f"dump {dump_kind} 未返回预签名 URL")
         dest.parent.mkdir(parents=True, exist_ok=True)

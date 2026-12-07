@@ -328,9 +328,11 @@ def test_local_research_job_generates_a_replayable_snapshot_and_recovers_lost_ac
 
     from app.api import backtest, engine_job_records
     from app.config import settings
+    from app.data_providers.adjustment import AdjustmentWindow
     from app.services import heavy_job_limiter
     from app.services.engine_jobs.local_snapshot_manager import LocalDailySnapshotManager
     from app.services.engine_jobs.storage import JobStore
+    from app.services.kline_sync import _merge_adj_factor_store
     from app.tickflow.repository import DataStore, KlineRepository
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
@@ -351,8 +353,11 @@ def test_local_research_job_generates_a_replayable_snapshot_and_recovers_lost_ac
             "amount": [500_000.0] * 4,
         })
         repository.append_daily(bars)
-        pl.DataFrame({"symbol": ["600000.SH"], "trade_date": [days[1]], "ex_factor": [2.0]}).write_parquet(
-            tmp_path / "adj_factor" / "all.parquet",
+        factors = pl.DataFrame({"symbol": ["600000.SH"], "trade_date": [days[1]], "ex_factor": [2.0]})
+        universe = frozenset({"600000.SH"})
+        _merge_adj_factor_store(
+            tmp_path / "adj_factor" / "all.parquet", factors, provider="fixture",
+            window=AdjustmentWindow(days[0], days[-1], days[-1], universe, universe),
         )
         app = FastAPI()
         app.state.engine_job_archive = catalog

@@ -11,9 +11,11 @@ from app.api.engine_job_records import recovery_router
 from app.config import settings
 from app.custom.assistant.engine_research import get_engine_research
 from app.custom.assistant.tools import ToolContext
+from app.data_providers.adjustment import AdjustmentWindow
 from app.services import heavy_job_limiter
 from app.services.engine_jobs.local_snapshot_manager import LocalDailySnapshotManager
 from app.services.engine_jobs.storage import JobStore
+from app.services.kline_sync import _merge_adj_factor_store
 from app.tickflow.repository import DataStore, KlineRepository
 
 
@@ -49,10 +51,15 @@ def publish(repo, *days):
 
 def factors(repo):
     root = repo.store.data_dir / "adj_factor"
-    root.mkdir(exist_ok=True)
-    pl.DataFrame({
+    events = pl.DataFrame({
         "symbol": ["600000.SH"], "trade_date": [date(2025, 6, 30)], "ex_factor": [2.0],
-    }).write_parquet(root / "all.parquet")
+    })
+    start, end = date(2025, 6, 28), date(2025, 7, 3)
+    universe = frozenset({"600000.SH"})
+    _merge_adj_factor_store(
+        root / "all.parquet", events, provider="fixture",
+        window=AdjustmentWindow(start, end, end, universe, universe),
+    )
 
 
 def start(client, key="近期日K"):

@@ -10,6 +10,7 @@ import polars as pl
 
 from app.market_time import CN_TZ
 from app.polars_guard import guarded_collect
+from app.tickflow.adjustment_coverage import complete_adjustment_windows
 
 _PRICES = ("open", "high", "low", "close")
 _PRICE_SCHEMA = {"symbol": pl.String, "date": pl.Date, **dict.fromkeys(_PRICES, pl.Float64)}
@@ -28,6 +29,7 @@ class LocalDailySnapshotInputs:
     observed_day_partitions: tuple[date, ...]
     revision: str
     observed_at: datetime
+    factor_providers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -45,7 +47,9 @@ def _file_identity(path: Path) -> _InputFile:
     return _InputFile(path, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
 
 
-def _daily_partitions(table: Path, start: date, end: date) -> dict[date, tuple[_InputFile, ...]]:
+def _daily_partitions(
+    table: Path, start: date, end: date, *, required: bool = True,
+) -> dict[date, tuple[_InputFile, ...]]:
     if start > end:
         raise ValueError("开始日期不能晚于结束日期")
     if table.is_symlink():
@@ -59,9 +63,18 @@ def _daily_partitions(table: Path, start: date, end: date) -> dict[date, tuple[_
         members = tuple(_file_identity(path) for path in sorted(directory.glob("*.parquet")))
         if members:
             partitions[day] = members
-    if not partitions:
+    if required and not partitions:
         raise ValueError("回测区间没有本地原始日 K，请先同步行情")
     return partitions
+
+
+def archived_daily_symbols(table: Path, start: date, end: date) -> set[str]:
+    partitions = _daily_partitions(table, start, end, required=False)
+    files = [file.path for members in partitions.values() for file in members]
+    if not files:
+        return set()
+    rows = guarded_collect(pl.scan_parquet(files, glob=False).select(pl.col("symbol").drop_nulls().unique()))
+    return set(rows["symbol"])
 
 
 def _factor_archive(root: Path) -> _InputFile:
@@ -133,6 +146,7 @@ def read_local_daily_snapshot(
             .filter(pl.col("trade_date").is_null() | (pl.col("trade_date") <= end))
         )
         archived_events = guarded_collect(event_query)
+        covered = complete_adjustment_windows(factor_file.path, symbols, start, end)
         if revision != local_daily_snapshot_revision(table, start, end):
             raise LocalDailyRevisionError("生成快照时原始日 K 或除权因子已更新，请重新生成")
     except (OSError, pl.exceptions.PolarsError) as exc:
@@ -183,9 +197,6 @@ def read_local_daily_snapshot(
         ).height
     ):
         raise ValueError("本地复权因子有重复记录或无效比率，请先修复除权数据")
-    covered = archived_events.filter(
-        pl.col("trade_date").is_not_null()
-        & pl.col("ex_factor").is_finite()
-        & (pl.col("ex_factor") > 0)
-    )["symbol"]
-    return LocalDailySnapshotInputs(rows, events, frozenset(covered), tuple(partitions), revision, observed_at)
+    return LocalDailySnapshotInputs(
+        rows, events, frozenset(covered), tuple(partitions), revision, observed_at, tuple(sorted(set(covered.values()))),
+    )

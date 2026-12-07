@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { Loader2, CheckCircle2, Settings, Table2, Download } from 'lucide-react'
 import { formatNumber } from '@/lib/format'
@@ -23,11 +24,12 @@ export const CARD_META: Record<string, {
   regime:      { capKey: '',                        missingCapName: '' },
 }
 
-export function Pill({ label, value }: { label: string; value: number | string }) {
+export function Pill({ label, value, detail }: { label: string; value: number | string; detail?: ReactNode }) {
   return (
     <div className="rounded-btn bg-base/40 border border-border px-3 py-1.5">
       <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
       <div className="font-mono text-sm font-medium tabular-nums mt-0.5">{value}</div>
+      {detail && <div className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[11px] text-secondary">{detail}</div>}
     </div>
   )
 }

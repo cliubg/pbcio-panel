@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from types import SimpleNamespace
 
+import polars as pl
+
 from app.jobs import daily_pipeline
 from app.services import kline_sync
 
@@ -90,6 +92,17 @@ def test_window_clamped_to_local_daily_horizon(monkeypatch, tmp_path):
     daily_pipeline.run_adj_factor_sync(repo, _capset())
 
     assert sync["start_time"] == datetime(2016, 5, 10, 0, 0)
+
+
+def test_market_adjustment_sync_includes_stocks_written_since_the_instrument_catalogue(monkeypatch, tmp_path):
+    sync, _, _, _ = _patch_common(monkeypatch, tmp_path, provider="fuyao")
+    path = tmp_path / "kline_daily" / "date=2026-12-07" / "part.parquet"
+    path.parent.mkdir(parents=True)
+    pl.DataFrame({"symbol": ["600000.SH", "600519.SH"]}).write_parquet(path)
+
+    daily_pipeline.run_adj_factor_sync(_repo(tmp_path, earliest_daily=date(2025, 12, 7)), _capset(False))
+
+    assert set(sync["symbols"]) == {"600000.SH", "600519.SH", "000001.SZ"}
 
 
 def test_detail_backfill_does_not_recompute_enriched(monkeypatch, tmp_path):

@@ -863,7 +863,8 @@ def test_daily_dump_refreshes_cached_release_for_new_trading_days(monkeypatch, t
         def dump_download_url(self, dump_kind):
             return {"presigned_url": f"https://example.test/releases/{self.release}/daily.parquet"}
 
-        def download_dump(self, dump_kind, dest):
+        def download_dump(self, dump_kind, dest, *, presigned_url=None):
+            assert presigned_url.endswith(f"/releases/{self.release}/daily.parquet")
             self.downloads.append(self.release)
             last = date(2026, 10, 27) if self.release == "20261027" else date(2026, 10, 29)
             rows = [

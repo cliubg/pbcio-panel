@@ -35,15 +35,17 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from datetime import time as wall_time
 from pathlib import Path
 
 import polars as pl
 import pyarrow.parquet as pq
 from pbcio_host_core.frame import filter_halt_days
 
+from app.data_providers.adjustment import AdjustmentBatch, AdjustmentWindow
 from app.data_providers.base import ProviderRequestError
 from app.data_providers.normalizer import DAILY_COLS, normalize_daily
-from app.market_time import cn_today
+from app.market_time import CN_TZ, cn_now, cn_today
 from app.plugins.fuyao import client as fuyao_client
 from app.plugins.fuyao.client import (
     HISTORICAL_BATCH_LIMIT,
@@ -360,10 +362,11 @@ class FuyaoProvider:
             return memo
         client = self._get_client()
         info = client.dump_download_url(dump_kind)
-        release = _release_of(str(info.get("presigned_url") or ""))
+        url = str(info.get("presigned_url") or "")
+        release = _release_of(url)
         dest = _cache_dir() / f"{cache_prefix}__{release}.parquet"
         if not dest.exists():
-            client.download_dump(dump_kind, dest)
+            client.download_dump(dump_kind, dest, presigned_url=url)
             for old in dest.parent.glob(f"{cache_prefix}__*.parquet"):
                 if old.name != dest.name:
                     old.unlink(missing_ok=True)
@@ -758,6 +761,71 @@ class FuyaoProvider:
         return out
 
     # ---- adj_factor ----
+    def get_adj_factor_batch(
+        self,
+        symbols: list[str],
+        start_time: datetime | None,
+        end_time: datetime | None,
+        asset_type: str = "stock",
+        on_chunk_done: Callable[[int, int], None] | None = None,
+    ) -> AdjustmentBatch:
+        # The provider instance can outlive many market sessions. Refresh the export
+        # pointers for each synchronization and pin each download to that URL.
+        for kind in (_ADJ_DUMP_KIND, _DAILY10_DUMP_KIND):
+            self._dump_memo.pop(kind, None)
+            self._dump_path_memo.pop(kind, None)
+        try:
+            raw = self._ensure_dump(_ADJ_DUMP_KIND, "adj_factors")
+        except (FuyaoError, OSError, pl.exceptions.PolarsError) as exc:
+            raise ProviderRequestError("扶摇全市场除权事件下载失败") from exc
+
+        if start_time is not None and start_time.tzinfo is not None:
+            start_time = start_time.astimezone(CN_TZ)
+        if end_time is not None and end_time.tzinfo is not None:
+            end_time = end_time.astimezone(CN_TZ)
+        events = self.get_adj_factors(
+            symbols, start_time, end_time, asset_type=asset_type, on_chunk_done=on_chunk_done,
+        )
+        if asset_type != "stock" or not start_time or not symbols:
+            return AdjustmentBatch(events)
+
+        try:
+            latest = self._ensure_dump(_DAILY10_DUMP_KIND, "daily_k_10d").filter(pl.col("adjusted") == "none")
+            release = datetime.strptime(
+                self._dump_path_memo[_ADJ_DUMP_KIND].stem.split("__")[-1], "%Y%m%d",
+            ).date()
+        except (FuyaoError, KeyError, OSError, ValueError, pl.exceptions.PolarsError):
+            logger.warning("扶摇除权覆盖无法核验：缺少可核日期的全市场归档")
+            return AdjustmentBatch(events)
+        latest_bar = _date_of_ms(latest["date_ms"].max())
+        if latest_bar is None or raw.is_empty():
+            return AdjustmentBatch(events)
+        start = start_time.date()
+        now = cn_now()
+        final_day = now.date() if now.time() >= wall_time(15, 30) else now.date() - timedelta(days=1)
+        end = min(end_time.date() if end_time else latest_bar, release, latest_bar, final_day)
+        if start > end:
+            return AdjustmentBatch(events)
+        observed = frozenset(latest["thscode"].unique()) & frozenset(symbols)
+        raw_keys = (
+            raw.filter(pl.col("thscode").is_in(sorted(observed)))
+            .select(
+                pl.col("thscode").alias("symbol"),
+                pl.from_epoch(pl.col("ex_date_ms") + _SH_MS, time_unit="ms").dt.date().alias("trade_date"),
+            )
+            .filter(pl.col("trade_date").is_null() | pl.col("trade_date").is_between(start, end))
+            .unique()
+        )
+        # Missing price, invalid ratios and unsupported event variants can cause
+        # get_adj_factors() to reject a row. A rejected key leaves its stock unverified.
+        unverified = raw_keys.join(
+            events.filter(pl.col("ex_factor").is_finite() & (pl.col("ex_factor") > 0)),
+            on=["symbol", "trade_date"], how="anti",
+        )
+        return AdjustmentBatch(
+            events, AdjustmentWindow(start, end, release, observed, observed - frozenset(unverified["symbol"])),
+        )
+
     def get_adj_factors(
         self,
         symbols: list[str],

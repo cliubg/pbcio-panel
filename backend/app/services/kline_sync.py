@@ -18,10 +18,12 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from datetime import time as clock_time
 from pathlib import Path
+from threading import Lock
 from typing import NamedTuple
 
 import polars as pl
 
+from app.data_providers.adjustment import AdjustmentWindow
 from app.data_providers.base import AssetType, ProviderRequestError
 from app.data_providers.minute_normalizer import (
     CANONICAL_MINUTE_COLS as CANONICAL_MINUTE_COLS,
@@ -39,6 +41,10 @@ from app.market_time import CN_TZ, cn_now, cn_today
 from app.parquet import parquet_glob, scan_daily_parquet
 from app.services import minute_adjust, preferences
 from app.services.shared_work import SharedWork, WorkBusyError
+from app.tickflow.adjustment_coverage import (
+    adjustment_coverage_metadata,
+    archived_adjustment_metadata,
+)
 from app.tickflow.capabilities import Cap, CapabilitySet
 from app.tickflow.client import get_client
 from app.tickflow.rate_limits import chunked, resolve_limit, sleep_between_batches
@@ -51,6 +57,7 @@ from app.tickflow.request_guard import (
 )
 
 logger = logging.getLogger(__name__)
+_adj_archive_lock = Lock()
 
 _single_minute_work = SharedWork("minute.single", max_pending=128, max_entries=512,
                                max_bytes=16 * 1024 * 1024, size_of=lambda frame: frame.estimated_size())
@@ -69,7 +76,7 @@ def _log_cap_unavailable(cap_id: str, action: str) -> None:
         label = cap_id
     logger.info("%s 跳过: %s 不可用", action, label)
 
-def _atomic_write_parquet(df: pl.DataFrame, out) -> None:
+def _atomic_write_parquet(df: pl.DataFrame, out, *, metadata: dict[str, str] | None = None) -> None:
     """先写临时文件再原子替换, 避免进程中断留下损坏的 parquet。
 
     与 repository._atomic_write_parquet 同语义。adj_factor 的 all.parquet 是全市场
@@ -82,8 +89,11 @@ def _atomic_write_parquet(df: pl.DataFrame, out) -> None:
     # 唯一后缀: 两个写入者共用固定名 tmp 并发写同一文件会交错损坏 (被 rename
     # 定版后分区报废)。崩溃残留的孤儿 tmp 不匹配 *.parquet glob, 读侧无影响。
     tmp = out.with_name(f"{out.name}.{uuid.uuid4().hex[:8]}.tmp")
-    df.write_parquet(tmp)
-    replace_with_retry(tmp, out)
+    try:
+        df.write_parquet(tmp, metadata=metadata)
+        replace_with_retry(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # 标准列(无论 SDK 返回什么形状,我们把它规范成这套)
@@ -647,7 +657,9 @@ def _align_adj_factor_frame(df: pl.DataFrame) -> pl.DataFrame:
     return df.select(["symbol", "trade_date", "ex_factor", *ADJ_DETAIL_COLS])
 
 
-def _merge_adj_factor_store(out: Path, new_data: pl.DataFrame) -> tuple[int, list[str]]:
+def _merge_adj_factor_store(
+    out: Path, new_data: pl.DataFrame, *, provider: str = "", window: AdjustmentWindow | None = None,
+) -> tuple[int, list[str]]:
     """合并写入 adj_factor 的 all.parquet, 返回 (新增行数, 因子发生变化的 symbol 列表)。
 
     how="diagonal" 兼容存量三列 schema (旧行明细自动为 null);
@@ -658,28 +670,34 @@ def _merge_adj_factor_store(out: Path, new_data: pl.DataFrame) -> tuple[int, lis
     (dividend/prev_close 等补 null) 不改变复权价格 → 不计入变化列表,
     enriched 局部重算因此不会被明细回填触发全市场重算。
     """
-    out.parent.mkdir(parents=True, exist_ok=True)
+    keys = ["symbol", "trade_date"]
     new_data = _align_adj_factor_frame(new_data)
-    if not out.exists():
-        _atomic_write_parquet(new_data.sort(["symbol", "trade_date"]), out)
-        return new_data.height, sorted(new_data["symbol"].unique().to_list())
-    existing = pl.read_parquet(out, glob=False)
-    before = existing.height
-    # ex_factor 变化判定 (明细回填不算): 与存量按 (symbol, trade_date) 对齐,
-    # 旧值缺失 (新事件) 或值差超容差即视为变化。
-    diffed = new_data.select(["symbol", "trade_date", "ex_factor"]).join(
-        existing.select(["symbol", "trade_date", "ex_factor"]),
-        on=["symbol", "trade_date"], how="left", suffix="_old",
-    ).filter(
-        pl.col("ex_factor_old").is_null()
-        | ((pl.col("ex_factor") - pl.col("ex_factor_old")).abs() > 1e-9)
-    )
-    changed_symbols = sorted(set(diffed["symbol"].to_list()))
-    merged = pl.concat([existing, new_data], how="diagonal").unique(
-        subset=["symbol", "trade_date"], keep="last",
-    ).sort(["symbol", "trade_date"])
-    _atomic_write_parquet(merged, out)
-    return merged.height - before, changed_symbols
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with _adj_archive_lock:
+        existing = pl.read_parquet(out, glob=False) if out.exists() else new_data.clear()
+        retained = existing
+        if window is not None and window.covered_symbols:
+            # A complete source response can also remove an event revised away by the supplier.
+            replaced = pl.col("symbol").is_in(sorted(window.covered_symbols)) & pl.col("trade_date").is_between(
+                window.start, window.end,
+            )
+            retained = existing.filter(~replaced.fill_null(False))
+        merged = pl.concat([retained, new_data], how="diagonal").unique(
+            subset=keys, keep="last",
+        ).sort(keys)
+        changes = merged.select(*keys, "ex_factor").join(
+            existing.select(*keys, "ex_factor"), on=keys, how="full", coalesce=True, suffix="_old",
+        ).filter(~pl.col("ex_factor").eq_missing(pl.col("ex_factor_old")))
+        added = changes.filter(pl.col("ex_factor_old").is_null() & pl.col("ex_factor").is_not_null()).height
+        affected = changes.filter(
+            pl.col("ex_factor").is_null() | pl.col("ex_factor_old").is_null()
+            | ((pl.col("ex_factor") - pl.col("ex_factor_old")).abs() > 1e-9)
+        )
+        previous = archived_adjustment_metadata(out)
+        metadata = adjustment_coverage_metadata(previous, changes.select(keys), provider, window)
+        if metadata != previous or not merged.equals(existing) or not out.is_file():
+            _atomic_write_parquet(merged, out, metadata=metadata or None)
+    return added, sorted(set(affected["symbol"].to_list()))
 
 
 def sync_adj_factor(symbols: list[str], repo: KlineRepository,
@@ -703,14 +721,20 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
         from app.data_providers import custom as custom_sources
         if custom_sources.provider_has_dataset(provider_name, "adj_factor"):
             provider = custom_sources.get_provider(provider_name)
-            new_data = provider.get_adj_factors(
-                symbols,
-                start_time=start_time,
-                end_time=end_time,
-                asset_type=asset_type,
-                on_chunk_done=on_chunk_done,
-            )
-            if new_data.is_empty():
+            kwargs = dict(start_time=start_time, end_time=end_time, asset_type=asset_type, on_chunk_done=on_chunk_done)
+            fetch_batch = getattr(provider, "get_adj_factor_batch", None)
+            window = None
+            if asset_type == "stock" and callable(fetch_batch):
+                batch = fetch_batch(symbols, **kwargs)
+                new_data, window = batch.events, batch.window
+                if window is not None:
+                    logger.info(
+                        "%s 除权覆盖 %s ~ %s：%d/%d 只，来源批次 %s",
+                        provider_name, window.start, window.end, len(window.covered_symbols), len(symbols), window.release,
+                    )
+            else:
+                new_data = provider.get_adj_factors(symbols, **kwargs)
+            if new_data.is_empty() and window is None:
                 # 扶摇等自定义源对 ETF 直接空返回, 与「该 ETF 无除权」无法区分;
                 # 有 TickFlow 除权能力时回退, 否则 ETF 日K永远不复权。
                 if asset_type == "etf":
@@ -723,7 +747,7 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
             else:
                 factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
                 added, affected = _merge_adj_factor_store(
-                    repo.store.data_dir / factor_dir / "all.parquet", new_data
+                    repo.store.data_dir / factor_dir / "all.parquet", new_data, provider=provider_name, window=window,
                 )
                 return added, affected
         # 自定义源未配置 adj_factor → 回退 TickFlow

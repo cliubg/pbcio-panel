@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 import polars as pl
@@ -22,13 +23,15 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import settings
 from app.indicators.pipeline import filter_halt_days, run_pipeline
-from app.market_time import cn_today
+from app.market_time import cn_now, cn_today
 from app.parquet import parquet_glob
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
+from app.tickflow.adjustment_coverage import adjustment_coverage_summary
 from app.tickflow.capabilities import Cap, CapabilitySet
+from app.tickflow.local_daily import archived_daily_symbols
 from app.tickflow.pools import get_pool
-from app.tickflow.repository import KlineRepository
+from app.tickflow.repository import KlineRepository, daily_dirname
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +166,13 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
     if repo is not None:
         base -= set(repo.get_index_symbol_set())
     return sorted(base)
+
+
+def _adjustment_symbols(repo: KlineRepository, symbols: list[str], start: date | None, end: date) -> list[str]:
+    # The instrument catalogue can lag behind the published daily archive
+    # after an IPO or a source change. Existing dates still need their factors.
+    archived = archived_daily_symbols(repo.store.data_dir / daily_dirname("stock"), start, end) if start else set()
+    return symbols + sorted(archived.difference(symbols))
 
 
 def run_instruments_sync(repo: KlineRepository) -> dict:
@@ -408,12 +418,13 @@ def run_now(
     #   日K实时增量/跳过(分支2/分支1) → 除权兜底拉最近 30 天, 补可能遗漏的新除权
     #     (这两类分支不拉历史日K, 除权不能用日K范围, 只能兜底最近几日)
     written_adj = 0
+    adj_coverage = None
     affected_symbols: list[str] = []
     adj_provider = _prefs.get_adj_factor_provider()
     can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
     if can_sync_adj:
         from datetime import datetime, timedelta
-        adj_end = datetime.now()
+        adj_end = cn_now()
         if daily_range_start is not None:
             adj_start = datetime.combine(daily_range_start, datetime.min.time())
         else:
@@ -428,10 +439,14 @@ def run_now(
         def _adj_chunk_progress(cur: int, tot: int) -> None:
             emit("sync_adj", 50 + int(10 * cur / tot),
                  f"除权因子批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
+        adj_symbols = _adjustment_symbols(repo, universe, adj_start.date(), adj_end.date())
         written_adj, affected_symbols = kline_sync.sync_adj_factor(
-            universe, repo, capset,
+            adj_symbols, repo, capset,
             start_time=adj_start, end_time=adj_end,
             on_chunk_done=_adj_chunk_progress,
+        )
+        adj_coverage = adjustment_coverage_summary(
+            repo.store.data_dir / "adj_factor" / "all.parquet", adj_symbols, adj_start.date(), adj_end.date(),
         )
         if affected_symbols:
             _refresh_single_view(repo, "adj_factor")
@@ -808,7 +823,9 @@ def run_now(
     result = {
         "universe_size": len(universe),
         "daily_days": new_daily_days,
+        "adj_written": written_adj,
         "adj_factor_symbols": len(affected_symbols),
+        "adj_coverage": adj_coverage,
         "enriched_days": written_enriched,
         "index_count": index_count,
         "index_daily_rows": written_index_daily,
@@ -887,8 +904,10 @@ def run_adj_factor_sync(
             "reason": "无可用除权因子数据源",
         }
 
-    emit("resolve_universe", 5, "解析标的池…")
-    universe = _resolve_universe(capset, repo)
+    emit("resolve_universe", 5, "解析股票目录和已归档的日线…")
+    store_min = repo.earliest_daily_date()
+    end = cn_now()
+    universe = _adjustment_symbols(repo, _resolve_universe(capset, repo), store_min, end.date())
     emit("resolve_universe", 10, f"标的池规模:{len(universe)} 只")
 
     def _adj_chunk_progress(cur: int, tot: int) -> None:
@@ -899,7 +918,6 @@ def run_adj_factor_sync(
     # cum/total 两侧同时出现、恰好抵消, 对所有已存价格零影响 (见
     # indicators.pipeline._apply_adj_factor) — 拉它们只会为远古事件
     # 逐只回补历史K线, 全市场一次曾多花 ~15 分钟。
-    store_min = repo.earliest_daily_date()
     start = datetime(store_min.year, store_min.month, store_min.day) if store_min else None
     window_label = f"自 {store_min.isoformat()}" if store_min else "全历史"
     logger.info(
@@ -909,7 +927,7 @@ def run_adj_factor_sync(
     emit("sync_adj", 10, f"获取除权因子 [{window_label}, {len(universe)} 只]…")
     written_adj, affected = kline_sync.sync_adj_factor(
         universe, repo, capset,
-        start_time=start, end_time=datetime.now(),
+        start_time=start, end_time=end,
         on_chunk_done=_adj_chunk_progress,
     )
     affected = sorted(set(affected))
@@ -941,6 +959,9 @@ def run_adj_factor_sync(
         "universe_size": len(universe),
         "adj_written": written_adj,
         "adj_factor_symbols": len(affected),
+        "adj_coverage": adjustment_coverage_summary(
+            repo.store.data_dir / "adj_factor" / "all.parquet", universe, store_min, end.date(),
+        ),
         "enriched_days": written_enriched,
         "skipped_stages": [],
     }
