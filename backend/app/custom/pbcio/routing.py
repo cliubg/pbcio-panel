@@ -39,6 +39,8 @@ def preview(service, *, dataset: str, source: str, symbol: str = "", scope: str 
         previous_source = current.get("source")
         affected, available = 1, int(bool(target_rows))
         first_date = entries.get(symbol, {}).get("first_date")
+        if dataset == "fund_nav":
+            first_date = target.get("summary", {}).get("start_date") or first_date
         last_date = target_rows[-1].get("date") if target_rows else None
         sample_before, sample_after = (current_rows[-1] if current_rows else {}), (target_rows[-1] if target_rows else {})
         changed = {field: {"before": sample_before.get(field), "after": sample_after.get(field)}
@@ -50,6 +52,14 @@ def preview(service, *, dataset: str, source: str, symbol: str = "", scope: str 
             after_fields = [label for field, label in fields.items() if sample_after.get(field) is not None]
             if before_fields != after_fields:
                 changed["available_fields"] = {"before": before_fields, "after": after_fields}
+        elif dataset == "fund_nav":
+            fields = {"unit_nav": "单位净值", "accum_nav": "累计净值", "adj_nav": "复权净值"}
+            before_fields = [label for field, label in fields.items() if sample_before.get(field) is not None]
+            after_fields = [label for field, label in fields.items() if sample_after.get(field) is not None]
+            if before_fields != after_fields:
+                changed["available_fields"] = {"before": before_fields, "after": after_fields}
+            if target_rows and not any(row.get("adj_nav") is not None for row in target_rows):
+                warnings.append("该区间未取到复权净值。单位净值与累计净值仍可查看，基金收益比较需复权净值。")
         if changed:
             warnings.append("来源的价格调整、币种或单位不同，切换后将整段读取所选来源，不拼接旧来源历史。")
         if dataset == "fund_assets" and target_rows and not any(row.get("asset_data_kind") == "net_asset_value" or row.get("net_asset") is not None for row in target_rows):

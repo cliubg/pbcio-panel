@@ -15,6 +15,7 @@ from .cffex import CffexProvider
 from .chinamoney import ChinamoneyProvider
 from .choice import ChoiceProvider
 from .csi import CsiProvider
+from .csrc_eid import CsrcEidProvider
 from .eastmoney import EastmoneyProvider
 from .eia import EiaSpotProvider
 from .fuyao import FuyaoResearchProvider
@@ -50,6 +51,7 @@ def probe_request(name: str, config: dict | None = None) -> dict[str, Any]:
         'nasdaq': ('catalog', {'limit': 1}),
         'sec': ('company_profiles', {'symbol': 'AAPL.US'}),
         'tushare': ('catalog', {'market': 'SSE', 'asset_type': 'index', 'limit': 1}),
+        'csrc_eid': ('fund_nav', {'symbol': '110022.OF'}),
         'alpaca': ('daily', {'symbol': 'AAPL.US', **window}),
         'yahoo': ('daily', {'symbol': 'AAPL.US', **window}),
         'fred': ('series', {'symbol': 'DGS10', **window}),
@@ -78,7 +80,7 @@ def probe_request(name: str, config: dict | None = None) -> dict[str, Any]:
 
 _PROVIDERS: dict[str, type[ResearchProvider]] = {
     provider.name: provider for provider in (
-        NasdaqProvider, SecProvider, TushareProvider, AlpacaProvider,
+        NasdaqProvider, SecProvider, TushareProvider, CsrcEidProvider, AlpacaProvider,
         YahooProvider, FredProvider, FederalReserveH10Provider, TreasuryProvider, ChinabondProvider,
         EiaSpotProvider,
         ChinamoneyProvider, ChoiceProvider, EastmoneyProvider, ShenwanProvider, HsiProvider,
@@ -144,6 +146,10 @@ def provider_specs() -> list[dict[str, Any]]:
                 _field("token_keychain_account", "Token 钥匙串账户"),
                 _field("endpoint", "官方 API 地址", default="https://api.tushare.pro"),
             ],
+        ),
+        "csrc_eid": (
+            "证监会基金电子披露", "按估值日同步境内公募单位净值与累计净值，并核对基金份额代码",
+            [],
         ),
         "alpaca": (
             "Alpaca 美股日线", "全市场历史 SIP 或 IEX 数据，口径由配置和订阅权益决定",

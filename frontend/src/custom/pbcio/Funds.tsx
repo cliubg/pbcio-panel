@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
@@ -40,6 +41,7 @@ export function Funds() {
   const managers = useQuery({ queryKey: QK.pbcioObservations('fund_managers', selectedQuery), queryFn: () => api.pbcioObservations('fund_managers', selectedQuery), enabled: !!symbol })
   const navQuery = { symbol, start_date: start, end_date: end }
   const nav = useQuery({ queryKey: QK.pbcioObservations('fund_nav', navQuery), queryFn: () => api.pbcioObservations('fund_nav', navQuery), enabled: !!symbol && view === 'nav', refetchInterval: 60000 })
+  const chooseNavSource = view === 'nav' && Boolean(nav.data?.reason && !nav.data.source)
   const performance = useQuery({ queryKey: ['pbcio', 'fundPerformance', symbol, benchmark, start, end], queryFn: () => api.pbcioFundPerformance(symbol, benchmark, start, end), enabled: !!symbol && view === 'nav' })
   const dividends = useQuery({ queryKey: QK.pbcioObservations('fund_dividends', selectedQuery), queryFn: () => api.pbcioObservations('fund_dividends', selectedQuery), enabled: !!symbol && view === 'dividends' })
   const extraDataset = DATASETS[view] || 'fund_profiles'
@@ -91,7 +93,7 @@ export function Funds() {
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',
-      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare' },
+      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || '' : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare' },
     }} />
     <div className="pbcio-body space-y-5">
       <div className="pbcio-controls">
@@ -119,7 +121,8 @@ export function Funds() {
             {managers.data?.reason && <p className="text-xs text-secondary">{managers.data.reason}</p>}
             <Tabs value={view} choices={[['profile', '基金档案'], ['nav', '净值'], ['managers', '基金经理'], ['dividends', '分红'], ['holdings', '披露持仓'], ['assets', '披露规模'], ['filings', '人事公告原文']]} onChange={value => update({ view: value })} />
             <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
-              <Button disabled={sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')} onClick={() => sync.mutate()}>同步当前资料</Button>
+              <Button disabled={chooseNavSource || sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')} onClick={() => sync.mutate()}>同步当前资料</Button>
+              {chooseNavSource && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ dataset: 'fund_nav', symbol })}>选择净值来源</Link>}
               {syncJob.data && <span role="status">任务 {syncJob.data.job.status}{syncJob.data.job.error ? ' · ' + syncJob.data.job.error : ''}</span>}
             </div>
             <Notice error={profile.error ?? managers.error} loading={profile.isLoading} />
@@ -140,7 +143,7 @@ export function Funds() {
             </>}
             {view === 'nav' && <>
               <DateRange start={start} end={end} onChange={update} />
-              <Notice error={nav.error} loading={nav.isLoading} empty={!nav.isLoading && !navRows.length ? '该份额和区间尚无已发布净值。' : undefined} />
+              <Notice error={nav.error} loading={nav.isLoading} empty={!nav.isLoading && !navRows.length ? nav.data?.reason || '该份额和区间尚无已发布净值。' : undefined} />
               <LineChart rows={navRows} scope={symbol + '-nav'} unit="基金份额净值（按披露币种）" />
               <label className="text-sm">比较参考指数 <select className={inputClass} value={benchmark} onChange={event => update({ benchmark: event.target.value })}><option value="000300.SH">沪深300</option><option value="000905.SH">中证500</option><option value="000852.SH">中证1000</option><option value="000001.SH">上证综指</option></select></label>
               <Notice error={performance.error} loading={performance.isLoading} empty={performance.data?.reason} />
@@ -152,7 +155,8 @@ export function Funds() {
               {performance.data && <><ComparisonChart series={performance.data.series} scope={symbol + benchmark + '-comparison'} /><p className="text-xs text-secondary">{performance.data.basis} · 产品正式业绩基准见基金档案。{performance.data.missing_adjusted_nav ? ' 缺复权值 ' + performance.data.missing_adjusted_nav + ' 日。' : ''}</p></>}
               {performance.data?.comparison_note && <p className="text-xs text-secondary">{performance.data.comparison_note}</p>}
               <p className="text-xs text-secondary">累计净值为原始披露字段。此图展示单位净值，收益比较需匹配分红及复权因子。</p>
-              <Records rows={navRows.slice(-20).reverse()} columns={[
+              {nav.data?.source === 'csrc_eid' && <p className="text-xs text-secondary">披露币种和公告日期为空时保留空值。 <a href="http://eid.csrc.gov.cn/fund/disclose/index.html" target="_blank" rel="noreferrer" className="text-accent underline">查看基金电子披露原站</a></p>}
+              <Records rows={navRows.slice(-20).reverse().map(row => ({ ...row, source: row.publication_source || row.source }))} columns={[
                 ['date', '净值日'], ['unit_nav', '单位净值'],
                 ...((navRows.some(row => row.adj_nav != null) ? [['adj_nav', '复权净值']] : []) as [string, string][]),
                 ['accum_nav', '累计净值'], ['announcement_date', '公告日'], ['currency', '币种'], ['source', '来源'],

@@ -130,13 +130,16 @@ def test_pbcio_sources_are_registered_in_the_host_catalog(tmp_path):
     assert set(cards) == {
         'nasdaq', 'sec', 'tushare', 'alpaca', 'yahoo', 'fred', 'treasury', 'chinabond',
         'chinamoney', 'choice', 'eastmoney', 'shenwan', 'hsi', 'tickflow_free', 'ifind',
-        'csi', 'sina', 'fed_h10', 'eia', 'wind', 'fuyao', 'cffex',
+        'csi', 'sina', 'fed_h10', 'eia', 'wind', 'fuyao', 'cffex', 'csrc_eid',
     }
     assert 'series' in cards['fed_h10']['datasets'] and cards['fed_h10']['terms_url'].startswith('https://www.federalreserve.gov/')
     assert 'series' in cards['eia']['datasets'] and cards['eia']['terms_url'].startswith('https://www.eia.gov/')
     assert set(cards['wind']['datasets']) == {'daily', 'fund_profiles', 'fund_managers', 'fund_nav'}
     assert cards['cffex']['datasets'] == ['futures_daily']
     assert cards['cffex']['enabled'] is False
+    assert cards['csrc_eid']['datasets'] == ['fund_nav']
+    assert cards['csrc_eid']['enabled'] is False
+    assert cards['csrc_eid']['terms_url'].startswith('https://www.csrc.gov.cn/')
     assert cards['fuyao']['native_plugin'] == 'fuyao'
     assert set(cards['fuyao']['datasets']) == {
         'daily', 'futures_contracts', 'futures_daily', 'catalog', 'fund_profiles', 'fund_managers', 'fund_nav',

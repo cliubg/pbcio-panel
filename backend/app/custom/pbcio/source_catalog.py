@@ -17,6 +17,7 @@ DATA_LABELS = {
 
 SOURCE_TITLES = {
     'nasdaq': 'Nasdaq', 'sec': 'SEC', 'tushare': 'Tushare', 'alpaca': 'Alpaca',
+    'csrc_eid': '证监会基金电子披露',
     'yahoo': 'Yahoo', 'fred': 'FRED', 'fed_h10': '美联储 H.10', 'eia': '美国能源信息署', 'treasury': '美国财政部', 'chinabond': '中债',
     'chinamoney': '中国货币网', 'choice': 'Choice', 'eastmoney': '东方财富公开数据',
     'shenwan': '申万宏源', 'hsi': '恒生指数', 'tickflow_free': 'TickFlow 美股及港股',
@@ -25,6 +26,7 @@ SOURCE_TITLES = {
 
 SOURCE_TERMS = {
     'tushare': ('个人服务协议限非商业用途。机构使用需核对自己的合同和数据范围。', 'https://tushare.pro/document/1?doc_id=405'),
+    'csrc_eid': ('通过官方公开 HTTP 接口读取估值日净值。银行内部留存与再分发权限仍需单独核对。', 'https://www.csrc.gov.cn/csrc/c100028/c1000699/content.shtml'),
     'fred': ('通用服务条款涵盖个人非商业用途，各序列还可能有单独规定。', 'https://fred.stlouisfed.org/legal/terms/'),
     'fed_h10': ('使用时请注明数据由美联储理事会发布。', 'https://www.federalreserve.gov/disclaimer.htm'),
     'eia': ('使用时请注明数据由美国能源信息署发布。', 'https://www.eia.gov/about/copyrights_reuse.php'),

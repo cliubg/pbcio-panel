@@ -287,6 +287,17 @@ class ResearchStore:
         records.sort(key=lambda row: (row["date"], row["symbol"]))
         return records[-max(1, min(limit, 1000000)):]
 
+    def fund_nav_sources(self, symbol: str) -> list[str]:
+        """Fund NAV may live in security partitions or in market-wide date batches."""
+        providers = self.manifest()["datasets"].get("fund_nav", {})
+        return [
+            source for source, entries in providers.items()
+            if symbol in entries or any(
+                self._read_object(entry, symbol=symbol, tail=1)
+                for key, entry in sorted(entries.items(), reverse=True) if key.startswith("__all__")
+            )
+        ]
+
     def coverage(self) -> list[dict]:
         manifest = self.manifest()
         today = datetime.now(UTC).date().isoformat()

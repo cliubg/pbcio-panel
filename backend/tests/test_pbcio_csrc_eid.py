@@ -1,0 +1,196 @@
+import json
+
+import httpx
+import pytest
+
+from app.custom.pbcio.service import ResearchService
+from app.data_providers import pbcio
+
+
+DAY = "2026-12-04"
+
+
+def disclosure(record, code, *, fund=17, nav="1.2", accumulated="2.3", day=DAY):
+    return {
+        "idStr": record, "code": code, "valuationDate": day, "fund": {"idStr": fund, "raiseCurrency": ""},
+        "shareNetValue": nav, "totalNetValue": accumulated, "gainPerWan": "0.45",
+    }
+
+
+def provider(monkeypatch, rows, symbols, *, alter=lambda _offset, payload: payload, page_size=4):
+    from app.data_providers.pbcio import csrc_eid
+
+    monkeypatch.setattr(csrc_eid, "_PAGE_SIZE", page_size)
+    requests = []
+
+    def transport(request):
+        args = {item["name"]: item["value"] for item in json.loads(request.url.params["aoData"])}
+        assert request.url.host == "eid.csrc.gov.cn"
+        assert request.url.path == "/fund/disclose/getPublicFundJZInfoMore.do"
+        assert request.headers["X-Requested-With"] == "XMLHttpRequest"
+        start, size = args["iDisplayStart"], args["iDisplayLength"]
+        requests.append(args)
+        return httpx.Response(200, json=alter(start, {
+            "iTotalRecords": len(rows), "iTotalDisplayRecords": len(rows),
+            "sEcho": str(args["sEcho"]), "aaData": rows[start:start + size],
+        }))
+
+    return pbcio.create_provider("csrc_eid", {"min_interval": 0, "fund_share_symbols": symbols},
+                                 client=httpx.Client(transport=httpx.MockTransport(transport))), requests
+
+
+def test_official_market_pages_map_only_unambiguous_registered_fund_shares(monkeypatch):
+    rows = [
+        disclosure(1, "000001"), disclosure(2, "000001", nav="", accumulated=""),
+        disclosure(3, "510300", nav="3.5", accumulated=""),
+        disclosure(4, "000002", nav="", accumulated=""),
+        disclosure(5, "160001"), disclosure(6, "000099"),
+        disclosure(7, "000003"), disclosure(8, "000003", nav="1.3"),
+        disclosure(9, "000004"), disclosure(10, "000004", fund=18, nav="", accumulated=""),
+        disclosure(11, "000005", nav="invalid"),
+    ]
+    shares = {
+        "000001": {"000001.OF"}, "510300": {"510300.SH"}, "000002": {"000002.OF"},
+        "160001": {"160001.OF", "160001.SZ"}, "000003": {"000003.OF"},
+        "000004": {"000004.OF"}, "000005": {"000005.OF"},
+    }
+    source, requests = provider(monkeypatch, rows, shares)
+    result = source.fetch("fund_nav", {"date": DAY})
+
+    assert [r["iDisplayStart"] for r in requests] == [0, 4, 8]
+    assert {(r["startDate"], r["endDate"], r["fundCode"]) for r in requests} == {(DAY, DAY, "")}
+    assert [(r["symbol"], r["unit_nav"], r["accum_nav"]) for r in result.rows] == [
+        ("000001.OF", 1.2, 2.3), ("510300.SH", 3.5, None),
+    ]
+    for row in result.rows:
+        assert row["date"] == DAY and row["date_role"] == "fund_nav_date"
+        assert row["source_fund_id"] == "17" and row["currency"] is None
+        assert "adj_nav" not in row and "announcement_date" not in row
+    assert result.metadata["raw_record_count"] == 11
+    assert result.metadata["missing_unit_nav_rows"] == 3
+    assert result.metadata["unregistered_fund_shares"] == 1
+    assert result.metadata["ambiguous_fund_shares"] == 2
+    assert result.metadata["conflicting_nav_shares"] == 1
+    assert result.metadata["invalid_nav_rows"] == 1
+    assert result.metadata["partial"] is True
+
+
+@pytest.mark.parametrize("issue", ["count", "overlap", "short_page", "echo", "wrong_date"])
+def test_unstable_or_wrong_page_cannot_publish_a_partial_snapshot(monkeypatch, issue):
+    rows = [disclosure(i, f"{i:06d}") for i in range(1, 7)]
+
+    def alter(offset, payload):
+        if offset:
+            if issue == "count":
+                payload["iTotalRecords"] += 1
+                payload["iTotalDisplayRecords"] += 1
+            elif issue == "overlap":
+                payload["aaData"][0] = rows[0]
+            elif issue == "short_page":
+                payload["aaData"].pop()
+            elif issue == "echo":
+                payload["sEcho"] = "1"
+            else:
+                payload["aaData"][0] = disclosure(5, "000005", day="2026-12-03")
+        return payload
+
+    source, _ = provider(monkeypatch, rows, {"000001": {"000001.OF"}}, alter=alter)
+    with pytest.raises(pbcio.SourceError) as exc:
+        source.fetch("fund_nav", {"date": DAY})
+    assert exc.value.category == "invalid_data"
+
+
+def test_single_share_uses_disclosed_history_with_stable_record_selection(monkeypatch):
+    rows = [
+        disclosure(2, "510300"), disclosure(1, "510300"),
+        disclosure(3, "510300", nav="1.3", day="2026-12-07"),
+    ]
+    source, requests = provider(monkeypatch, rows, {"510300": {"510300.SH"}})
+    result = source.fetch("fund_nav", {"symbol": "510300.SH", "start_date": DAY, "end_date": "2026-12-07"})
+    assert requests[0]["fundCode"] == "510300"
+    assert [(row["date"], row["source_record_id"]) for row in result.rows] == [(DAY, "1"), ("2026-12-07", "3")]
+    assert result.metadata["partial"] is False
+    with pytest.raises(pbcio.SourceError, match="份额代码"):
+        source.fetch("fund_nav", {"symbol": "510300.OF", "date": DAY})
+    assert len(requests) == 1
+
+
+def test_market_sync_runs_in_original_queue_reads_catalog_and_preserves_history(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "fixture", [
+        {"symbol": "510300.SH", "market": "CN", "asset_type": "fund"},
+        {"symbol": "000001.SH", "market": "CN", "asset_type": "index"},
+    ])
+    day2 = "2026-12-05"
+    source, calls = provider(monkeypatch, [], {})
+    source.get_json = lambda _url, params, **_kw: _single_fixture_for_requested_day(params)
+
+    def create_provider(name, config):
+        assert name == "csrc_eid"
+        source.config.update(config)
+        return source
+
+    def _single_fixture_for_requested_day(params):
+        args = {item["name"]: item["value"] for item in json.loads(params["aoData"])}
+        calls.append(args)
+        day = args["startDate"]
+        rows = [
+            disclosure(10, "510300", nav="3.1" if day == DAY else "3.2", day=day),
+            *([disclosure(20, "000001")] if day == DAY else []),
+        ]
+        return {"sEcho": args["sEcho"], "iTotalRecords": len(rows), "iTotalDisplayRecords": len(rows), "aaData": rows}
+
+    monkeypatch.setattr(pbcio, "create_provider", create_provider)
+    service.configure_source("csrc_eid", {}, True)
+    assert not service.config()["schedules"][0]["enabled"]
+    request = service.submit("csrc_eid", "fund_nav", {"start_date": DAY, "end_date": day2})["job"]
+    parent = service.jobs.run_one(request["id"])
+    assert parent["status"] == "dispatched"
+    ids = parent["result"]["child_job_ids"]
+    assert [service.jobs.run_one(item)["status"] for item in ids] == ["partial", "succeeded"]
+    assert [r["startDate"] for r in calls] == [DAY, day2]
+    service.set_routes({"fund_nav:510300.SH": "csrc_eid"})
+    history = service.observations("fund_nav", "510300.SH")
+    assert history["source"] == "csrc_eid"
+    assert [(row["date"], row["unit_nav"]) for row in history["rows"]] == [(DAY, 3.1), (day2, 3.2)]
+    assert service.observations("fund_nav", "510300.SH", limit=1)["summary"] == {
+        "count": 2, "start_date": DAY, "end_date": day2, "date_role": "fund_nav_date",
+    }
+    assert not service.store.rows("fund_nav", symbol="000001.SH")
+    retry = service.jobs.retry(ids[1])
+    assert service.jobs.run_one(retry["id"])["status"] == "succeeded"
+    assert service.observations("fund_nav", "510300.SH")["rows"] == history["rows"]
+
+
+def test_market_partitions_participate_in_fund_source_selection(tmp_path):
+    from app.custom.pbcio.routing import preview
+
+    service = ResearchService(tmp_path)
+    service.store.publish("fund_nav", "csrc_eid", [
+        {"symbol": f"{i:06d}.OF", "date": DAY, "unit_nav": 1.2} for i in range(1, 1002)
+    ])
+    service.store.publish("fund_nav", "fuyao", [
+        {"symbol": f"{i:06d}.OF", "date": DAY, "unit_nav": 1.3} for i in range(1, 1002)
+    ])
+
+    result = service.observations("fund_nav", "000001.OF")
+
+    assert set(result["available_sources"]) == {"csrc_eid", "fuyao"}
+    assert result["rows"] == []
+    assert service.observations("fund_nav", "000001.OF", source="csrc_eid")["rows"][0]["unit_nav"] == 1.2
+    service.configure_source("csrc_eid", {}, True)
+    change = preview(service, dataset="fund_nav", source="csrc_eid", symbol="000001.OF")
+    assert change["first_date"] == change["last_date"] == DAY
+    assert change["changes"]["available_fields"]["after"] == ["单位净值"]
+
+
+def test_fund_history_does_not_join_disclosures_with_different_issuer_fund_ids(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("fund_nav", "csrc_eid", [
+        {"symbol": "000001.OF", "date": DAY, "unit_nav": 1.2, "source_fund_id": "17"},
+        {"symbol": "000001.OF", "date": "2026-12-07", "unit_nav": 1.3, "source_fund_id": "18"},
+    ])
+    joined = service.observations("fund_nav", "000001.OF")
+    assert joined["rows"] == [] and "不同的官方披露身份" in joined["reason"]
+    isolated = service.observations("fund_nav", "000001.OF", end=DAY)
+    assert isolated["rows"][0]["source_fund_id"] == "17"

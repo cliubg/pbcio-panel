@@ -7,6 +7,7 @@ import { QK } from '@/lib/queryKeys'
 import type { ResearchJob } from '@/lib/pbcioTypes'
 import { Button, inputClass, initialDates, Notice, Records, actionError, usePageContext } from './ui'
 import { SourceRouting } from './SourceManagement'
+import { FundNavReceipt } from './FundNavReceipt'
 
 const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据', cancelled: '已取消' }
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
@@ -160,8 +161,9 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const nativeDirectory = source.native_plugin && base.dataset === 'catalog'
   const requiresSymbol = Boolean(source.native_plugin && !nativeDirectory)
   const futures = base.dataset === 'futures_daily' || base.dataset === 'futures_contracts'
-  const codeLabel = futures ? '实际合约代码' : '股票、基金或指标代码'
-  const codePlaceholder = futures ? '例如 IF2612.CFX' : requiresSymbol ? '例如 000300.SH 或 110022.OF' : '留空使用默认范围'
+  const officialNav = source.source_name === 'csrc_eid' && base.dataset === 'fund_nav'
+  const codeLabel = officialNav ? '基金份额代码' : futures ? '实际合约代码' : '股票、基金或指标代码'
+  const codePlaceholder = officialNav ? '例如 110022.OF，留空同步全市场' : futures ? '例如 IF2612.CFX' : requiresSymbol ? '例如 000300.SH 或 110022.OF' : '留空使用默认范围'
   const requestedSymbol = search.get('symbol') || String(base.params.symbol || '')
   const [symbol, setSymbol] = useState(choices.length && !choices.some(choice => choice.symbol === requestedSymbol) ? choices[0].symbol : requestedSymbol)
   const [history, setHistory] = useState(false)
@@ -174,6 +176,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const sync = useMutation({ mutationFn: () => {
     const params = { ...base.params }
     if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes; delete params.actual_equity_contracts }
+    if (officialNav && symbol.trim()) { delete params.rolling_days; delete params.latest_business_days }
     if (choices.length) delete params.series_id
     if (history && timed) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
     return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
@@ -194,7 +197,16 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     const state = await api.pbcioSources()
     return api.pbcioSchedules(state.schedules.map(item => item.id === id ? { ...item, enabled: !item.enabled } : item))
   }, onSuccess: refresh, onError: actionError })
-  const scope = choices.find(choice => choice.symbol === symbol)?.label || symbol.trim() || (Array.isArray(base.params.symbols) ? base.params.symbols.join('、') : base.params.all_symbols ? '全部已登记标的' : base.dataset === 'catalog' ? '该来源的标的名单' : '按所选数据的默认范围同步')
+  const defaultScope = officialNav ? '按估值日同步目录可确认的基金份额' : base.dataset === 'catalog' ? '该来源的标的名单' : '按所选数据的默认范围同步'
+  const scope = choices.find(choice => choice.symbol === symbol)?.label || symbol.trim() || (Array.isArray(base.params.symbols) ? base.params.symbols.join('、') : base.params.all_symbols ? '全部已登记标的' : defaultScope)
+  const toggleHistory = (checked: boolean) => {
+    if (checked && officialNav && !symbol.trim() && start === dates.start) {
+      const yesterday = new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
+      setStart(yesterday)
+      setEnd(yesterday)
+    }
+    setHistory(checked)
+  }
   return <>
     <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">同步数据</h3>
       <div className="grid gap-3 md:grid-cols-2">
@@ -210,8 +222,9 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
         {choices.length ? <label className="flex min-w-0 flex-col gap-1 text-sm">选择指标<select aria-label="选择指标" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)}>{choices.map(choice => <option key={choice.symbol} value={choice.symbol}>{choice.label}</option>)}</select></label>
           : !source.dataset_choices && !nativeDirectory && <label className="flex min-w-0 flex-col gap-1 text-sm">{codeLabel}{!requiresSymbol && '（可选）'}<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder={codePlaceholder} /></label>}
       </div>
-      <p className="text-xs text-secondary">同步范围：{scope}。</p>
-      {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => setHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
+      <p className="text-xs text-secondary">同步范围 {scope}。</p>
+      {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => toggleHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
+      {history && officialNav && !symbol.trim() && <p className="text-xs text-secondary">多日历史按估值日分批，每次可选 90 个自然日。</p>}
       <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim())}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
@@ -219,6 +232,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
         已提交 {batchCount} 批同步任务 <Link className="ml-2 text-accent underline" to="/research/tasks">查看更新任务</Link>
       </div> : receipt && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm">
         <p>{receipt.status === 'dispatched' && !syncInProgress(receipt) ? '分批任务已结束' : STATUS[receipt.status] || receipt.status}{receipt.result?.rows_received != null && ' · 接收 ' + receipt.result.rows_received + ' 条'}</p>
+        {officialNav && <FundNavReceipt metadata={receipt.result?.metadata} />}
         {receipt.error && <p className="text-danger">{receipt.error}</p>}
         <Link className="text-accent underline" to={detailPath(receipt.id)}>查看任务</Link>
       </div>}

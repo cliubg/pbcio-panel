@@ -295,3 +295,39 @@ it('configures, tests and synchronizes a selected source without exposing JSON i
     client.clear(); host.remove()
   }
 })
+
+it('reads a specified fund share instead of the market update and shows disclosure coverage counts', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const request = { source: 'csrc_eid', dataset: 'fund_nav', params: { rolling_days: 1 } }
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:csrc_eid', source_name: 'csrc_eid', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '证监会基金电子披露', datasets: ['fund_nav'], config_fields: [], config: {}, enabled: true, configured: true,
+    update_plans: [{ id: 'nav', enabled: false, request }],
+  }
+  const receipt: ResearchJob = {
+    id: 'nav-job', request, status: 'partial', attempts: 1, created_at: '2026-12-06T00:00:00Z',
+    started_at: null, finished_at: null, error: null, result: { rows_received: 2, metadata: {
+      raw_record_count: 6, missing_unit_nav_rows: 3, unregistered_fund_shares: 1,
+    } },
+  }
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job: receipt })
+  vi.spyOn(api, 'pbcioJob').mockResolvedValue({ job: receipt })
+  const client = new QueryClient()
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/settings?symbol=110022.OF']}><QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    expect(host.textContent).toContain('基金份额代码')
+    expect(host.querySelector('input[type="password"]')).toBeNull()
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent === '立即同步')!
+    await act(async () => button.click())
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+    expect(sync).toHaveBeenCalledExactlyOnceWith('csrc_eid', 'fund_nav', { symbol: '110022.OF' }, 1)
+    expect(host.textContent).toMatch(/原始披露\s*6/)
+    expect(host.textContent).toMatch(/未披露单位净值\s*3/)
+    expect(host.textContent).toMatch(/目录未匹配\s*1/)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})

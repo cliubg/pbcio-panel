@@ -35,7 +35,7 @@ from .analytics import (
 from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
 from .fund_reference import WIND_SECONDARY_CLASSIFICATION, manager_appointments, manager_source, profile_classification, select_classification
-from .incremental import date_batches, scope_watermark_key, watermark_after_publish
+from .incremental import MAX_BATCH_CALENDAR_DAYS, date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
 from .standard_tables import FundHoldingsTable, FundManagerTable, YieldCurveTable
 from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
@@ -206,6 +206,12 @@ class ResearchService:
             active = bool(previous.get("enabled")) if enabled is None else enabled
             config["sources"][name] = {**saved, "enabled": active}
             supported = configured_datasets(name, saved.get("config", {}))
+            if name == "csrc_eid" and not any(plan.get("request", {}).get("source") == name for plan in config["schedules"]):
+                config["schedules"].append({
+                    "id": "csrc-eid-fund-nav", "label": "最近两个估值日的基金净值",
+                    "enabled": False, "interval_minutes": 1440, "priority": 0,
+                    "request": {"source": name, "dataset": "fund_nav", "params": {"rolling_days": 1}},
+                })
             for plan in config["schedules"]:
                 request = plan.get("request", {})
                 if request.get("source") != name or request.get("params", {}).get("follow_routes"):
@@ -257,6 +263,9 @@ class ResearchService:
             if name == 'sec':
                 config['cik_hints'] = {str(row.get('native_symbol') or row['symbol'].removesuffix('.US')): str(row['cik'])
                                        for row in self.store.rows('issuer_reference', source='sec', limit=1000000) if row.get('cik')}
+            if name == 'csrc_eid':
+                # The official sample tests connectivity even in an empty workspace. It is never published.
+                config['fund_share_symbols'] = {'110022': {'110022.OF'}}
             result = create_provider(name, config).fetch(request['dataset'], request['params'])
             current = self.config()['sources'].get(name, {})
             if current != saved or resolve_credentials(spec, current, self.data_dir) != connection:
@@ -299,6 +308,8 @@ class ResearchService:
 
     def submit(self, source: str, dataset: str, params: dict, priority: int = 1) -> dict:
         saved = self.config()["sources"].get(source, {})
+        if source == "csrc_eid" and (params.get("all_symbols") or params.get("symbols")):
+            raise ValueError("请选择一个完整基金份额代码，或留空按估值日同步")
         coordinator = bool(params.get("all_symbols") and params.get("follow_routes"))
         if not saved.get("enabled") and not coordinator:
             raise ValueError("请先在数据源中启用该来源")
@@ -408,6 +419,8 @@ class ResearchService:
         if rolling:
             is_sec_financials = source == "sec" and request["dataset"] == "financials"
             today = datetime.now(ZoneInfo("America/New_York" if is_sec_financials else "Asia/Shanghai")).date()
+            if source == "csrc_eid" and not params.get("symbol"):
+                today -= timedelta(days=1)
             first = today - timedelta(days=int(rolling))
             if request["dataset"] in {"daily", "series", "futures_daily", "yield_curve", "adj_factor"}:
                 entries = self.store.manifest()["datasets"].get(request["dataset"], {}).get(source, {})
@@ -424,6 +437,21 @@ class ResearchService:
                 params.update(filed_since=first.isoformat(), as_of=today.isoformat())
             else:
                 params.update(start_date=first.isoformat(), end_date=today.isoformat())
+        if source == "csrc_eid" and request["dataset"] == "fund_nav" and not params.get("symbol"):
+            from app.data_providers.pbcio.csrc_eid import request_window
+
+            first, last = request_window(params)
+            days = (last - first).days + 1
+            if days > MAX_BATCH_CALENDAR_DAYS:
+                raise ValueError(f"全市场净值每批最多同步 {MAX_BATCH_CALENDAR_DAYS} 个自然日，请分段选择历史区间")
+            if days > 1:
+                scope = {key: value for key, value in params.items() if key not in {"start_date", "end_date", "date"}}
+                jobs = [self.jobs.submit({
+                    "source": source, "dataset": request["dataset"],
+                    "params": {**scope, "date": (first + timedelta(days=offset)).isoformat()},
+                }, priority=int(request.get("priority", 1))) for offset in range(days)]
+                return {"queued_jobs": len(jobs), "child_job_ids": [job["id"] for job in jobs]}
+            params["date"] = first.isoformat()
         try:
             connection_config = resolve_credentials(spec, saved, self.data_dir)
             provider_config = dict(connection_config)
@@ -435,6 +463,8 @@ class ResearchService:
                     for row in self.store.rows("issuer_reference", source="sec", limit=1000000)
                     if row.get("cik") and str(row.get("native_symbol") or row["symbol"].removesuffix(".US")).replace("-", ".").upper() in wanted
                 }
+            if source == "csrc_eid":
+                provider_config["fund_share_symbols"] = self._registered_fund_share_codes()
             provider = create_provider(source, provider_config)
             result = provider.fetch(request["dataset"], params)
         except Exception as exc:
@@ -471,7 +501,9 @@ class ResearchService:
                     "reason": reason, "metadata": result.metadata}
         if not result.rows and params.get("date"):
             self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "observation_date": params["date"], "error": "来源在该日暂无发布，保留上次有效数据"})
-            return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0, "reason": "该日暂无发布，未改变数据版本"}
+            reason = ("该估值日暂无可用单位净值，未改变数据版本" if source == "csrc_eid" else "该日暂无发布，未改变数据版本")
+            return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0,
+                    "reason": reason, "metadata": result.metadata}
         if not result.rows:
             from app.data_providers.pbcio import SourceError
 
@@ -680,6 +712,19 @@ class ResearchService:
             self._catalog_rows, self._catalog_key = output, identity
             return output
 
+    def _registered_fund_share_codes(self) -> dict[str, set[str]]:
+        from app.data_providers.pbcio.csrc_eid import FUND_SHARE_CODE
+
+        shares: dict[str, set[str]] = defaultdict(set)
+        with self.store.read_snapshot(self.store.manifest()):
+            catalog = [row for row in self.store.rows("catalog", limit=1000000)
+                       if row.get("market") == "CN" and row.get("asset_type") == "fund"]
+            for row in catalog + self.store.rows("fund_profiles", limit=1000000):
+                match = FUND_SHARE_CODE.fullmatch(row["symbol"])
+                if match:
+                    shares[match[1]].add(row["symbol"])
+        return shares
+
     def catalog(self, *, q: str = "", market: str = "", asset_type: str = "", category: str = "", operation: str = "", investment: str = "", invest_type: str = "", exchange: str = "", security_type: str = "", common_only: bool = False, offset: int = 0, limit: int = 50) -> dict:
         frames = self._native_catalog_frames()
         with self._lock:
@@ -728,7 +773,8 @@ class ResearchService:
         selected_source = source or routes.get(f"{dataset}:{symbol}", "") or market_route or routes.get(dataset, "")
         if not selected_source and symbol:
             providers = self.store.manifest()["datasets"].get(dataset, {})
-            available = [provider for provider, entities in providers.items() if symbol in entities]
+            available = (self.store.fund_nav_sources(symbol) if dataset == "fund_nav" else
+                         [provider for provider, entities in providers.items() if symbol in entities])
             if len(available) == 1:
                 selected_source = available[0]
             elif len(available) > 1:
@@ -760,7 +806,7 @@ class ResearchService:
         if dataset == "daily":
             market_today = datetime.now(ZoneInfo("America/New_York" if symbol.endswith(".US") or selected_source == "fred" else "Asia/Shanghai")).date().isoformat()
             read_end = min(end, market_today) if end else market_today
-        has_window_summary = bool(symbol) and dataset in {"daily", "series", "yield_curve", "fund_holdings"}
+        has_window_summary = bool(symbol) and dataset in {"daily", "series", "yield_curve", "fund_holdings", "fund_nav"}
         rows = self.store.rows(dataset, symbol=symbol or None, source=selected_source or None, start=start, end=read_end, limit=1000000 if filtering or has_window_summary else limit)
         as_of = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
         if dataset not in {"catalog", "issuer_reference", "futures_contracts"}:
@@ -788,6 +834,14 @@ class ResearchService:
                         rows = [row for row in rows if row.get(key) is not None and float(row[key]) == float(value)]
                     else:
                         rows = [row for row in rows if str(row.get(key, "")) == str(value)]
+        if dataset == "fund_nav" and selected_source == "csrc_eid" and symbol:
+            identities = {row["source_fund_id"] for row in rows if row.get("source_fund_id")}
+            if len(identities) > 1:
+                return {
+                    "symbol": symbol, "dataset": dataset, "source": selected_source, "rows": [], "summary": {},
+                    "generation": self.store.manifest()["generation"],
+                    "reason": "该区间包含不同的官方披露身份，请缩小日期范围并核对基金份额。",
+                }
         if dataset == "daily":
             rows = [row for row in rows if isinstance(row.get("close"), (int, float)) and math.isfinite(row["close"]) and row["close"] > 0 and row.get("quote_state") != "future_unverified"]
         if dataset == "filings":
@@ -818,6 +872,10 @@ class ResearchService:
         if dataset == "fund_holdings":
             verified = self.fund_holdings.summary_rows(self.store.manifest(), rows)
             summary = holdings_summary(rows if verified is None else verified)
+        if dataset == "fund_nav" and symbol:
+            dates = {row["date"] for row in rows if row.get("unit_nav") is not None and row.get("date")}
+            summary = {"count": len(dates), "start_date": min(dates, default=None), "end_date": max(dates, default=None),
+                       "date_role": "fund_nav_date"}
         rows = rows[-limit:]
         metadata = self.store.manifest()["datasets"].get(dataset, {}).get(selected_source, {}).get(symbol, {}).get("metadata", {})
         return {"symbol": symbol, "dataset": dataset, "source": selected_source, "rows": rows, "summary": summary, "generation": self.store.manifest()["generation"],
