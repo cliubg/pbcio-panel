@@ -143,3 +143,54 @@ it('uses the native pull controls for plans that share the selected source crede
     vi.useRealTimers()
   }
 })
+
+it('tests each native TongdaXin capability from the original source detail on demand', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.spyOn(api, 'dataSources').mockResolvedValue({
+    builtin: [], custom: [], errors: [], config_dir: '/synthetic/data_sources',
+    plugins: [{ name: 'tdxquant', display_name: 'TdxQuant', origin: 'builtin',
+      datasets: ['minute', 'depth5', 'full_minute'], runtime: 'python', available: true,
+      can_test: true, status: 'ok', description: '', install_hint: '', api_key_env: 'TDXQUANT_API_KEY' }],
+  })
+  vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({ capabilities: [] })
+  const test = vi.spyOn(api, 'testDataSource').mockImplementation(async (provider, dataset) => ({
+    provider, dataset, rows: dataset === 'depth5' ? 1 : 0, columns: [], preview: [],
+    ...(dataset === 'full_minute' ? { error: '通达信服务端暂未接受当前取数请求' } : {}),
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(40) })
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/settings?source=tdxquant']}>
+      <QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider>
+    </MemoryRouter>))
+    await flush()
+    await flush()
+    expect(test).not.toHaveBeenCalled()
+    const dataset = host.querySelector<HTMLSelectElement>('[aria-label="试拉数据类型"]')!
+    const fetch = host.querySelector<HTMLButtonElement>('[aria-label="试拉 TdxQuant"]')!
+    expect(dataset).not.toBeNull()
+    expect(fetch).not.toBeNull()
+    const choose = async (name: string) => act(async () => {
+      dataset.value = name
+      dataset.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await choose('depth5')
+    await act(async () => fetch.click())
+    await flush()
+    expect(test).toHaveBeenLastCalledWith('tdxquant', 'depth5', ['000001.SZ'])
+    expect(host.textContent).toContain('收到 1 条样本')
+    await choose('full_minute')
+    await act(async () => fetch.click())
+    await flush()
+    expect(test).toHaveBeenLastCalledWith('tdxquant', 'full_minute', ['000001.SZ'])
+    expect(host.textContent).toContain('通达信服务端暂未接受当前取数请求')
+    expect(host.textContent).not.toContain('收到 1 条样本')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+    vi.useRealTimers()
+  }
+})

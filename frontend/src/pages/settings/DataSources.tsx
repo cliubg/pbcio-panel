@@ -1078,6 +1078,57 @@ function NativeSourcePulls({ plugin, refresh }: { plugin: PluginDataSourceItem; 
   </section>
 }
 
+function NativeSourceTest({ plugin, matrixCaps }: { plugin: PluginDataSourceItem; matrixCaps: CapabilityRoute[] }) {
+  const [dataset, setDataset] = useState(plugin.datasets.includes('minute') ? 'minute' : plugin.datasets[0])
+  const [codes, setCodes] = useState('000001.SZ')
+  const test = useMutation({
+    mutationFn: (sample: { dataset: string; symbols: string[] }) => api.testDataSource(plugin.name, sample.dataset, sample.symbols),
+  })
+  const marketSnapshot = plugin.name === 'fuyao' && dataset === 'realtime'
+  const maxSymbols = dataset === 'depth5' ? 5 : 1
+  const symbols = [...new Set(codes.toUpperCase().split(/[,，\s]+/).filter(Boolean))]
+  const invalid = !marketSnapshot && (!symbols.length || symbols.length > maxSymbols)
+  const active = test.variables?.dataset === dataset
+  const receipt = active ? test.data : undefined
+  const error = active ? receipt?.error || (test.error instanceof Error ? test.error.message : '') : ''
+  const sampleCount = marketSnapshot ? receipt?.preview?.length ?? 0 : receipt?.rows ?? 0
+  const inputCls = 'h-9 min-w-0 w-full rounded-md border border-border bg-base px-3 text-sm text-foreground focus:ring-2 focus:ring-accent/40'
+
+  return (
+    <section className="mt-5 space-y-3 border-t border-border pt-4">
+      <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+        event.preventDefault()
+        if (!invalid && !test.isPending) test.mutate({ dataset, symbols: marketSnapshot ? [] : symbols })
+      }}>
+        <label className="min-w-[9rem] flex-1 space-y-1">
+          <span className="block text-xs font-medium text-foreground">数据类型</span>
+          <select aria-label="试拉数据类型" className={inputCls} value={dataset} disabled={test.isPending} onChange={event => setDataset(event.target.value)}>
+            {plugin.datasets.map(key => <option value={key} key={key}>
+              {matrixCaps.find(cap => cap.id === key)?.label || CAP_LABELS[key]?.name || DATASET_LABEL[key] || key}
+            </option>)}
+          </select>
+        </label>
+        {!marketSnapshot && <label className="min-w-[9rem] flex-[1.4] space-y-1">
+          <span className="block text-xs font-medium text-foreground">样本股票代码{maxSymbols > 1 && '（最多 5 只，逗号分隔）'}</span>
+          <input className={inputCls} value={codes} maxLength={100} disabled={test.isPending} onChange={event => setCodes(event.target.value)} />
+        </label>}
+        <button type="submit" aria-label={`试拉 ${plugin.display_name}`} disabled={test.isPending || invalid}
+          className="h-9 shrink-0 rounded-btn border border-accent/35 px-3 text-sm font-medium text-accent hover:bg-accent/10 disabled:opacity-50">
+          {test.isPending ? '正在试拉…' : '试拉数据'}
+        </button>
+      </form>
+      {plugin.billing === 'points' && <p className="text-xs text-secondary">试拉使用当前供应商账户额度。</p>}
+      {error ? <p role="alert" className="break-words text-xs text-danger">{error}</p> : receipt && (
+        <p role="status" className="break-words text-xs text-secondary">
+          {test.variables?.symbols.length ? `${test.variables.symbols.join('、')} · ` : ''}
+          {sampleCount > 0 ? `收到 ${sampleCount.toLocaleString('zh-CN')} 条样本` : '本次请求没有返回样本'}
+          {marketSnapshot && receipt.rows > sampleCount && ` · 来源报告覆盖 ${receipt.rows.toLocaleString('zh-CN')} 只标的`}
+        </p>
+      )}
+    </section>
+  )
+}
+
 function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
   refresh: () => void
   plugin: PluginDataSourceItem
@@ -1116,6 +1167,8 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
         </div>
       </div>
 
+      {plugin.origin !== 'external' && plugin.available && plugin.can_test && plugin.datasets.length > 0 &&
+        <NativeSourceTest plugin={plugin} matrixCaps={matrixCaps} />}
       <ExtensionSlot name="settings.data-sources.detail-actions" context={{ plugin, refresh }} />
       <NativeSourcePulls plugin={plugin} refresh={refresh} />
 

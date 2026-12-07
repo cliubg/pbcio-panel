@@ -688,6 +688,7 @@ def _register_one_plugin(manifest: dict) -> None:
             old.replace(provider)
         else:
             _PROVIDERS[name] = ManagedProvider(provider)
+        _PLUGIN_STATUS[name]["can_test"] = callable(getattr(provider, "test_dataset", None))
         logger.info("内置插件 %s 已注册 (runtime=%s)", name, runtime)
     except Exception as e:  # noqa: BLE001
         # 声称可用但 import 失败 → 标记不可用, 避免启动崩溃

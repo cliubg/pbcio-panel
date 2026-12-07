@@ -556,6 +556,7 @@ def test_plugin_key_masked_from_secrets_then_env(monkeypatch):
     # 注册进插件状态: 数据源列表接口据此常驻展示 (而非仅保存后瞬时显示)
     loader._register_one_plugin(loader.plugin_manifest("fuyao"))
     assert loader._PLUGIN_STATUS["fuyao"]["api_key_masked"] == "stor••••••-999"
+    assert next(item for item in loader.list_plugins() if item["name"] == "fuyao")["can_test"]
 
 
 # ---- 设置页试拉 ----

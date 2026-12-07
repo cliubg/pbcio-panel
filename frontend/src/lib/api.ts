@@ -3263,6 +3263,7 @@ export const api = {
     request<DataSourceTestResult>('/api/settings/data-sources/test', {
       method: 'POST',
       body: JSON.stringify({ provider, dataset, symbols, config }),
+      timeoutMs: 45_000,
     }),
   updateDataProviders: (cfg: Partial<Pick<Preferences, ProviderField>>) =>
     request<Pick<Preferences, ProviderField>>(
