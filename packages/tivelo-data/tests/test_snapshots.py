@@ -329,6 +329,26 @@ def test_d08_concurrent_publish_and_reference_protection(make_bar, make_engine):
     assert reopened.dataset_version(versions[0].version_id) == versions[0]
 
 
+def test_dataset_manifest_publication_reserves_index_writer(make_bar, make_engine, monkeypatch):
+    engine, _, plan = make_engine((make_bar(),))
+    candidate = engine.sync(plan)
+    store = engine.store
+    write = store.write_atomic
+    published = []
+
+    def verify_writer_lock(relative, content):
+        with store.connection() as competitor:
+            competitor.execute("PRAGMA busy_timeout=0")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                competitor.execute("BEGIN IMMEDIATE")
+        write(relative, content)
+        published.append(relative)
+
+    monkeypatch.setattr(store, "write_atomic", verify_writer_lock)
+    version = engine.publish(candidate)
+    assert published == [f"dataset_versions/{version.version_id}/manifest.json"]
+    assert store.dataset_version(version.version_id) == version
+
 
 @pytest.mark.parametrize("existing", [b"candidate", b"different"])
 def test_concurrent_immutable_manifest_preserves_the_first_writer(tmp_path, monkeypatch, existing):

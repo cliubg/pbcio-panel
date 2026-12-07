@@ -275,8 +275,8 @@ class SnapshotStore:
         self.validate_candidate_files(candidate)
         version = candidate.version
         relative = f"dataset_versions/{version.version_id}/manifest.json"
-        # Content-addressed files are invisible until the index commit. Copy and
-        # hash outside the index lock so readers can pin existing snapshots.
+        # Copy and hash fact files outside the index lock so readers can pin
+        # existing snapshots. Publish the version manifest with its index row.
         for index, artifact in enumerate(version.contents.artifacts):
             destination = self.path(artifact.path)
             durable_mkdir(destination.parent)
@@ -314,8 +314,8 @@ class SnapshotStore:
                         )
                 finally:
                     temporary.unlink(missing_ok=True)
-        self.write_atomic(relative, canonical_bytes(version))
         with self.transaction() as connection:
+            self.write_atomic(relative, canonical_bytes(version))
             connection.execute(
                 "INSERT OR IGNORE INTO versions VALUES (?, ?, ?)",
                 (version.version_id, version.contents.dataset_id, relative),
