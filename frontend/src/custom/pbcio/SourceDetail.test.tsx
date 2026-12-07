@@ -56,7 +56,7 @@ it('uses the original Fuyao card for derivatives research and requires a contrac
     await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><NativeResearchSourceDetail plugin={plugin} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
     expect(host.textContent).toContain('Fuyao 股指期货')
     expect(host.querySelector('input[type="password"]')).toBeNull()
-    expect(host.textContent).toContain('合约、基金或基准指数代码')
+    expect(host.textContent).toContain('实际合约代码')
     const sync = [...host.querySelectorAll('button')].find(button => button.textContent === '立即同步')!
     expect(sync.disabled).toBe(true)
   } finally {

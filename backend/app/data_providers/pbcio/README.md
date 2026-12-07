@@ -35,6 +35,7 @@ result = source.fetch("daily", {
 | nasdaq | catalog, trading_status, daily | 官方挂牌目录、当前停牌RSS及网站历史报价。日线起止日期须 ISO，最多每批25证券、每证券5000条，核对响应代码及总行数。股票历史复权口径未明时标 source_adjustment_basis_unverified。目录剔除已证实非普通证券，未定型继续保留报告。 |
 | sec | catalog, company_profiles, financials, filings | EDGAR submissions 与 companyfacts，US GAAP/IFRS。档案、财报和申报最多每批 25 个代码。每家保留单独的发行人和报表覆盖。访问拒绝或限流时停止剩余标的。catalog 用于定位发行人，市场覆盖以挂牌目录为分母。旧 CIK 候选须经 SEC 当前证券列表核实。 |
 | tushare | catalog, daily, fund_profiles, fund_managers, fund_nav, fund_dividends, fund_holdings, fund_assets, adj_factor, futures_contracts, futures_daily, price_limits, yield_curve, series, etf_profiles | 所有接口按现有真实权益查询。官方接口存在不等于账户有权。标准化保留原字段。 |
+| cffex | futures_daily | 中金所公开日统计。按文件中的实际交易日读取 IF、IH、IC、IM 的真实合约，保留收盘价与结算价。最多一次请求区间 31 个自然日。 |
 | alpaca | daily | 现有 Key 的 IEX/SIP 权益，明确 feed、交易所时区和复权设置。 |
 | yahoo | catalog, daily, series | 原美股、原指数、ICE DXY。规范版本 `yahoo-daily-v2`，默认 OHLC 已拆股调整；`adjusted` 再含分红调整。保留 `raw_quote_ohlc` 及其口径。firstTradeDate 是源方首交易日元数据，不能单独当官方 IPO 确认。 |
 | fred | catalog, series, daily | FRED 原序列，DEXCHUS 为纽约时点美元人民币，不是中间价。Brent 官方 ID 为 DCOILBRENTEU。daily 只接受官方元数据明确 units=Index、frequency_short=D 的指数，保留收盘、开高低留空。Nasdaq 美国基准11行业的回报版本未明时标 index_return_basis_unverified。HXC.US 固定映射同原中国金龙 NASDAQHXC，保留 price_index；不把其他指数替成金龙。 |
@@ -70,6 +71,7 @@ result = source.fetch("daily", {
 - CFETS 曲线查询自动拆为 28 日窗口，官方每页最多 50，检查总页数、重复页和完整行数。实测公开历史当前只返回近数月，历史开始日按真实值报告，不能宣称一年完整。
 - `CFETS_RMB.CN/CFETS_BIS_RMB.CN/CFETS_SDR_RMB.CN` 是公布频率的人民币指数，常为周频；`CFETS_USDCNY.CN` 是日频中间价。长窗口自动拆分，不能用周频补造每日值。
 - `tushare/futures_contracts` 仅取 CFFEX 的 IF/IH/IC/IM 实际合约，保留最后交易/交割日；`futures_daily` 保留收盘、结算、成交量、持仓。连续合约不能替代明确到期合约计算年化贴水。
+- 中金所日统计在原数据源清单中默认停用。试拉验证最近已发布文件，正式同步按指定交易日或区间执行。针对同一天的多个合约共用一份日统计。缺失或未返回文件的交易日记录在任务回执中，后续可重试。机构用途和留存范围需核对，原发布地址使用公开 HTTP。[中金所日统计](http://www.cffex.com.cn/cn/rtj.html)
 - `tushare/price_limits` 调用 stk_limit，参数 date 为交易日，返回真实 up_limit/down_limit/pre_close，禁止按板块涨跌幅规则估算替代。
 - Tushare 日线多代码请求在源内拆为最多25个逐证券请求。指数接口实测不接受逗号拼接；部分失败保留成功结果并返回 failed_symbols，持续调度无需依赖一次性回填脚本。
 

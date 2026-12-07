@@ -20,7 +20,7 @@ SOURCE_TITLES = {
     'yahoo': 'Yahoo', 'fred': 'FRED', 'fed_h10': '美联储 H.10', 'eia': '美国能源信息署', 'treasury': '美国财政部', 'chinabond': '中债',
     'chinamoney': '中国货币网', 'choice': 'Choice', 'eastmoney': '东方财富公开数据',
     'shenwan': '申万宏源', 'hsi': '恒生指数', 'tickflow_free': 'TickFlow 美股及港股',
-    'ifind': '同花顺 iFinD', 'wind': '万得 Wind API', 'csi': '中证指数', 'sina': '新浪财经',
+    'ifind': '同花顺 iFinD', 'wind': '万得 Wind API', 'csi': '中证指数', 'sina': '新浪财经', 'cffex': '中金所日统计',
 }
 
 SOURCE_TERMS = {
@@ -32,6 +32,7 @@ SOURCE_TERMS = {
     'wind': ('使用已有的 Wind API 配置与数据权益。资料、净值和日线分别核对权限。', 'https://aifinmarket.wind.com.cn/'),
     'ifind': ('按已开通的账户权限选择 HTTP API 或 MCP。两种连接各自测试。', 'https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/deploy.html'),
     'fuyao': ('股指期货使用实际合约并与对应现货指数同日核对。', 'https://fuyao.aicubes.cn/docs/api-reference/futures-prices/'),
+    'cffex': ('日统计通常在收盘后发布，使用公开 HTTP 地址。机构用途及数据留存范围须按现有授权核对。', 'http://www.cffex.com.cn/cn/rtj.html'),
 }
 SOURCE_SERIES = {
     'fed_h10': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}],

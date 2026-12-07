@@ -2,7 +2,7 @@
 
 PBCIO 把市场研究、资产比较、策略检验和数据更新放在同一套本地工作台。它基于 TSP v0.4.3，保留现有 A 股、回测和监控功能，再将股票、债券、外汇、商品和境内公募基金纳入统一的入口。Mac 窗口与浏览器可使用同一后台、数据目录、自选和策略台账。
 
-**v1.0.0 正在验收。** 当前可检查 `custom/quant-workbench` 开发分支的软件和文档。正式安装包、说明站及发布状态见[版本与下载](docs/guide/releases.md)。
+**v1.0.0 正在验收。** `custom/quant-workbench` 提供开发候选和对应文档。[安装与首次运行](docs/guide/quick-start.md) · [使用指南](docs/guide/navigation.md) · [版本与发布状态](docs/guide/releases.md)
 
 ## 你可以在这里做什么
 
@@ -42,7 +42,19 @@ DATA_DIR="$HOME/pbcio-data" uv run --no-sync python -m uvicorn app.main:app --ho
 | 安装、维护与排查 | [升级、备份与恢复](docs/guide/maintenance.md) · [常见问题](docs/guide/faq.md) · [版本与下载](docs/guide/releases.md) |
 | 开发与扩展 | [架构与开发](docs/guide/development.md) · [现行技术契约](docs/README.md) · [贡献指南](CONTRIBUTING.md) |
 
-独立说明站由 `docs/guide/` 的同一套内容生成。可在 `docs` 目录运行 `pnpm install --frozen-lockfile`、`pnpm build`、`pnpm check` 和 `pnpm preview`，再打开[本机说明站](http://127.0.0.1:4173/pbcio-panel/)。公开地址以正式发布记录为准。
+## 独立说明网站
+
+说明网站由 `docs/guide/` 的同一套文档生成，提供目录和中文搜索。在仓库根目录运行以下命令可本机预览。
+
+```bash
+cd docs
+pnpm install --frozen-lockfile
+pnpm build
+pnpm check
+pnpm preview
+```
+
+打开终端显示的本机地址，路径为 `/pbcio-panel/`。默认预览入口为 [http://127.0.0.1:4173/pbcio-panel/](http://127.0.0.1:4173/pbcio-panel/)。公开说明站随正式版发布，进度见[版本与发布状态](docs/guide/releases.md)。
 
 <a id="license"></a>
 

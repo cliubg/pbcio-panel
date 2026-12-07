@@ -5,6 +5,7 @@ import { tokenizeSearch } from './search'
 
 const version = readFileSync(fileURLToPath(new URL('../../PBCIO_VERSION', import.meta.url)), 'utf8').trim()
 const repository = 'https://github.com/cliubg/pbcio-panel'
+const sourceRef = version.includes('-') ? 'custom/quant-workbench' : 'main'
 
 export default defineConfig({
   lang: 'zh-CN',
@@ -21,6 +22,15 @@ export default defineConfig({
     ['meta', { property: 'og:description', content: '研究资产，检验策略，管理可追溯的数据。' }],
   ],
   sitemap: { hostname: 'https://cliubg.github.io/pbcio-panel/' },
+  transformPageData(page) {
+    if (page.relativePath === 'releases.md') page.frontmatter.pbcioVersion = version
+    const actions = page.frontmatter.hero?.actions
+    if (page.relativePath === 'index.md' && Array.isArray(actions)) {
+      actions.push({
+        theme: 'alt', text: '查看项目 README', link: `${repository}/blob/${sourceRef}/README.md`,
+      })
+    }
+  },
   themeConfig: {
     logo: '/pbcio-mark.svg',
     siteTitle: 'PBCIO',
@@ -57,7 +67,7 @@ export default defineConfig({
         { text: '许可与数据权益', link: '/licenses' },
       ] },
     ],
-    socialLinks: [{ icon: 'github', link: repository }],
+    socialLinks: [{ icon: 'github', link: `${repository}/tree/${sourceRef}` }],
     search: { provider: 'local', options: {
       miniSearch: { options: { tokenize: tokenizeSearch }, searchOptions: { combineWith: 'AND' } },
       locales: { root: { translations: {

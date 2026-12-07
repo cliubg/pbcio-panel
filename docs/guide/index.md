@@ -12,9 +12,6 @@ hero:
     - theme: alt
       text: 了解工作流程
       link: /navigation
-    - theme: alt
-      text: 查看源码
-      link: https://github.com/cliubg/pbcio-panel
 ---
 
 ## 从研究问题进入工作台

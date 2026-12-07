@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from .base import FetchResult, ResearchProvider, SourceError
+from .cffex import CffexProvider
 from .chinamoney import ChinamoneyProvider
 from .choice import ChoiceProvider
 from .csi import CsiProvider
@@ -64,6 +65,7 @@ def probe_request(name: str, config: dict | None = None) -> dict[str, Any]:
         'ifind': ('capabilities', {}),
         'wind': ('daily', {'symbol': '000300.SH', 'asset_type': 'index', 'market': 'CN', **window}),
         'fuyao': ('daily', {'symbol': '000300.SH', 'asset_type': 'index', 'market': 'CN', **window}),
+        'cffex': ('futures_daily', {'recent': True}),
         'csi': ('index_constituents', {'symbol': '000300.SH'}),
         'sina': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
     }
@@ -82,7 +84,7 @@ _PROVIDERS: dict[str, type[ResearchProvider]] = {
         ChinamoneyProvider, ChoiceProvider, EastmoneyProvider, ShenwanProvider, HsiProvider,
         TickflowFreeProvider,
         IfindProvider,
-        FuyaoResearchProvider,
+        FuyaoResearchProvider, CffexProvider,
         WindProvider,
         CsiProvider,
         SinaProvider,
@@ -211,6 +213,10 @@ def provider_specs() -> list[dict[str, Any]]:
         ),
         "fuyao": (
             "Fuyao 指数、期货与基金", "共用现有 Fuyao Key。提供实际股指期货合约、对应现货指数、公募目录、档案、经理和净值。",
+            [],
+        ),
+        "cffex": (
+            "中金所日统计", "按交易日读取 IF、IH、IC、IM 实际合约的收盘价及结算价。",
             [],
         ),
         "eastmoney": (

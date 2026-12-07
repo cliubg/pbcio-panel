@@ -159,6 +159,9 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const choices = source.dataset_choices?.[base.dataset] ?? []
   const nativeDirectory = source.native_plugin && base.dataset === 'catalog'
   const requiresSymbol = Boolean(source.native_plugin && !nativeDirectory)
+  const futures = base.dataset === 'futures_daily' || base.dataset === 'futures_contracts'
+  const codeLabel = futures ? '实际合约代码' : '股票、基金或指标代码'
+  const codePlaceholder = futures ? '例如 IF2612.CFX' : requiresSymbol ? '例如 000300.SH 或 110022.OF' : '留空使用默认范围'
   const requestedSymbol = search.get('symbol') || String(base.params.symbol || '')
   const [symbol, setSymbol] = useState(choices.length && !choices.some(choice => choice.symbol === requestedSymbol) ? choices[0].symbol : requestedSymbol)
   const [history, setHistory] = useState(false)
@@ -205,7 +208,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
           setHistory(false)
         }}>{syncPlans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || item.name || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{datasets.filter(dataset => !syncPlans.some(item => requestOf(item).dataset === dataset)).map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
         {choices.length ? <label className="flex min-w-0 flex-col gap-1 text-sm">选择指标<select aria-label="选择指标" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)}>{choices.map(choice => <option key={choice.symbol} value={choice.symbol}>{choice.label}</option>)}</select></label>
-          : !source.dataset_choices && !nativeDirectory && <label className="flex min-w-0 flex-col gap-1 text-sm">{requiresSymbol ? '合约、基金或基准指数代码' : '指定股票、基金或指标代码（可选）'}<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder={requiresSymbol ? '例如 IF2612.CFX 或 110022.OF' : '留空使用默认范围'} /></label>}
+          : !source.dataset_choices && !nativeDirectory && <label className="flex min-w-0 flex-col gap-1 text-sm">{codeLabel}{!requiresSymbol && '（可选）'}<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder={codePlaceholder} /></label>}
       </div>
       <p className="text-xs text-secondary">同步范围：{scope}。</p>
       {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => setHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
