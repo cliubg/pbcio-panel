@@ -10,10 +10,11 @@ from app.data_providers import pbcio
 DAY = "2026-12-04"
 
 
-def disclosure(record, code, *, fund=17, nav="1.2", accumulated="2.3", day=DAY):
+def disclosure(record, code, *, fund=17, nav="1.2", accumulated="2.3", day=DAY, bulletin=None, form=None):
     return {
         "idStr": record, "code": code, "valuationDate": day, "fund": {"idStr": fund, "raiseCurrency": ""},
         "shareNetValue": nav, "totalNetValue": accumulated, "gainPerWan": "0.45",
+        "uploadInfoDetail": {"idStr": bulletin}, "classification": {"code": form},
     }
 
 
@@ -72,6 +73,65 @@ def test_official_market_pages_map_only_unambiguous_registered_fund_shares(monke
     assert result.metadata["ambiguous_fund_shares"] == 2
     assert result.metadata["conflicting_nav_shares"] == 1
     assert result.metadata["invalid_nav_rows"] == 1
+    assert result.metadata["partial"] is True
+
+
+@pytest.mark.parametrize("params", [{"date": DAY}, {"symbol": "100001.OF", "date": DAY}])
+def test_nav_uses_first_share_class_of_the_same_bulletin(params, monkeypatch):
+    rows = [
+        disclosure(1, "100001", nav="1.25", accumulated="1.5", bulletin=71, form="2030-1030"),
+        disclosure(2, "100001", nav="1.27", accumulated="1.52", bulletin=71, form="2030-1010"),
+    ]
+    source, _ = provider(monkeypatch, rows, {"100001": {"100001.OF"}})
+    result = source.fetch("fund_nav", params)
+    row, = result.rows
+    assert (row["symbol"], row["unit_nav"], row["accum_nav"]) == ("100001.OF", 1.27, 1.52)
+    assert row["source_record_id"] == "2"
+    assert row["source_disclosure_id"] == "71"
+    assert row["source_nav_scope"] == "share_class"
+    assert row["source_fund_level_record_ids"] == ["1"]
+    assert result.metadata["resolved_fund_level_conflicts"] == 1
+    assert result.metadata["conflicting_nav_shares"] == 0
+    assert result.metadata["partial"] is False
+
+
+@pytest.mark.parametrize("bulletin", [72, None])
+def test_different_or_unidentified_bulletins_keep_the_nav_conflict(bulletin, monkeypatch):
+    rows = [
+        disclosure(1, "100001", nav="1.25", bulletin=71, form="2030-1030"),
+        disclosure(2, "100001", nav="1.27", bulletin=bulletin, form="2030-1010"),
+    ]
+    source, _ = provider(monkeypatch, rows, {"100001": {"100001.OF"}})
+    result = source.fetch("fund_nav", {"date": DAY})
+    assert result.rows == []
+    assert result.metadata["conflicting_nav_shares"] == 1
+    assert result.metadata["resolved_fund_level_conflicts"] == 0
+
+
+def test_two_distinct_share_values_remain_a_conflict_within_one_bulletin(monkeypatch):
+    rows = [
+        disclosure(1, "100001", nav="1.25", bulletin=71, form="2030-1030"),
+        disclosure(2, "100001", nav="1.27", bulletin=71, form="2030-1010"),
+        disclosure(3, "100001", nav="1.29", bulletin=71, form="2030-1010"),
+    ]
+    source, _ = provider(monkeypatch, rows, {"100001": {"100001.OF"}})
+    result = source.fetch("fund_nav", {"date": DAY})
+    assert result.rows == []
+    assert result.metadata["conflicting_nav_shares"] == 1
+    assert result.metadata["resolved_fund_level_conflicts"] == 0
+
+
+def test_missing_class_nav_does_not_fall_back_to_same_bulletin_fund_total(monkeypatch):
+    rows = [
+        disclosure(1, "100001", nav="1.25", bulletin=71, form="2030-1030"),
+        disclosure(2, "100001", nav="", bulletin=71, form="2030-1010"),
+        disclosure(3, "100002", nav="1.4", bulletin=73, form="2030-1030"),
+    ]
+    source, _ = provider(monkeypatch, rows, {"100001": {"100001.OF"}, "100002": {"100002.OF"}})
+    result = source.fetch("fund_nav", {"date": DAY})
+    assert [(row["symbol"], row["unit_nav"]) for row in result.rows] == [("100002.OF", 1.4)]
+    assert result.metadata["missing_disclosed_share_nav"] == 1
+    assert result.metadata["failed_symbols"][0]["category"] == "missing_share_nav"
     assert result.metadata["partial"] is True
 
 

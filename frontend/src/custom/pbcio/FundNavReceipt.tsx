@@ -3,6 +3,8 @@ const FIELDS = [
   ['missing_unit_nav_rows', '未披露单位净值'],
   ['unregistered_fund_shares', '目录未匹配'],
   ['ambiguous_fund_shares', '份额待核实'],
+  ['resolved_fund_level_conflicts', '已按份额核对'],
+  ['missing_disclosed_share_nav', '份额净值缺失'],
   ['conflicting_nav_shares', '同日净值冲突'],
   ['invalid_nav_rows', '净值格式异常'],
 ] as const

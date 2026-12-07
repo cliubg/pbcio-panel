@@ -308,6 +308,7 @@ it('reads a specified fund share instead of the market update and shows disclosu
     id: 'nav-job', request, status: 'partial', attempts: 1, created_at: '2026-12-06T00:00:00Z',
     started_at: null, finished_at: null, error: null, result: { rows_received: 2, metadata: {
       raw_record_count: 6, missing_unit_nav_rows: 3, unregistered_fund_shares: 1,
+      resolved_fund_level_conflicts: 2, missing_disclosed_share_nav: 1,
     } },
   }
   const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job: receipt })
@@ -326,6 +327,8 @@ it('reads a specified fund share instead of the market update and shows disclosu
     expect(host.textContent).toMatch(/原始披露\s*6/)
     expect(host.textContent).toMatch(/未披露单位净值\s*3/)
     expect(host.textContent).toMatch(/目录未匹配\s*1/)
+    expect(host.textContent).toMatch(/已按份额核对\s*2/)
+    expect(host.textContent).toMatch(/份额净值缺失\s*1/)
   } finally {
     await act(async () => root.unmount())
     client.clear(); host.remove()

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,27 @@ _API = "http://eid.csrc.gov.cn/fund/disclose/getPublicFundJZInfoMore.do"
 _PAGE_SIZE = 2000
 _MAX_RECORDS = 100000
 FUND_SHARE_CODE = re.compile(r"([0-9]{6})\.(OF|SH|SZ)")
+_FUND_LEVEL_FORM = "2030-1030"
+_FIRST_SHARE_CLASS_FORM = "2030-1010"
+_ISSUES = {
+    "unregistered_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
+    "ambiguous_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
+    "conflicting_nav_shares": ("conflicting_nav", "同日披露净值存在冲突"),
+    "missing_disclosed_share_nav": ("missing_share_nav", "同份公告的份额净值缺失"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _NavDisclosure:
+    record_id: int
+    disclosure_id: str
+    form: str
+    unit_nav: float | None
+    accum_nav: float | None
+
+    @property
+    def amounts(self) -> tuple[float | None, float | None]:
+        return self.unit_nav, self.accum_nav
 
 
 def request_window(params: dict) -> tuple[date, date]:
@@ -34,6 +56,10 @@ def request_window(params: dict) -> tuple[date, date]:
 def _identity(value) -> str:
     text = str(value)
     return text if re.fullmatch(r"[1-9][0-9]*", text) else ""
+
+
+def _object_id(value) -> str:
+    return _identity(value.get("idStr")) if isinstance(value, dict) else ""
 
 
 def _positive(value) -> float | None:
@@ -109,53 +135,76 @@ class CsrcEidProvider(ResearchProvider):
         return self._normalize(raw, shares, first, last)
 
     def _normalize(self, raw: list[dict], shares: dict, first: date, last: date) -> FetchResult:
-        observations = defaultdict(list)
+        observations: dict[tuple[str, str], list[_NavDisclosure]] = defaultdict(list)
         fund_ids = defaultdict(set)
         metadata = {
             "observation_kind": "fund_nav_date", "valuation_start": first.isoformat(), "valuation_end": last.isoformat(),
             "raw_record_count": len(raw), "missing_unit_nav_rows": 0, "invalid_nav_rows": 0,
             "unregistered_fund_shares": 0, "ambiguous_fund_shares": 0, "conflicting_nav_shares": 0,
+            "resolved_fund_level_conflicts": 0, "missing_disclosed_share_nav": 0,
         }
         for entry in raw:
             code = str(entry.get("code") or "")
-            fund = entry.get("fund")
-            fund_id = _identity(fund.get("idStr")) if isinstance(fund, dict) else ""
-            fund_ids[code].add(fund_id)
+            fund_ids[code].add(_object_id(entry.get("fund")))
             unit_nav = _positive(entry.get("shareNetValue"))
             if unit_nav is None:
                 field = "missing_unit_nav_rows" if entry.get("shareNetValue") in (None, "", "-", "--") else "invalid_nav_rows"
                 metadata[field] += 1
-                continue
+            classification = entry.get("classification")
+            form = str(classification.get("code") or "") if isinstance(classification, dict) else ""
             observations[(code, entry["valuationDate"])].append(
-                (unit_nav, _positive(entry.get("totalNetValue")), int(entry["idStr"])),
+                _NavDisclosure(int(entry["idStr"]), _object_id(entry.get("uploadInfoDetail")),
+                               form, unit_nav, _positive(entry.get("totalNetValue"))),
             )
         rows, failures = [], []
-        for (code, day), records in sorted(observations.items()):
+        for (code, day), disclosed in sorted(observations.items()):
+            records = [record for record in disclosed if record.unit_nav is not None]
+            if not records:
+                continue
             symbols = shares.get(code, set())
             field = ""
+            fund_level_ids = []
+            resolved_conflict = False
             if not symbols:
                 field = "unregistered_fund_shares"
             elif len(symbols) != 1 or len(fund_ids[code]) != 1 or "" in fund_ids[code]:
                 field = "ambiguous_fund_shares"
-            elif len({(value, accumulated) for value, accumulated, _ in records}) != 1:
+            else:
+                bulletins = {record.disclosure_id for record in disclosed}
+                forms = {record.form for record in disclosed}
+                if len(bulletins) == 1 and "" not in bulletins and forms == {_FUND_LEVEL_FORM, _FIRST_SHARE_CLASS_FORM}:
+                    # The same bulletin can report the fund and its share class under the same code.
+                    fund_level_ids = sorted(record.record_id for record in disclosed if record.form == _FUND_LEVEL_FORM)
+                    resolved_conflict = len({record.amounts for record in records}) > 1
+                    records = [record for record in records if record.form == _FIRST_SHARE_CLASS_FORM]
+                    if not records:
+                        field = "missing_disclosed_share_nav"
+            if not field and len({record.amounts for record in records}) != 1:
                 field = "conflicting_nav_shares"
             if field:
                 metadata[field] += 1
                 if len(failures) < 30:
+                    reason, message = _ISSUES[field]
                     failures.append({
                         "symbol": next(iter(symbols)) if len(symbols) == 1 else code,
-                        "category": "conflicting_nav" if field == "conflicting_nav_shares" else "identity",
-                        "message": "同日披露净值存在冲突" if field == "conflicting_nav_shares" else "披露代码无法唯一对应基金份额",
+                        "category": reason, "message": message,
                     })
                 continue
-            value, accumulated, record_id = min(records, key=lambda item: item[2])
-            rows.append({
+            record = min(records, key=lambda item: item.record_id)
+            row = {
                 "symbol": next(iter(symbols)), "native_symbol": code, "date": day, "date_role": "fund_nav_date",
-                "value": value, "unit_nav": value, "accum_nav": accumulated, "currency": None,
-                "unit": "source_currency/share", "source_record_id": str(record_id),
+                "value": record.unit_nav, "unit_nav": record.unit_nav, "accum_nav": record.accum_nav, "currency": None,
+                "unit": "source_currency/share", "source_record_id": str(record.record_id),
                 "source_fund_id": next(iter(fund_ids[code])), "publication_source": "证监会基金电子披露",
                 "source_url": _PUBLIC_PAGE,
-            })
+            }
+            if record.disclosure_id:
+                row["source_disclosure_id"] = record.disclosure_id
+            if fund_level_ids:
+                row.update(source_nav_scope="share_class",
+                           source_fund_level_record_ids=[str(record_id) for record_id in fund_level_ids])
+            metadata["resolved_fund_level_conflicts"] += int(resolved_conflict)
+            rows.append(row)
         metadata["partial"] = bool(failures or metadata["invalid_nav_rows"])
         metadata["failed_symbols"] = failures
         return FetchResult(rows, self.name, metadata)

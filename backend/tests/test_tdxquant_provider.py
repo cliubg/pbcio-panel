@@ -11,7 +11,7 @@ import logging
 import math
 import os
 import stat
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -916,28 +916,44 @@ def test_minute_zero_parse_diagnostic_rate_limited(caplog):
     assert caplog.text.count("解析为 0 行") == 3  # 全市场轮不刷屏
 
 
-def test_get_intraday_batch_today_only():
+@pytest.mark.parametrize(
+    ("utc_time", "current_session"),
+    [("2026-10-11T20:00:00+00:00", False), ("2026-10-12T06:30:00+00:00", True)],
+    ids=["before-open-utc-previous-date", "open-session"],
+)
+def test_get_intraday_batch_today_only(monkeypatch, utc_time, current_session):
+    instant = datetime.fromisoformat(utc_time)
+
+    class _MarketClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(tp, "datetime", _MarketClock)
     fake = _FakeClient()
-    today = date.today().strftime("%Y%m%d")
-    yday = (date.today() - timedelta(days=1)).strftime("%Y%m%d")
-    fake.his = {"600519.SH": _minute_raw([
-        (yday, "150000", 1250.0, 1250.0, 1250.0, 1250.0, 100_000.0, 12_500.0),  # 前日余量 → 过滤
-        (today, "093100", 1255.0, 1256.0, 1254.9, 1255.5, 123_400.0, 15_500.0),
-        (today, "093200", 1255.5, 1257.0, 1255.0, 1256.0, 88_800.0, 11_160.0),
-    ])}
+    rows = [("20261009", "150000", 1250.0, 1250.0, 1250.0, 1250.0, 100_000.0, 12_500.0)]
+    expected_times = []
+    if current_session:
+        rows.extend([
+            ("20261012", "093100", 1255.0, 1256.0, 1254.9, 1255.5, 123_400.0, 15_500.0),
+            ("20261012", "093200", 1255.5, 1257.0, 1255.0, 1256.0, 88_800.0, 11_160.0),
+        ])
+        expected_times = [datetime(2026, 10, 12, 9, 31), datetime(2026, 10, 12, 9, 32)]
+    fake.his = {"600519.SH": _minute_raw(rows)}
     df = _provider(fake).get_intraday_batch(["600519.SH"])
-    assert df.height == 2  # 只保留今日行
+    assert df["datetime"].to_list() == expected_times
+    assert fake.his_calls[0]["end"] == instant.astimezone(_BEIJING).replace(tzinfo=None)
     assert fake.his_calls[0]["period"] == "1m"
 
 
-def test_get_intraday_latest_universe_default():
+def test_get_intraday_latest_universe_default(monkeypatch):
+    monkeypatch.setattr(tp, "datetime", _FixedDT)
     fake = _FakeClient()
     fake.universe = ["600000.SH", "000001.SZ"]
-    today = date.today().strftime("%Y%m%d")
     for sym in fake.universe:
         fake.his[sym] = _minute_raw([
-            (today, "093100", 10.0, 10.1, 9.9, 10.0, 50_000.0, 500.0),
-            (today, "093200", 10.0, 10.1, 9.9, 10.0, 50_000.0, 500.0),
+            ("20261011", "093100", 10.0, 10.1, 9.9, 10.0, 50_000.0, 500.0),
+            ("20261011", "093200", 10.0, 10.1, 9.9, 10.0, 50_000.0, 500.0),
         ])
     df = _provider(fake).get_intraday_latest(count=3)
     assert df.height == 4  # 每只 2 根
