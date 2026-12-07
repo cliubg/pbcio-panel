@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
+from app.backtest.native_daily_snapshot import daily_snapshot_summary
 from app.services.engine_jobs.artifact_records import read_published_report
 from app.services.engine_jobs.result_export import DOWNLOAD_CHUNK, prepare_result_zip
 from app.services.engine_jobs.storage import JobError
@@ -97,12 +98,17 @@ def result_zip(request: Request, job_id: str, node_id: str):
     return invoke(download)
 
 
+def archived_daily_snapshot(request: Request, job_id: str, node_id: str):
+    return invoke(lambda: daily_snapshot_summary(archive_store(request), job_id, node_id))
+
+
 def recovery_router() -> APIRouter:
     recovery = APIRouter()
     # Reserve execution routes that otherwise look like job IDs.
     for path in ("/schema", "/inputs", "/price-views", "/schedules", "/schedules/{rest:path}"):
         recovery.add_api_route(PREFIX + path, unavailable, methods=["GET"], include_in_schema=False)
     recovery.include_router(router)
+    recovery.add_api_route(PREFIX + "/{job_id}/snapshots/{node_id}", archived_daily_snapshot, methods=["GET"])
     recovery.add_api_route(PREFIX, unavailable, methods=["POST"], include_in_schema=False)
     recovery.add_api_route(PREFIX + "/{rest:path}", unavailable, methods=["GET", "POST"], include_in_schema=False)
     return recovery

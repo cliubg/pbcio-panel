@@ -583,6 +583,45 @@ test('capture results show snapshot identity and coverage without querying for a
   expect(host.textContent).toContain('按采集时点重建')
 })
 
+test.each([true, false])('archive recovery handles daily replay eligibility %s', async (replayable) => {
+  const routed = captureRequest.nodes[0].capture!.datasets[0]
+  if (routed.kind !== 'tsp_daily') throw new Error('expected sample daily source')
+  const archivedRequest: EngineJobRequest = replayable ? {
+    ...captureRequest,
+    nodes: [{ node_id: 'prices', capture: { datasets: [
+      { ...routed, kind: 'tsp_repository_daily', layout: 'daily_raw_v1' },
+      {
+        kind: 'tsp_repository_factors', layout: 'event_factors_v1',
+        representation: 'cumulative_forward', baseline_date: '2025-07-01',
+        expected_provider: routed.expected_provider, symbols: routed.symbols,
+        request: { ...routed.request, dataset_id: 'factors', record_type: 'adjustment_factor',
+          timeframe: null, price_basis: null },
+      },
+    ] } }],
+  } : captureRequest
+  vi.mocked(api.engineJobPlan).mockResolvedValue({ ...plan, request: archivedRequest })
+  const completed = { ...job('a'), nodes: { 'prices.snapshot': {
+    status: 'succeeded' as const, attempts: [], artifact: null,
+  } } }
+  vi.mocked(api.engineJob).mockResolvedValue(completed)
+  vi.mocked(api.engineJobs).mockResolvedValue({ items: [completed], execution_available: false })
+  const getSnapshot = vi.spyOn(api, 'engineJobSnapshot').mockResolvedValue({
+    snapshot_id: 'pinned', bundle_id: 'bundle', path: 'jobs/a/output', datasets: [],
+    backtest: { symbols: ['600000.SH'], start: '2025-07-01', end: '2025-07-02' },
+  })
+  await render(<EngineResearch />, '/research/engines?job=a&node=prices')
+  expect(button('生成日K快照').disabled).toBe(true)
+  expect(host.textContent).not.toContain('正在校验并读取快照')
+  if (replayable) {
+    expect(getSnapshot).toHaveBeenCalledWith('a', 'prices')
+    expect(host.querySelector('a[href="/backtest?snapshotJob=a&snapshotNode=prices"]')?.textContent)
+      .toContain('用此快照回测')
+  } else {
+    expect(getSnapshot).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('恢复后可查看此快照')
+  }
+})
+
 test.each([401, 403, 503])(
   'input service rejection %s disables form actions with a readable error',
   async (status) => {

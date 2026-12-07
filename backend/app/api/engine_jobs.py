@@ -124,6 +124,9 @@ def retry(request: Request, job_id: str):
 
 @execution_router.get("/{job_id}/snapshots/{node_id}")
 def snapshot(request: Request, job_id: str, node_id: str):
+    if getattr(request.app.state, "engine_job_manager", None) is None:
+        return engine_job_records.archived_daily_snapshot(request, job_id, node_id)
+
     def read():
         from app.services.engine_jobs.daily_snapshot import (
             daily_snapshot_scope,

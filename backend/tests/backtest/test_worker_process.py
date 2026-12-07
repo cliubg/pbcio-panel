@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import queue
+import subprocess
+import sys
 import threading
 from datetime import date, timedelta
 from pathlib import Path
@@ -11,7 +13,6 @@ import pytest
 
 from app.backtest import worker as worker_module
 from app.backtest.mining import benchmark_candidate
-from app.backtest.optimizer import OptimizeConfig
 from app.backtest.strategy import StrategyBacktestConfig
 from app.backtest.walkforward import WalkForwardConfig
 from app.backtest.worker import BacktestWorkerError, make_worker_task, run_worker_task
@@ -260,6 +261,58 @@ def test_strategy_stream_reuses_published_daily_snapshot_after_source_updates(tm
                 assert event == "event: error" and "日期必须在快照范围内" in error["message"]
                 event, error = run(snapshot=json.dumps({**ref, "snapshot_id": "0" * 64}))
                 assert event == "event: error" and "快照标识已改变" in error["message"]
+                # The ordinary replay uses the same published facts in a host
+                # process without any optional engine packages.
+                replay = subprocess.run(
+                    [sys.executable, "-c", """
+import importlib.abc,json,sys
+from datetime import date
+from pathlib import Path
+class BlockEngine(importlib.abc.MetaPathFinder):
+ def find_spec(self, fullname, *args):
+  if fullname.startswith('tivelo_'):
+   raise ModuleNotFoundError('Engine unavailable for native replay test', name=fullname)
+sys.meta_path.insert(0,BlockEngine())
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from app.api.engine_job_records import recovery_router
+from app.backtest.snapshot import SnapshotDailySource
+from app.services.engine_jobs.storage import JobStore
+from app.snapshot_refs import DailySnapshotRef
+directory = Path(sys.argv[1])
+ref = DailySnapshotRef.model_validate_json(sys.argv[2])
+app = FastAPI()
+app.include_router(recovery_router())
+app.state.engine_job_archive = JobStore(directory)
+response = TestClient(app).get(f'/api/engine-jobs/{ref.job_id}/snapshots/{ref.node_id}')
+assert response.status_code == 200,response.text
+assert response.json()['snapshot_id'] == ref.snapshot_id
+assert response.json()['backtest'] == {'symbols':['600000.SH'],'start':'2025-07-01','end':'2025-07-04'}
+assert TestClient(app).get(f'/api/engine-jobs/{ref.job_id}/snapshots/other').status_code == 404
+snapshot = SnapshotDailySource.open(directory,ref)
+panel = snapshot.read_panel(None,None,date(2025,7,1),date(2025,7,4),{'close'})
+assert panel['close'].to_list() == [5.0,5.2,5.4,5.6]
+assert panel['raw_close'].to_list() == [10.0,5.2,5.4,5.6]
+assert panel['volume'].to_list() == [1000.0]*4 and panel['amount'].to_list() == [500000.0]*4
+fact_file = next(snapshot.path.rglob('*.parquet'))
+original = fact_file.read_bytes()
+try:
+ fact_file.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+ response = TestClient(app).get(f'/api/engine-jobs/{ref.job_id}/snapshots/{ref.node_id}')
+ assert response.status_code == 400,response.text
+ try:
+  snapshot.read_panel(None,None,date(2025,7,1),date(2025,7,4),{'close'})
+ except ValueError as exc:
+  assert '校验失败' in str(exc)
+ else:
+  raise AssertionError('a changed archive file was accepted')
+finally:
+ fact_file.write_bytes(original)
+assert not any(name.startswith('tivelo_') for name in sys.modules)
+""", str(tmp_path), json.dumps(ref)],
+                    cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=30, check=False,
+                )
+                assert replay.returncode == 0, replay.stdout + replay.stderr
         finally:
             assert manager.shutdown()
     finally:

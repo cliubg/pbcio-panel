@@ -188,10 +188,15 @@ export function JobDetail({
   const selectedNode = nodeId || nodes[0]?.node_id || ''
   const capture = nodes.find((node) => node.node_id === selectedNode)?.capture
   const snapshotReady = !!capture && job.data?.nodes[`${selectedNode}.snapshot`]?.status === 'succeeded'
+  const canReadSnapshot = executionAvailable || (
+    capture?.datasets.length === 2 &&
+    capture.datasets.some((item) => item.kind === 'tsp_repository_daily' && item.layout === 'daily_raw_v1') &&
+    capture.datasets.some((item) => item.kind === 'tsp_repository_factors' && item.representation === 'cumulative_forward')
+  )
   const snapshot = useQuery({
     queryKey: QK.engineJobSnapshot(id, selectedNode),
     queryFn: () => api.engineJobSnapshot(id, selectedNode),
-    enabled: executionAvailable && snapshotReady && !unavailable(job.error),
+    enabled: canReadSnapshot && snapshotReady && !unavailable(job.error),
     retry: false,
   })
   const reportReady = !!selectedNode && job.data?.nodes[`${selectedNode}.report`]?.status === 'succeeded'
@@ -356,6 +361,7 @@ export function JobDetail({
       {capture ? (
         <section aria-label="采集快照" className="space-y-2 text-sm">
           {!snapshotReady ? <p className="text-secondary">此步骤尚未发布快照。</p>
+            : !canReadSnapshot ? <p className="text-secondary">研究任务执行服务暂不可用，恢复后可查看此快照。</p>
             : snapshot.error ? <ErrorNotice error={snapshot.error}>
               <Button disabled={snapshot.isFetching} onClick={() => void snapshot.refetch()}>重新读取快照</Button>
             </ErrorNotice>
