@@ -11,7 +11,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 COLLECT = runpy.run_path(str(ROOT / "packaging/pbcio_workbench_notices.py"))["collect_runtime_notices"]
-AUDIT = runpy.run_path(str(ROOT / "scripts/audit_pbcio_workbench_bundle.py"))["_audit_runtime_notices"]
+AUDIT_FUNCTIONS = runpy.run_path(str(ROOT / "scripts/audit_pbcio_workbench_bundle.py"))
+AUDIT_RUNTIME = AUDIT_FUNCTIONS["_audit_runtime_notices"]
+AUDIT_FRONTEND = AUDIT_FUNCTIONS["_audit_frontend_notices"]
 
 
 @pytest.fixture
@@ -61,13 +63,13 @@ def test_collect_uses_wheel_notice_and_audit_rejects_tampering(notice_fixture):
     item = index["distributions"]["sample"]["notices"][0]
     copied = licenses / item["path"]
     assert copied.read_bytes() == original.read_bytes()
-    assert AUDIT(bundle, licenses, {"sample.client"})["notice_count"] == 2
+    assert AUDIT_RUNTIME(bundle, licenses, {"sample.client"})["notice_count"] == 2
 
     with pytest.raises(ValueError, match="冻结模块"):
-        AUDIT(bundle, licenses, {"sample.client", "another_module"})
+        AUDIT_RUNTIME(bundle, licenses, {"sample.client", "another_module"})
     copied.write_bytes(b"tampered")
     with pytest.raises(ValueError, match="许可原文校验失败"):
-        AUDIT(bundle, licenses, {"sample.client"})
+        AUDIT_RUNTIME(bundle, licenses, {"sample.client"})
 
 
 def test_collect_reports_wheel_without_notice_or_matching_source(notice_fixture):
@@ -101,3 +103,22 @@ def test_collect_reports_file_without_an_owner(notice_fixture):
     unowned = workpath.parent / "external" / "library.dylib"
     with pytest.raises(ValueError, match=r"缺来源记录：library\.dylib"):
         COLLECT([[("library.dylib", str(unowned), "BINARY")]], root, workpath)
+
+
+def test_frontend_audit_checks_scoped_distribution_originals(tmp_path):
+    directory = tmp_path / "static" / "third-party"
+    relative = "distributions/@example/library/3.4.5/LICENSE"
+    notice = directory / relative
+    notice.parent.mkdir(parents=True)
+    notice.write_bytes(b"Original frontend license")
+    (directory / "frontend-notices.json").write_text(json.dumps({
+        "schema_version": 1,
+        "distributions": [{"name": "@example/library", "version": "3.4.5", "notices": [{
+            "path": relative, "sha256": sha256(notice.read_bytes()).hexdigest(), "source": "LICENSE",
+        }]}],
+    }), encoding="utf-8")
+
+    assert AUDIT_FRONTEND(tmp_path, directory)["distribution_count"] == 1
+    notice.write_bytes(b"Replaced notice")
+    with pytest.raises(ValueError, match="许可原文校验失败"):
+        AUDIT_FRONTEND(tmp_path, directory)

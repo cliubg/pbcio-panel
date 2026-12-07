@@ -36,6 +36,15 @@ def _sha256(path: Path) -> str:
         return file_digest(stream, "sha256").hexdigest()
 
 
+def _verify_notice(bundle: Path, directory: Path, entry: dict[str, str], folder: PurePosixPath) -> None:
+    relative = PurePosixPath(entry["path"])
+    if not relative.is_relative_to(folder) or ".." in relative.parts:
+        raise ValueError("许可路径超出指定目录")
+    path = (directory / relative).resolve()
+    if not path.is_relative_to(bundle) or _sha256(path) != entry["sha256"]:
+        raise ValueError(f"包内许可原文校验失败：{relative}")
+
+
 def _audit_runtime_notices(bundle: Path, licenses: Path, modules: set[str]) -> dict:
     index_path = licenses / "python-notices.json"
     manifest = json.loads(index_path.read_text(encoding="utf-8"))
@@ -49,27 +58,42 @@ def _audit_runtime_notices(bundle: Path, licenses: Path, modules: set[str]) -> d
     if observed_modules != manifest["frozen_modules"]:
         raise ValueError("冻结模块与许可清单中的构建记录不一致")
 
-    def verify(entry: dict[str, str], folder: PurePosixPath) -> None:
-        relative = PurePosixPath(entry["path"])
-        if not relative.is_relative_to(folder) or ".." in relative.parts:
-            raise ValueError("许可路径超出指定目录")
-        path = (licenses / relative).resolve()
-        if not path.is_relative_to(bundle) or _sha256(path) != entry["sha256"]:
-            raise ValueError(f"包内许可原文校验失败：{relative}")
-
-    verify(manifest["python"]["notice"], PurePosixPath("python"))
+    _verify_notice(bundle, licenses, manifest["python"]["notice"], PurePosixPath("python"))
     count = 1
     for key, component in manifest["distributions"].items():
         if not component["notices"] or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key):
             raise ValueError(f"冻结发行包缺许可原文：{key}")
         for entry in component["notices"]:
-            verify(entry, PurePosixPath("distributions") / key)
+            _verify_notice(bundle, licenses, entry, PurePosixPath("distributions") / key)
             count += 1
     return {
         "python_version": manifest["python"]["version"],
         "distribution_count": len(manifest["distributions"]),
         "notice_count": count,
         "frozen_module_count": observed_modules["count"],
+        "inventory_sha256": _sha256(index_path),
+    }
+
+
+def _audit_frontend_notices(bundle: Path, directory: Path) -> dict:
+    index_path = directory / "frontend-notices.json"
+    manifest = json.loads(index_path.read_text(encoding="utf-8"))
+    packages = manifest["distributions"]
+    if manifest["schema_version"] != 1 or not packages:
+        raise ValueError("前端发行包许可清单不完整")
+    checked = set()
+    count = 0
+    for item in packages:
+        name, version = item["name"], item["version"]
+        if (name, version) in checked or not item["notices"]:
+            raise ValueError(f"前端发行包许可清单不完整：{name}@{version}")
+        checked.add((name, version))
+        for entry in item["notices"]:
+            _verify_notice(bundle, directory, entry, PurePosixPath("distributions") / name / version)
+            count += 1
+    return {
+        "distribution_count": len(checked),
+        "notice_count": count,
         "inventory_sha256": _sha256(index_path),
     }
 
@@ -103,6 +127,7 @@ def audit(bundle: Path) -> dict:
         "commit": marker["commit"], "build_id": marker["build_id"], "binary_sha256": _sha256(binary),
         "engine_entries": [], "tickflow_sdk_entries": [], "notice_sha256": notice_hashes,
         "runtime_notices": _audit_runtime_notices(bundle, resources / "licenses", modules),
+        "frontend_notices": _audit_frontend_notices(bundle, resources / "static" / "third-party"),
     }
 
 

@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'node:path'
+import { thirdPartyNotices } from './scripts/thirdPartyNotices'
 
 // Lightweight Charts 5.2.1 uses viewport distances as canvas coordinates.
 // Normalize both distributions at the shared input handler, before hit testing.
@@ -40,7 +41,7 @@ const backendPort = process.env.BACKEND_PORT || '3018'
 const backendTarget = `http://${proxyHost}:${backendPort}`
 
 export default defineConfig({
-  plugins: [react(), scaleLightweightChartsPointer],
+  plugins: [react(), scaleLightweightChartsPointer, thirdPartyNotices()],
   experimental: {
     // 后端将资源挂到带版本的路径；分块预加载和 CSS 字体也须跟随该路径。
     renderBuiltUrl(_filename, { hostType }) {

@@ -1,4 +1,10 @@
 {
+  "fancy-canvas": {
+    "version": "2.1.0",
+    "file": "fancy-canvas-2.1.0-LICENSE",
+    "sha256": "52d2ba0c8f8f4532bd524358d679693ff3dd9e40c56fe0c0c63061ed0733aa18",
+    "source": "https://github.com/tradingview/fancy-canvas/blob/7ece7601f05b624496f485cee65789ad691427df/LICENSE"
+  },
   "proxy-tools": {
     "version": "0.1.0",
     "file": "proxy-tools-0.1.0-LICENSE.txt",
