@@ -4,12 +4,14 @@ import { Sparkles } from 'lucide-react'
 import { FinancialPlot } from '@/components/charts/FinancialPlot'
 import { PageHeader } from '@/components/PageHeader'
 import { toast } from '@/components/Toast'
-import { getResearchContext, setResearchContext, useResearchContext } from '@/lib/researchContext'
+import { getResearchContext, setResearchContext, usePageContext, useResearchContext } from '@/lib/researchContext'
 import type { AssistantContext } from '@/custom/assistant/client'
 import { openAssistant, sendMessage, setPageContext, useAssistantStore } from '@/custom/assistant/store'
 import type { PlotSeries } from '@/lib/lightweight-model'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import './research.css'
+
+export { usePageContext } from '@/lib/researchContext'
 
 export const inputClass = 'min-h-9 rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground max-w-full'
 export const buttonClass = 'pbcio-button min-h-9 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-overlay disabled:opacity-50'
@@ -40,27 +42,6 @@ export function useSelection() {
     })
   }
   return { params, update }
-}
-
-const pageContexts = new Map<symbol, { context: AssistantContext & { route: string }; priority: number; order: number }>()
-let contextOrder = 0
-function publishPageContext() {
-  const selected = [...pageContexts.values()].sort((a, b) => b.priority - a.priority || b.order - a.order)[0]
-  setResearchContext(selected?.context ?? null)
-}
-
-export function usePageContext(context: AssistantContext, enabled = true, priority = 1) {
-  const location = useLocation()
-  const owner = useRef(Symbol('page-context'))
-  const serialized = JSON.stringify(context)
-  useEffect(() => {
-    if (!enabled) return
-    const snapshot = { ...JSON.parse(serialized), route: location.pathname }
-    const key = owner.current
-    pageContexts.set(key, { context: snapshot, priority, order: ++contextOrder })
-    publishPageContext()
-    return () => { pageContexts.delete(key); publishPageContext() }
-  }, [serialized, location.pathname, enabled, priority])
 }
 
 export function ResearchHeader({ title, path, context }: {

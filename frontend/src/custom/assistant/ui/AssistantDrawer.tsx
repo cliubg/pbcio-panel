@@ -79,9 +79,9 @@ function saveWidth(width: number) {
   } catch { /* 存储不可用时仅内存态 */ }
 }
 
-function clampWidth(width: number): number {
+function clampWidth(width: number, viewportWidth = window.innerWidth): number {
   // 右缘贴齐, 至少给页面主体留 64px 上下文。
-  const maxWidth = Math.max(MIN_WIDTH, window.innerWidth - 64)
+  const maxWidth = Math.min(viewportWidth, Math.max(MIN_WIDTH, viewportWidth - 64))
   return Math.min(Math.max(width, MIN_WIDTH), maxWidth)
 }
 
@@ -130,7 +130,9 @@ function DrawerPanel({
   const researchContext = useResearchContext()
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [suggests, setSuggests] = useState<QuickSuggest[]>([])
-  const [width, setWidth] = useState(() => clampWidth(loadWidth()))
+  const [preferredWidth, setPreferredWidth] = useState(loadWidth)
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
+  const width = clampWidth(preferredWidth, viewportWidth)
   const panelRef = useRef<HTMLElement>(null)
   const draggingRef = useRef(false)
 
@@ -143,7 +145,7 @@ function DrawerPanel({
 
   // 窗口缩放后重新夹取宽度, 保证面板不越出视口。
   useEffect(() => {
-    const onResize = () => setWidth(prev => clampWidth(prev))
+    const onResize = () => setViewportWidth(window.innerWidth)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
@@ -163,7 +165,7 @@ function DrawerPanel({
     if (!draggingRef.current) return
     draggingRef.current = false
     const finalWidth = clampWidth(window.innerWidth - event.clientX)
-    setWidth(finalWidth)
+    setPreferredWidth(finalWidth)
     saveWidth(finalWidth)
   }
 
@@ -172,7 +174,7 @@ function DrawerPanel({
       ref={panelRef}
       style={{ right: 0, width }}
       className={cn(
-        'fixed inset-y-0 z-[60] flex min-w-0 flex-col border-l border-border',
+        'fixed inset-y-0 z-[60] flex min-w-0 max-w-full flex-col border-l border-border',
         'bg-surface/95 shadow-2xl backdrop-blur-xl',
       )}
       role="complementary"
@@ -184,7 +186,9 @@ function DrawerPanel({
         <div className="mt-1 break-words">
           {[researchContext.market, researchContext.symbol, researchContext.report_period, researchContext.currency,
             researchContext.start_date && researchContext.end_date ? researchContext.start_date + ' 至 ' + researchContext.end_date : '',
-            researchContext.symbols?.join('、')].filter(Boolean).join(' · ')}
+            researchContext.symbols?.filter(symbol => symbol !== researchContext.symbol).join('、'),
+            researchContext.engine_research?.snapshot_id ? '快照 ' + researchContext.engine_research.snapshot_id.slice(0, 12) : '',
+          ].filter(Boolean).join(' · ')}
         </div>
       </div>}
       <MessageList messages={messages} sending={sending} status={status} suggests={suggests} />
@@ -199,7 +203,7 @@ function DrawerPanel({
         onPointerMove={onHandlePointerMove}
         onPointerUp={onHandlePointerEnd}
         onLostPointerCapture={onHandlePointerEnd}
-        className="group/handle absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none"
+        className="group/handle absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize touch-none min-[545px]:block"
         title="拖拽调整宽度"
       >
         <span className="absolute left-1/2 top-1/2 h-10 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/50 opacity-0 transition-opacity duration-150 ease-smooth group-hover/handle:opacity-100" />
@@ -291,18 +295,12 @@ function DrawerHeader({
       )}
       <AssistantPromoBanner />
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
-        <div className="relative">
-          <IconButton title="助手设置" onClick={() => { setSettingsOpen(v => !v); setMenuOpen(false) }} disabled={sending}>
-            <SlidersHorizontal className="h-4 w-4" />
-          </IconButton>
-          {settingsOpen && <AssistantSettingsMenu onDone={() => setSettingsOpen(false)} />}
-        </div>
-        <div className="relative">
-          <IconButton title="历史会话" onClick={() => { setMenuOpen(v => !v); setSettingsOpen(false) }} disabled={sending}>
-            <History className="h-4 w-4" />
-          </IconButton>
-          {menuOpen && <SessionMenu sessions={sessions} activeId={activeId} onDone={() => setMenuOpen(false)} />}
-        </div>
+        <IconButton title="助手设置" onClick={() => { setSettingsOpen(v => !v); setMenuOpen(false) }} disabled={sending}>
+          <SlidersHorizontal className="h-4 w-4" />
+        </IconButton>
+        <IconButton title="历史会话" onClick={() => { setMenuOpen(v => !v); setSettingsOpen(false) }} disabled={sending}>
+          <History className="h-4 w-4" />
+        </IconButton>
         <IconButton title="新对话" onClick={() => { newSession(); setMenuOpen(false); setSettingsOpen(false) }} disabled={sending}>
           <Plus className="h-4 w-4" />
         </IconButton>
@@ -310,6 +308,8 @@ function DrawerHeader({
           <X className="h-4 w-4" />
         </IconButton>
       </div>
+      {settingsOpen && <AssistantSettingsMenu onDone={() => setSettingsOpen(false)} />}
+      {menuOpen && <SessionMenu sessions={sessions} activeId={activeId} onDone={() => setMenuOpen(false)} />}
     </div>
   )
 }
@@ -336,7 +336,7 @@ function AssistantSettingsMenu({ onDone }: { onDone: () => void }) {
   })
 
   return (
-    <div className="absolute right-0 top-9 z-20 w-72 rounded-card border border-border bg-surface p-3 shadow-xl">
+    <div className="absolute right-3 top-full z-20 mt-1 w-72 max-w-[calc(100%_-_1.5rem)] rounded-card border border-border bg-surface p-3 shadow-xl">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-xs font-medium text-foreground">动作工具免确认</div>
@@ -434,7 +434,7 @@ function SessionMenu({
   return (
     <>
       <div className="fixed inset-0 z-[61]" onClick={onDone} />
-      <div className="absolute right-0 top-full z-[62] mt-1 max-h-72 w-60 overflow-y-auto rounded-card border border-border bg-surface p-1 shadow-xl">
+      <div className="absolute right-3 top-full z-[62] mt-1 max-h-72 w-60 max-w-[calc(100%_-_1.5rem)] overflow-y-auto rounded-card border border-border bg-surface p-1 shadow-xl">
         {sessions.length === 0 && (
           <div className="px-2 py-1.5 text-xs text-muted">暂无历史会话</div>
         )}

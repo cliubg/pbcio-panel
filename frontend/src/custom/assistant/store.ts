@@ -13,6 +13,7 @@ import {
   type AssistantChart,
   type AssistantContext,
   type AssistantEvent,
+  type AssistantReference,
   type ChatHistoryMessage,
 } from './client'
 import { mergeSessions } from './sessionsMerge'
@@ -37,6 +38,7 @@ export interface ToolCallRecord {
   summary?: string
   elapsedMs?: number
   charts?: AssistantChart[]
+  reference?: AssistantReference
   confirm?: ToolCallConfirm
 }
 
@@ -367,6 +369,7 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
                     summary: event.summary,
                     elapsedMs: event.elapsed_ms,
                     charts: event.charts,
+                    reference: event.reference,
                   }
                 : c),
             }

@@ -21,6 +21,7 @@ from app.custom.assistant import actions as assistant_actions
 from app.custom.assistant import sessions as assistant_sessions
 from app.custom.assistant import tools as assistant_tools
 from app.custom.assistant.chat_service import chat_stream
+from app.custom.assistant.engine_research import EngineResearchSelection
 from app.services.ai_provider import (
     ai_configured,
     current_ai_model,
@@ -50,6 +51,7 @@ class AssistantContext(BaseModel):
     dataset: str = Field(default="", max_length=64)
     filters: dict[str, str | int | float | bool] = Field(default_factory=dict)
     generation: int | None = None
+    engine_research: EngineResearchSelection | None = None
 
 
 class ChatRequest(BaseModel):
@@ -80,6 +82,8 @@ def build_router() -> APIRouter:
     @router.post("/chat")
     async def chat(request: Request, req: ChatRequest):
         engine = getattr(request.app.state, "strategy_engine", None)
+        manager = getattr(request.app.state, "engine_job_manager", None)
+        engine_job_store = getattr(request.app.state, "engine_job_archive", None) or getattr(manager, "store", None)
         repo = getattr(request.app.state, "repo", None)
         data_dir = str(repo.store.data_dir) if repo is not None else None
         context = req.context.model_dump() if req.context else None
@@ -95,6 +99,8 @@ def build_router() -> APIRouter:
                 depth_service=getattr(request.app.state, "depth_service", None),
                 capabilities=getattr(request.app.state, "capabilities", None),
                 financial_scheduler=getattr(request.app.state, "financial_scheduler", None),
+                engine_job_store=engine_job_store,
+                engine_job_manager=manager,
             )):
                 yield line + "\n"
 

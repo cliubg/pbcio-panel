@@ -1,5 +1,7 @@
 """Identifiers shared by saved research data and the workbench API."""
 
+from dataclasses import dataclass
+from datetime import date
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -14,3 +16,11 @@ class DailySnapshotRef(BaseModel):
     job_id: DataDigest
     node_id: NodeId
     snapshot_id: DataDigest
+
+
+@dataclass(frozen=True)
+class PinnedBacktestInput:
+    snapshot: DailySnapshotRef
+    symbols: tuple[str, ...]
+    start: date
+    end: date

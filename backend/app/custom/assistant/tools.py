@@ -31,6 +31,10 @@ import polars as pl
 
 from app.market_time import cn_today
 from app.services import tool_catalog
+from app.services.engine_jobs.storage import JobError
+from app.snapshot_refs import PinnedBacktestInput
+
+from .engine_research import GET_ENGINE_RESEARCH, get_engine_research, prepare_snapshot_backtest
 
 # ----------------------------------------------------------------
 # 快捷指令: label 展示、prompt 为点击后直接发送的完整问题;
@@ -165,6 +169,9 @@ class ToolContext:
     capabilities: Any = None
     financial_scheduler: Any = None
     research_snapshot: dict | None = None
+    engine_job_store: Any = None
+    engine_job_manager: Any = None
+    engine_research: dict | None = None
 
     @classmethod
     def build(
@@ -177,6 +184,9 @@ class ToolContext:
         data_dir: str | Path | None = None,
         capabilities: Any = None,
         financial_scheduler: Any = None,
+        engine_job_store: Any = None,
+        engine_job_manager: Any = None,
+        engine_research: dict | None = None,
     ) -> ToolContext:
         return cls(
             repo=repo,
@@ -186,6 +196,9 @@ class ToolContext:
             data_dir=Path(data_dir) if data_dir else None,
             capabilities=capabilities,
             financial_scheduler=financial_scheduler,
+            engine_job_store=engine_job_store,
+            engine_job_manager=engine_job_manager,
+            engine_research=engine_research,
         )
 
 
@@ -1645,10 +1658,18 @@ def build_tool_schemas() -> list[dict[str, Any]]:
     """核心工具目录(因子/策略/能力/回测) + 本模块的页面查询工具。"""
     from app.custom.pbcio.assistant_tools import schemas
 
-    return [*tool_catalog.build_tool_schemas(), *_local_tool_schemas(), *schemas()]
+    engine_research = _schema(
+        GET_ENGINE_RESEARCH,
+        "读取引擎研究、快照回测当前选中的任务或触发计划。返回该任务已发布的快照版本、"
+        "原始日 K 与复权因子覆盖、来源、实际日期和可否前复权回测。当前选择由页面提供，无需填写参数。",
+        {}, [],
+    )
+    return [*tool_catalog.build_tool_schemas(), *_local_tool_schemas(), *schemas(), engine_research]
 
 
-async def execute_assistant_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+async def execute_assistant_tool(
+    name: str, args: dict[str, Any], ctx: ToolContext, *, pinned: PinnedBacktestInput | None = None,
+) -> dict[str, Any]:
     """统一执行入口: 本地工具(to_thread 防阻塞) → 核心工具目录回退。
 
     契约与核心 tool_catalog.execute_tool 一致: {"ok": bool, "result"|"error"}。
@@ -1658,7 +1679,7 @@ async def execute_assistant_tool(name: str, args: dict[str, Any], ctx: ToolConte
     """
     from app.custom.pbcio.assistant_tools import HANDLERS
 
-    handler = _LOCAL_TOOLS.get(name) or HANDLERS.get(name)
+    handler = get_engine_research if name == GET_ENGINE_RESEARCH else _LOCAL_TOOLS.get(name) or HANDLERS.get(name)
     if handler is not None:
         try:
             if asyncio.iscoroutinefunction(handler):
@@ -1667,14 +1688,26 @@ async def execute_assistant_tool(name: str, args: dict[str, Any], ctx: ToolConte
             else:
                 result = await asyncio.to_thread(handler, dict(args or {}), ctx)
             return {"ok": True, "result": _mark_action_result(name, args, result)}
+        except OSError as exc:
+            if name == GET_ENGINE_RESEARCH:
+                return {"ok": False, "error": "研究任务的归档文件暂不可读，请在工作台检查。"}
+            return {"ok": False, "error": str(exc) or exc.__class__.__name__}
         except Exception as exc:  # 工具失败按契约回填给模型, 不打断对话流
             return {"ok": False, "error": str(exc) or exc.__class__.__name__}
+    if name == tool_catalog.RUN_BACKTEST and (ctx.engine_research or {}).get("view") == "snapshot" and pinned is None:
+        try:
+            pinned = await asyncio.to_thread(prepare_snapshot_backtest, args, ctx)
+        except (ValueError, JobError) as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            return {"ok": False, "error": "快照文件暂不可读，请重新打开快照后再运行。"}
     return await tool_catalog.execute_tool(
         name,
         args,
         engine=ctx.engine,
         repo=ctx.repo,
         data_dir=str(ctx.data_dir) if ctx.data_dir else None,
+        **({"pinned": pinned} if pinned else {}),
     )
 
 
@@ -1705,6 +1738,12 @@ def summarize_tool_result(name: str, payload: dict[str, Any]) -> str:
     result = payload.get("result")
     if not isinstance(result, dict):
         return "完成"
+    if name == GET_ENGINE_RESEARCH:
+        if result.get("snapshot_id"):
+            return "已核对快照和覆盖" if result.get("backtest") else "快照已发布，前复权回测条件未齐"
+        if result.get("message"):
+            return str(result["message"])
+        return "已读取研究任务状态"
 
     def _count(key: str = "rows") -> int:
         rows = result.get(key)

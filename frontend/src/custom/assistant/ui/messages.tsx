@@ -7,6 +7,7 @@
  */
 import { memo, useState } from 'react'
 import { motion } from 'framer-motion'
+import { Link } from 'react-router-dom'
 import {
   AlertCircle,
   CheckCircle2,
@@ -17,18 +18,22 @@ import {
 } from 'lucide-react'
 import { MarkdownRenderer } from '@/components/financials/MarkdownRenderer'
 import { cn } from '@/lib/cn'
+import { isEngineDigest, isEngineNode } from '@/lib/engineResearchContext'
 import type { ChatMessage, ToolCallRecord } from '../store'
-import type { AssistantContext } from '../client'
-import { decideAction } from '../store'
+import type { AssistantContext, AssistantReference } from '../client'
+import { closeAssistant, decideAction } from '../store'
 import { DailyChartCard } from './DailyChartCard'
 
 export const UserBubble = memo(function UserBubble({ content, context }: { content: string; context?: AssistantContext }) {
+  const dateRange = context?.engine_research && context.start_date && context.end_date
+    ? context.start_date + ' 至 ' + context.end_date : ''
   return (
     <div className="flex justify-end">
       <div className="max-w-[85%] rounded-card bg-elevated px-3 py-2 text-sm leading-relaxed text-foreground">
         {content}
         {context?.page && <div className="mt-2 border-t border-border/60 pt-1 text-[10px] text-secondary" aria-label="此问题的研究上下文">
-          {[context.page, context.market, context.symbol, context.report_period, context.currency, context.generation !== undefined ? '数据版本 ' + context.generation : ''].filter(Boolean).join(' · ')}
+          {[context.page, context.market, context.symbol, context.report_period, dateRange, context.currency,
+            context.generation !== undefined ? '数据版本 ' + context.generation : ''].filter(Boolean).join(' · ')}
         </div>}
       </div>
     </div>
@@ -94,6 +99,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_strategies: '检索策略目录',
   list_data_capabilities: '检索数据源能力',
   run_backtest: '运行策略回测',
+  get_engine_research: '核对引擎任务和快照',
   get_stock_quote: '查询个股实时行情',
   get_stock_daily: '查询个股日线',
   get_stock_analysis: '个股关键价位分析',
@@ -119,7 +125,29 @@ const TOOL_LABELS: Record<string, string> = {
 }
 
 function toolLabel(name: string): string {
-  return TOOL_LABELS[name]
+  return TOOL_LABELS[name] ?? name
+}
+
+function referenceLink(reference?: AssistantReference) {
+  if (!reference) return null
+  if (reference.kind === 'backtest_evidence') {
+    return /^[0-9a-f]{10}$/.test(reference.run_id) ? {
+      href: '/api/backtest/strategy/runs/' + reference.run_id + '/evidence',
+      label: '查看回测证据', openInBrowser: true,
+    } : null
+  }
+  if (!isEngineDigest(reference.job_id) || !isEngineNode(reference.node_id)) return null
+  if (reference.kind === 'snapshot_backtest' && isEngineDigest(reference.snapshot_id)) {
+    const query = new URLSearchParams({
+      snapshotJob: reference.job_id, snapshotNode: reference.node_id, snapshotVersion: reference.snapshot_id,
+    })
+    return { href: '/backtest?' + query, label: '用此快照回测', openInBrowser: false }
+  }
+  if (reference.kind === 'engine_job') {
+    const query = new URLSearchParams({ job: reference.job_id, node: reference.node_id })
+    return { href: '/research/engines?' + query, label: '查看研究任务', openInBrowser: false }
+  }
+  return null
 }
 
 /** 足迹组: 工具足迹卡 + 附带可绘图数据的走势小卡(始终可见, 不藏在展开区)。 */
@@ -131,16 +159,28 @@ export const FootprintGroup = memo(function FootprintGroup({ calls }: { calls: T
     // 固定 日K 左 / 分时 右: 图表顺序原本跟随工具调用顺序(分时行情往往先查),
     // 稳定排序把日K挪到最前, 其余相对顺序不变
     .sort((a, b) => Number(a.kind !== 'daily_kline') - Number(b.kind !== 'daily_kline'))
-  if (!charts.length) return <FootprintCard calls={calls} />
+  const references = calls
+    .flatMap(call => {
+      const link = call.status === 'ok' ? referenceLink(call.reference) : null
+      return link ? [link] : []
+    })
+    .filter((link, index, all) => all.findIndex(other => other.href === link.href) === index)
+  if (!charts.length && !references.length) return <FootprintCard calls={calls} />
+  const linkClass = 'inline-flex min-h-8 items-center rounded-btn border border-border bg-surface px-2.5 text-xs font-medium text-accent hover:bg-accent/10 focus-visible:outline focus-visible:outline-accent'
   return (
     <div className="space-y-2">
       <FootprintCard calls={calls} />
+      {!!references.length && <div className="flex flex-wrap gap-2">
+        {references.map(link => link.openInBrowser
+          ? <a key={link.href} href={link.href} target="_blank" rel="noreferrer" className={linkClass}>{link.label}</a>
+          : <Link key={link.href} to={link.href} onClick={closeAssistant} className={linkClass}>{link.label}</Link>)}
+      </div>}
       {/* 两张起并排 (日K+分时同屏最常见), 避免全宽长条被横向拉扁 */}
-      <div className={`grid gap-2 ${charts.length >= 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      {!!charts.length && <div className={`grid gap-2 ${charts.length >= 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {charts.map((chart, i) => (
           <DailyChartCard key={`${chart.kind}-${chart.symbol}-${i}`} chart={chart} />
         ))}
-      </div>
+      </div>}
     </div>
   )
 })
@@ -240,6 +280,8 @@ function ToolCallRow({ call }: { call: ToolCallRecord }) {
 function ConfirmCard({ call }: { call: ToolCallRecord }) {
   const confirm = call.confirm!
   const isRounds = call.name === '__rounds'
+  const snapshotId = typeof call.args.snapshot_id === 'string' ? call.args.snapshot_id : undefined
+  const isPinnedBacktest = call.name === 'run_backtest' && isEngineDigest(snapshotId)
   return (
     <div className="mt-1 ml-5 rounded-card border border-border bg-elevated/60 p-2">
       <div className="flex items-center gap-1.5 text-foreground">
@@ -247,7 +289,20 @@ function ConfirmCard({ call }: { call: ToolCallRecord }) {
         <span className="font-medium">{confirm.label}{isRounds ? ' · 需要你的选择' : ' · 需要你的确认'}</span>
       </div>
       <div className="mt-1 leading-relaxed text-secondary">{confirm.risk}</div>
-      {Object.keys(call.args ?? {}).length > 0 && (
+      {isPinnedBacktest ? <div className="mt-1.5 space-y-1 text-secondary">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
+          <dt>策略</dt><dd className="break-words">{String(call.args.strategy_id ?? '')}</dd>
+          <dt>区间</dt><dd>{String(call.args.start ?? '')} 至 {String(call.args.end ?? '')}</dd>
+          <dt>标的</dt><dd className="break-words">{Array.isArray(call.args.symbols) ? call.args.symbols.join('、') : ''}
+            {typeof call.args.symbol_count === 'number' && call.args.symbol_count > 10 ? ' 等 ' + call.args.symbol_count + ' 只' : ''}</dd>
+          <dt>价格</dt><dd>前复权</dd>
+          <dt>快照版本</dt><dd className="break-all font-mono">{snapshotId}</dd>
+        </dl>
+        {!!call.args.params && <details>
+          <summary className="w-fit cursor-pointer">策略参数</summary>
+          <pre className="max-h-24 overflow-auto font-mono">{JSON.stringify(call.args.params, null, 2)}</pre>
+        </details>}
+      </div> : Object.keys(call.args ?? {}).length > 0 && (
         <pre className="mt-1.5 max-h-44 overflow-auto rounded-btn bg-base/70 p-2 font-mono text-[11px] leading-relaxed text-secondary">
           {JSON.stringify(call.args, null, 2)}
         </pre>

@@ -41,11 +41,24 @@ export type AssistantChart =
       points: [string, number, number][]
     }
 
+export interface EngineResearchSelection {
+  view: 'jobs' | 'job' | 'snapshot' | 'schedules'
+  job_id?: string
+  node_id?: string
+  snapshot_id?: string
+  schedule_id?: string
+}
+
+export type AssistantReference =
+  | { kind: 'engine_job'; job_id: string; node_id: string }
+  | { kind: 'snapshot_backtest'; job_id: string; node_id: string; snapshot_id: string }
+  | { kind: 'backtest_evidence'; run_id: string }
+
 export type AssistantEvent =
   | { type: 'research_snapshot'; generation: number }
   | { type: 'notice'; message: string }
   | { type: 'tool_call'; call_id: string; name: string; args: Record<string, unknown> }
-  | { type: 'tool_result'; call_id: string; name: string; ok: boolean; summary: string; elapsed_ms: number; charts?: AssistantChart[] }
+  | { type: 'tool_result'; call_id: string; name: string; ok: boolean; summary: string; elapsed_ms: number; charts?: AssistantChart[]; reference?: AssistantReference }
   | { type: 'action_confirm'; call_id: string; name: string; label: string; risk: string; expires_in: number }
   | { type: 'rounds_confirm'; call_id: string; reached: number; expires_in: number }
   | { type: 'delta'; content: string }
@@ -75,6 +88,7 @@ export interface AssistantContext {
   dataset?: string
   filters?: Record<string, string | number | boolean>
   generation?: number
+  engine_research?: EngineResearchSelection
 }
 
 async function requestJson<T>(path: string): Promise<T> {

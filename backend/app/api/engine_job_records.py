@@ -4,10 +4,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
-from app.backtest.native_daily_snapshot import daily_snapshot_summary
 from app.services.engine_jobs.artifact_records import read_published_report
 from app.services.engine_jobs.local_snapshot_models import LOCAL_DAILY_JOB, LocalDailyRequest
 from app.services.engine_jobs.result_export import DOWNLOAD_CHUNK, prepare_result_zip
+from app.services.engine_jobs.snapshot_query import read_snapshot_summary
 from app.services.engine_jobs.storage import JobError
 
 PREFIX = "/api/engine-jobs"
@@ -133,7 +133,7 @@ def result_zip(request: Request, job_id: str, node_id: str):
 
 
 def archived_daily_snapshot(request: Request, job_id: str, node_id: str):
-    return invoke(lambda: daily_snapshot_summary(archive_store(request), job_id, node_id))
+    return invoke(lambda: read_snapshot_summary(archive_store(request), job_id, node_id))
 
 
 def recovery_router() -> APIRouter:

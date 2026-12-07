@@ -25,8 +25,11 @@ from fastapi.encoders import jsonable_encoder
 from app.custom.assistant import actions as assistant_actions
 from app.custom.assistant import tools as assistant_tools
 from app.custom.assistant.codex import stream_codex_round
+from app.custom.assistant.engine_research import GET_ENGINE_RESEARCH, prepare_snapshot_backtest
 from app.custom.assistant.prompt import build_system_prompt
 from app.custom.assistant.streaming import stream_openai_round
+from app.services.engine_jobs.storage import JobError
+from app.services.tool_catalog import RUN_BACKTEST
 from app.services.ai_provider import (
     ai_configured,
     current_ai_context_window,
@@ -164,6 +167,8 @@ async def chat_stream(
     depth_service: Any = None,
     capabilities: Any = None,
     financial_scheduler: Any = None,
+    engine_job_store: Any = None,
+    engine_job_manager: Any = None,
 ) -> AsyncIterator[str]:
     """执行一轮对话, 逐行 yield NDJSON 事件(见模块 __init__ 的协议注释)。"""
     if not ai_configured():
@@ -191,6 +196,7 @@ async def chat_stream(
         *truncated,
     ]
     schemas = assistant_tools.build_tool_schemas()
+    research_selection = (context or {}).get("engine_research")
     tool_ctx = assistant_tools.ToolContext.build(
         repo=repo,
         quote_service=quote_service,
@@ -199,8 +205,11 @@ async def chat_stream(
         data_dir=data_dir,
         capabilities=capabilities,
         financial_scheduler=financial_scheduler,
+        engine_job_store=engine_job_store,
+        engine_job_manager=engine_job_manager,
+        engine_research=research_selection,
     )
-    if data_dir and (context or {}).get("domain"):
+    if data_dir and (context or {}).get("domain") and not research_selection:
         from app.custom.pbcio.service import get_service
 
         research = get_service(Path(data_dir), repo)
@@ -214,13 +223,39 @@ async def chat_stream(
 
     async def execute(name: str, args: dict[str, Any]) -> dict[str, Any]:
         call_id = assistant_actions.new_call_id()
+        started = time.monotonic()
+        pinned = None
+        preflight_error = None
+        display_args = args
+        if name == RUN_BACKTEST and (research_selection or {}).get("view") == "snapshot":
+            try:
+                pinned = await asyncio.to_thread(prepare_snapshot_backtest, args, tool_ctx)
+            except (ValueError, JobError) as exc:
+                preflight_error = str(exc)
+            except OSError:
+                preflight_error = "快照文件暂不可读，请重新打开快照后再运行。"
+            if pinned:
+                display_args = {
+                    "strategy_id": args.get("strategy_id"),
+                    "snapshot_id": pinned.snapshot.snapshot_id,
+                    "start": pinned.start.isoformat(), "end": pinned.end.isoformat(),
+                    "symbols": list(pinned.symbols[:10]), "symbol_count": len(pinned.symbols), "price_basis": "qfq",
+                    **({"params": args["params"]} if args.get("params") else {}),
+                }
         await queue.put({
             "type": "tool_call",
             "call_id": call_id,
             "name": name,
-            "args": _compact_args(args),
+            "args": _compact_args(display_args),
         })
-        started = time.monotonic()
+        if preflight_error:
+            result = {"ok": False, "error": preflight_error}
+            await queue.put({
+                "type": "tool_result", "call_id": call_id, "name": name, "ok": False,
+                "summary": assistant_tools.summarize_tool_result(name, result),
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+            })
+            return result
 
         # 动作工具确认闸门: 先发确认卡事件并挂起, 用户点确认后才真正执行。
         # 拒绝/超时按工具错误契约回填(ok=False), 模型据此改走文字建议而非重试。
@@ -233,7 +268,7 @@ async def chat_stream(
             and not assistant_actions.is_read_only_call(name, args)
             and (name == "research_quant_acknowledge" or not assistant_actions.auto_approve_enabled())
         ):
-            action = await assistant_actions.registry.register(call_id, name, args)
+            action = await assistant_actions.registry.register(call_id, name, display_args)
             meta = assistant_actions.ACTION_META.get(name, {"label": name, "risk": ""})
             await queue.put({
                 "type": "action_confirm",
@@ -260,7 +295,9 @@ async def chat_stream(
                     "elapsed_ms": int((time.monotonic() - started) * 1000),
                 })
                 return result
-        result = jsonable_encoder(await assistant_tools.execute_assistant_tool(name, args, tool_ctx))
+        result = jsonable_encoder(await assistant_tools.execute_assistant_tool(
+            name, args, tool_ctx, **({"pinned": pinned} if pinned else {}),
+        ))
         elapsed_ms = int((time.monotonic() - started) * 1000)
         event = {
             "type": "tool_result",
@@ -275,6 +312,8 @@ async def chat_stream(
         charts = inner.get("charts") if isinstance(inner, dict) else None
         if charts:
             event["charts"] = charts
+        if name in {GET_ENGINE_RESEARCH, RUN_BACKTEST} and result.get("ok") and isinstance(inner, dict) and inner.get("reference"):
+            event["reference"] = inner["reference"]
         await queue.put(event)
         return result
 

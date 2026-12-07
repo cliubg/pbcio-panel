@@ -6,6 +6,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useEngineResearchContext } from '@/lib/engineResearchContext'
 import { QK } from '@/lib/queryKeys'
 import type { EngineJobPreview, EngineJobRecord, EngineJobRequest, EngineJobStatus, LocalDailySnapshotRequest, RepositorySourceIssue } from '@/lib/engineJobTypes'
 import { JobForm } from './JobForm'
@@ -209,6 +210,13 @@ export function JobDetail({
     enabled: canReadSnapshot && snapshotReady && !unavailable(job.error),
     retry: false,
   })
+  const selectedSnapshot = !snapshot.error && snapshotReady ? snapshot.data : undefined
+  useEngineResearchContext('引擎研究', {
+    view: (localSnapshotNode || capture) ? 'snapshot' : 'job',
+    job_id: id,
+    node_id: selectedNode,
+    snapshot_id: selectedSnapshot?.snapshot_id,
+  }, selectedSnapshot)
   const reportReady = !!selectedNode && job.data?.nodes[`${selectedNode}.report`]?.status === 'succeeded'
   const report = useQuery({
     queryKey: QK.engineJobReport(id, selectedNode),
@@ -475,6 +483,10 @@ export function EngineResearch() {
   const [taskListOpen, setTaskListOpen] = useState(false)
   const taskListId = useId()
   const showingSchedules = params.get('view') === 'schedules'
+  useEngineResearchContext('引擎研究', {
+    view: showingSchedules ? 'schedules' : 'jobs',
+    schedule_id: showingSchedules ? params.get('schedule') ?? undefined : undefined,
+  }, undefined, 0)
   const jobs = useQuery({
     queryKey: QK.engineJobs(100),
     queryFn: () => api.engineJobs(100),

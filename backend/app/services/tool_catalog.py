@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from app.market_time import cn_today
+from app.snapshot_refs import PinnedBacktestInput
 
 # 工具名常量 (与 build_tool_schemas 里 function.name 一一对应)
 LIST_FACTORS = "list_factors"
@@ -120,6 +121,11 @@ def build_tool_schemas() -> list[dict[str, Any]]:
                         "type": "string",
                         "description": "结束日期 YYYY-MM-DD; 缺省=今天",
                     },
+                    "symbols": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "仅在固定快照页使用，选择快照内的部分证券，缺省使用快照全部证券。",
+                    },
                     "asset_type": {
                         "type": "string",
                         "enum": ["stock", "etf"],
@@ -221,6 +227,7 @@ def run_backtest(
     asset_type: str = "stock",
     strategy=None,
     repo=None,
+    pinned: PinnedBacktestInput | None = None,
 ) -> dict[str, Any]:
     """回测工具桥: 复用 StrategyBacktestConfig + make_worker_task/run_worker_task。
 
@@ -232,20 +239,24 @@ def run_backtest(
     from app.services.heavy_job_limiter import shared_heavy_job_limiter
 
     # 缺省结束日用北京日期; 服务器本地 date.today() 会在 UTC/美西主机少取一天。
-    end_date = date.fromisoformat(end) if end else cn_today()
-    start_date = (
-        date.fromisoformat(start) if start else end_date - timedelta(days=_DEFAULT_BACKTEST_DAYS)
-    )
+    if pinned is None:
+        end_date = date.fromisoformat(end) if end else cn_today()
+        start_date = date.fromisoformat(start) if start else end_date - timedelta(days=_DEFAULT_BACKTEST_DAYS)
+    else:
+        start_date, end_date = pinned.start, pinned.end
+        if strategy is not None and strategy.execution_backend == "minute_filter":
+            raise ValueError("当前固定日线快照需要选择日线策略")
     if strategy is not None:
         validate_minute_backtest_coverage(strategy, repo, start_date, asset_type)
 
     cfg = StrategyBacktestConfig(
         strategy_id=strategy_id,
-        symbols=None,
+        symbols=list(pinned.symbols) if pinned else None,
         start=start_date,
         end=end_date,
         params=params,
         asset_type=asset_type,
+        snapshot=pinned.snapshot if pinned else None,
         # 其余成本/撮合口径走默认 (与 api/backtest.py 的 /strategy/run 默认一致)
     )
     # 与其它重回测端点一致: 走共享重任务限流 (容量 2), 防并发迭代/手动回测叠加挤爆内存
@@ -257,12 +268,21 @@ def run_backtest(
     if error:
         raise ValueError(f"回测失败: {error}")
     stats = result.get("stats") or {}
-    return {
+    summary = {
         "strategy_id": strategy_id,
         "start": str(start_date),
         "end": str(end_date),
         "stats": {key: stats[key] for key in _BACKTEST_STATS_KEYS if key in stats},
     }
+    if pinned:
+        summary.update(
+            snapshot_id=pinned.snapshot.snapshot_id, price_basis="qfq",
+            symbol_count=len(pinned.symbols), run_id=result.get("run_id"),
+        )
+        evidence = result.get("evidence")
+        if isinstance(evidence, dict) and evidence.get("persistence", {}).get("status") == "saved" and result.get("run_id"):
+            summary["reference"] = {"kind": "backtest_evidence", "run_id": result["run_id"]}
+    return summary
 
 
 async def execute_tool(
@@ -272,6 +292,7 @@ async def execute_tool(
     engine=None,
     repo=None,
     data_dir: str | Path | None = None,
+    pinned: PinnedBacktestInput | None = None,
 ) -> dict[str, Any]:
     """按 name 分发执行, 返回 {"ok": bool, "result": ... | "error": str}。
 
@@ -306,12 +327,14 @@ async def execute_tool(
                     available = ""
                 hint = f"; 可用策略: {available}" if available else "; 可先用 list_strategies 查询"
                 return {"ok": False, "error": f"策略 {strategy_id} 不存在{hint}"}
-            asset_type = args.get("asset_type") or "stock"
+            requested_asset_type = "stock" if pinned else args.get("asset_type")
+            asset_type = requested_asset_type or "stock"
             strategy = None
             if engine is not None:
                 strategy = engine.get(strategy_id)
                 asset_type, _ = resolve_strategy_target(
-                    strategy, asset_type=args.get("asset_type"),
+                    strategy, asset_type=requested_asset_type,
+                    timeframe="1d" if pinned else None,
                 )
             result = await asyncio.to_thread(
                 run_backtest,
@@ -323,6 +346,7 @@ async def execute_tool(
                 asset_type=asset_type,
                 strategy=strategy,
                 repo=repo,
+                **({"pinned": pinned} if pinned else {}),
             )
         else:
             return {"ok": False, "error": f"未知工具: {name}"}

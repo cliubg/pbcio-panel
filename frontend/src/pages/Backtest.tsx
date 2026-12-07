@@ -7,6 +7,7 @@ import { RobustnessValidation } from './backtest/RobustnessValidation'
 import { StrategyBacktest } from './backtest/StrategyBacktest'
 import { useQuery } from '@tanstack/react-query'
 import { api, type ResearchCandidate } from '@/lib/api'
+import { isEngineDigest, useEngineResearchContext } from '@/lib/engineResearchContext'
 import { QK } from '@/lib/queryKeys'
 
 type Tab = 'strategy' | 'robustness'
@@ -24,7 +25,7 @@ const MODES: Record<Tab, { title: string; subtitle: string; icon: typeof FlaskCo
   },
 }
 
-function SnapshotBacktest({ jobId, nodeId }: { jobId: string; nodeId: string }) {
+function SnapshotBacktest({ jobId, nodeId, version }: { jobId: string; nodeId: string; version: string | null }) {
   const snapshot = useQuery({
     queryKey: QK.engineJobSnapshot(jobId, nodeId),
     queryFn: () => api.engineJobSnapshot(jobId, nodeId),
@@ -32,6 +33,14 @@ function SnapshotBacktest({ jobId, nodeId }: { jobId: string; nodeId: string }) 
     retry: false,
   })
   const data = snapshot.data
+  const malformedVersion = version !== null && !isEngineDigest(version)
+  const wrongVersion = malformedVersion || (!!version && !!data && data.snapshot_id !== version)
+  useEngineResearchContext('快照回测', {
+    view: 'snapshot',
+    job_id: malformedVersion ? undefined : jobId,
+    node_id: malformedVersion ? undefined : nodeId,
+    snapshot_id: version ?? data?.snapshot_id,
+  }, wrongVersion || snapshot.error ? undefined : data)
   const jobLink = `/research/engines?${new URLSearchParams({ job: jobId, node: nodeId })}`
   return (
     <div className="flex min-h-full flex-col bg-base">
@@ -45,9 +54,10 @@ function SnapshotBacktest({ jobId, nodeId }: { jobId: string; nodeId: string }) 
       <main className="min-h-0 flex-1 p-3 lg:p-4">
         {snapshot.isFetching && !data ? (
           <p role="status" className="p-3 text-sm text-secondary">正在读取固定数据快照…</p>
-        ) : snapshot.error || !data?.backtest ? (
+        ) : snapshot.error || wrongVersion || !data?.backtest ? (
           <p role="alert" className="rounded-btn border border-danger/30 bg-surface px-3 py-2 text-sm text-danger">
-            {snapshot.error?.message ?? '请从引擎研究打开含日K和完整复权因子的快照。'}
+            {wrongVersion ? '快照版本与本次引用不一致，请从引擎研究重新打开。'
+              : snapshot.error?.message ?? '请从引擎研究打开含日K和完整复权因子的快照。'}
           </p>
         ) : (
           <StrategyBacktest key={data.snapshot_id} snapshotInput={{
@@ -78,7 +88,8 @@ export function Backtest() {
   }, [stateCandidate, location.pathname, location.search, navigate])
 
   if (searchParams.has('snapshotJob') || searchParams.has('snapshotNode')) {
-    return <SnapshotBacktest jobId={searchParams.get('snapshotJob') ?? ''} nodeId={searchParams.get('snapshotNode') ?? ''} />
+    return <SnapshotBacktest jobId={searchParams.get('snapshotJob') ?? ''} nodeId={searchParams.get('snapshotNode') ?? ''}
+      version={searchParams.get('snapshotVersion')} />
   }
 
   // 旧链接兼容: 因子已升级为一级路由 /factors, 保留其余参数重定向

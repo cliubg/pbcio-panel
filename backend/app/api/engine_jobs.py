@@ -5,10 +5,10 @@ from tivelo_contracts.errors import TiveloError
 
 from app.api import engine_job_records
 from app.api.engine_job_records import manager
-from app.services.engine_jobs.local_snapshot_models import LOCAL_DAILY_JOB
 from app.services.engine_jobs.models import JobRequest
 from app.services.engine_jobs.price_variants import SavePriceVariant, save_price_variant
 from app.services.engine_jobs.schedule_models import ScheduleControl, ScheduleRequest
+from app.services.engine_jobs.snapshot_query import read_snapshot_summary
 from app.snapshot_refs import DataDigest
 
 execution_router = APIRouter(prefix=engine_job_records.PREFIX, tags=["engine-jobs"])
@@ -125,50 +125,10 @@ def retry(request: Request, job_id: str):
 
 @execution_router.get("/{job_id}/snapshots/{node_id}")
 def snapshot(request: Request, job_id: str, node_id: str):
-    if getattr(request.app.state, "engine_job_manager", None) is None:
-        return engine_job_records.archived_daily_snapshot(request, job_id, node_id)
-    if invoke(lambda: manager(request).store.get(job_id)).get("kind") == LOCAL_DAILY_JOB:
-        return engine_job_records.archived_daily_snapshot(request, job_id, node_id)
-
-    def read():
-        from app.services.engine_jobs.daily_snapshot import (
-            daily_snapshot_scope,
-            read_published_snapshot,
-        )
-
-        store = manager(request).store
-        artifact, bundle, locked = read_published_snapshot(store, job_id, node_id)
-        scope = daily_snapshot_scope(locked, bundle)
-        return {
-            "snapshot_id": bundle.snapshot.snapshot_id,
-            "bundle_id": artifact.identity,
-            "path": artifact.path,
-            "backtest": {
-                "symbols": sorted(scope.symbols.values()),
-                "start": scope.start,
-                "end": scope.end,
-            } if scope else None,
-            "datasets": [
-                {
-                    "version_id": version.version_id,
-                    **version.contents.model_dump(
-                        mode="json",
-                        include={
-                            "dataset_id",
-                            "record_type",
-                            "knowledge_basis",
-                            "source_ids",
-                            "price_basis",
-                            "scope",
-                            "coverage",
-                        },
-                    ),
-                }
-                for version in bundle.datasets
-            ],
-        }
-
-    return invoke(read)
+    return invoke(lambda: read_snapshot_summary(
+        engine_job_records.archive_store(request), job_id, node_id,
+        engine_available=getattr(request.app.state, "engine_job_manager", None) is not None,
+    ))
 
 
 router = APIRouter()

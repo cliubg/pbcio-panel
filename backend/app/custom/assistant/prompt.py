@@ -122,6 +122,14 @@ def build_system_prompt(context: dict | None) -> str:
         lines.append("- 本轮问题使用以上发问时选择。优先用研究工具查询同一对象与口径，返回实际日期、单位及来源。")
         if context.get("dataset") == "overview" or context.get("domain") == "总览":
             lines.append("- 当前为跨资产工作总览。查询覆盖或更新状态先调用 research_status；旧行情仓检查只作范围明确的补充，不能替代研究仓状态。")
+        if selection := context.get("engine_research"):
+            lines.append(
+                "- 当前选择为引擎研究或快照回测。先用 get_engine_research 读取任务实际状态、"
+                "快照标识、日期、日 K 和复权覆盖及来源。引用工具返回的版本。"
+                "本地日期分区覆盖只描述已归档的分区。按采集时点重建的快照仍缺历史可知时间证据。"
+            )
+            if selection.get("view") == "snapshot":
+                lines.append("- 当前是固定快照。需要执行回测时按此快照核对数据和区间，保留原有确认流程。")
     context_block = "\n".join(lines) if lines else "- 用户未提供页面上下文。"
     today = cn_today()
     weekday = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")[today.weekday()]
