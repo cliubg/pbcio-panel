@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
 import polars as pl
-from tivelo_backtest.research.matrix import LEGACY_PRICE_SCALE
+from pbcio_host_core.market_matrix import LEGACY_PRICE_SCALE
 
 from app.backtest.price_basis import BacktestPriceBasis
 from app.price_limits import is_risk_warning_name, price_limit_pct

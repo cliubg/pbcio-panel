@@ -15,12 +15,12 @@ from tivelo_data.adapters.cn_factors import DEFINITIONS
 
 from app.market_time import CN_TZ
 from app.services.engine_jobs.daily_snapshot import (
-    DailySnapshotRef,
     DailySnapshotScope,
     daily_snapshot_scope,
     read_published_snapshot,
 )
 from app.services.engine_jobs.storage import JobError, JobStore
+from app.snapshot_refs import DailySnapshotRef
 
 
 def _midnight(day: date) -> datetime:

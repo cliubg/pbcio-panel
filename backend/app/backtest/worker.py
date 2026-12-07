@@ -178,7 +178,7 @@ def _decode_backtest_config(payload: dict[str, Any]):
     values["start"] = date.fromisoformat(values["start"])
     values["end"] = date.fromisoformat(values["end"])
     if values.get("snapshot") is not None:
-        from app.services.engine_jobs.daily_snapshot import DailySnapshotRef
+        from app.snapshot_refs import DailySnapshotRef
 
         values["snapshot"] = DailySnapshotRef.model_validate(values["snapshot"])
     if values.get("entry_filters") is not None:

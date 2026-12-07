@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import polars as pl
-from tivelo_backtest.research.matrix import LEGACY_PRICE_SCALE
+from pbcio_host_core.market_matrix import LEGACY_PRICE_SCALE
 
 from app.services.minute_adjust import PRICE_COLS, _load_factor_frames
 

@@ -5,7 +5,7 @@ from collections.abc import Collection, Mapping
 from typing import Any
 
 import polars as pl
-from tivelo_backtest.research.scoring import scoring_value_expr as research_scoring_value_expr
+from pbcio_host_core.quote_factors import log_float_mv, vwap_bias
 
 from app.factors.registry import factor_calculation_order, factor_warmup_bars
 from app.factors.registry import (
@@ -98,8 +98,10 @@ def scoring_value_expr(columns: Collection[str], name: str) -> pl.Expr | None:
     dependencies = VIRTUAL_SCORING_DEPENDENCIES.get(name)
     if dependencies is None or not dependencies.issubset(available):
         return None
-    if name in {"vwap_bias", "log_float_mv"}:
-        return research_scoring_value_expr(available, name)
+    if name == "vwap_bias":
+        return vwap_bias(available)
+    if name == "log_float_mv":
+        return log_float_mv(available)
     if name.startswith("ma") and name.endswith("_bias"):
         period = name.removeprefix("ma").removesuffix("_bias")
         if period.isdigit():

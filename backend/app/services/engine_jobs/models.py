@@ -6,9 +6,10 @@ from pydantic import Field, StringConstraints, model_serializer, model_validator
 from tivelo_backtest.study_models import StudyRequest
 from tivelo_contracts.base import Contract, Digest, RelativePath, fingerprint
 
+from app.snapshot_refs import NodeId as NodeId
+
 from .preparation_models import CaptureRequest, LockedCapture, LockedPreparation, PreparationRequest
 
-NodeId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")]
 RequestKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")]
 
 

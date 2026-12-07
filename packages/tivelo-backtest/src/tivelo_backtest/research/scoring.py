@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 import numpy as np
 import polars as pl
+from pbcio_host_core.quote_factors import log_float_mv, vwap_bias
 
 from .catalog import (
     BUILTIN_CATALOG,
@@ -200,11 +201,7 @@ def scoring_value_expr(columns: Collection[str], name: str, *, catalog: FactorLo
             .over("symbol")
         )
     if name == "vwap_bias":
-        vwap = _ratio(pl.col("amount"), pl.col("volume") * 100.0)
-        # Amount/volume describe the actual exchange quote, independently of
-        # the adjustment anchor used for historical technical indicators.
-        quote = pl.col("raw_close" if "raw_close" in available else "close")
-        return _relative(quote, vwap)
+        return vwap_bias(available)
     if name == "vol_trend_5_60":
         fast = pl.col("volume").rolling_mean(5)
         slow = pl.col("volume").rolling_mean(60)
@@ -215,13 +212,7 @@ def scoring_value_expr(columns: Collection[str], name: str, *, catalog: FactorLo
         return hit.rolling_sum(window, min_samples=window).over("symbol")
     # ── 扩充批次 (2026-09-05): 全部滚动窗口默认 min_samples=窗口长 (fail-closed) ──
     if name == "log_float_mv":
-        # 换手率 = 成交量/流通股本 → 股本 = volume/turnover_rate, 市值 = close x 股本
-        quote = pl.col("raw_close" if "raw_close" in available else "close")
-        return (
-            pl.when((pl.col("turnover_rate") > 0) & (pl.col("volume") > 0))
-            .then((quote * pl.col("volume") / pl.col("turnover_rate")).log())
-            .otherwise(None)
-        )
+        return log_float_mv(available)
     if name == "momentum_120d":
         return _relative(
             pl.col("close"),

@@ -15,11 +15,11 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import polars as pl
-from tivelo_backtest.research.matrix import LEGACY_PRICE_SCALE
+from pbcio_host_core.market_matrix import LEGACY_PRICE_SCALE
 
 from app.backtest.dynamic_daily import REPLAY_SCALE, current_replay
 from app.backtest.engine import (
@@ -67,7 +67,6 @@ from app.indicators.pipeline import (
     LIMIT_SIGNAL_OUTPUTS,
     get_signal_dependencies,
 )
-from app.services.engine_jobs.daily_snapshot import DailySnapshotRef
 from app.strategy.engine import StrategyDataContext, StrategyDef, StrategyEngine
 from app.strategy.scoring import (
     SCORING_DIRECTION_LOW,
@@ -78,6 +77,9 @@ from app.strategy.scoring import (
     scoring_value_expr,
     scoring_warmup_bars,
 )
+
+if TYPE_CHECKING:
+    from app.snapshot_refs import DailySnapshotRef
 
 logger = logging.getLogger(__name__)
 

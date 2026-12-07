@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,13 +11,13 @@ from typing import Literal
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
-from tivelo_contracts.base import Digest, canonical_bytes
-from tivelo_contracts.errors import TiveloError
 
 from app.factors.ext_factors import ext_column_name
 from app.market_time import CN_TZ
 from app.services.ext_data import ExtConfig, ExtConfigStore
 from app.services.fs_utils import atomic_write_text
+from app.services.sse_sessions import SSE_COVERED_YEARS, published_sse_sessions
+from app.snapshot_refs import DataDigest
 
 _DATE = "_ext_date"
 _KNOWN = "_available_at"
@@ -45,7 +46,7 @@ class EntryFilters(BaseModel):
 
 
 class _InputFile(BaseModel):
-    digest: Digest
+    digest: DataDigest
     label: str
     config: dict | None = None
 
@@ -165,46 +166,27 @@ class EntryInputData:
         return self._load(_BUILTIN, "内置市场环境", read)
 
     def calendar(self) -> pl.DataFrame:
-        from tivelo_market_cn.calendar import CNCalendar
-        from tivelo_market_cn.presets import compile_calendar, installed_calendar_presets
-
         def read():
             start, end, _ = self._scope
             lower = start - timedelta(days=32)
-            covered = None
-            rows = {}
-            for preset in installed_calendar_presets():
-                years = [year.year for year in preset.contents.years if year.venue_id == "XSHG"]
-                if not years:
-                    continue
-                first = max(lower, date(min(years), 1, 1))
-                last = min(end, date(max(years), 12, 31))
-                if first > last:
-                    continue
-                try:
-                    version = compile_calendar(preset, venue_id="XSHG", start=first, end=last)
-                    calendar = CNCalendar(version)
-                    rows = {
-                        day.trading_date: day.close_at
-                        for day in calendar.trading_days(first, last, as_of=datetime.now(UTC))
-                    }
-                    covered = (first, last)
-                    break
-                except TiveloError:
-                    continue
-            if covered != (lower, end):
-                # Use recorded market-wide sessions only outside the installed calendar.
+            sessions = set(published_sse_sessions(lower, end))
+            if set(range(lower.year, end.year + 1)) - SSE_COVERED_YEARS:
+                # Outside published years use recorded sessions, including the lookback.
                 for table in ("kline_daily", "kline_daily_enriched"):
                     for partition in (self.data_dir / table).glob("date=*"):
                         try:
                             day = date.fromisoformat(partition.name[5:])
                         except ValueError:
                             continue
-                        if (lower <= day <= end and (covered is None or not covered[0] <= day <= covered[1])
-                                and next(partition.glob("*.parquet"), None)):
-                            rows[day] = datetime.combine(day, time(15), tzinfo=CN_TZ).astimezone(UTC)
+                        if lower <= day <= end and day.year not in SSE_COVERED_YEARS:
+                            if next(partition.glob("*.parquet"), None):
+                                sessions.add(day)
+            rows = [
+                (day, datetime.combine(day, time(15), tzinfo=CN_TZ).astimezone(UTC))
+                for day in sorted(sessions)
+            ]
             return pl.DataFrame(
-                sorted(rows.items()), schema={"date": pl.Date, "decision_at": pl.Datetime("us", "UTC")},
+                rows, schema={"date": pl.Date, "decision_at": pl.Datetime("us", "UTC")},
                 orient="row",
             ).with_columns(pl.col("date").shift(1).alias("previous_date"))
 
@@ -314,7 +296,13 @@ class EntryInputData:
                 label, config = self._metadata[key]
                 files[key] = _InputFile(digest=digest, label=label, config=config)
             manifest = _InputManifest(start=start, end=end, symbols=symbols, files=files)
-            payload = canonical_bytes(manifest)
+            payload = json.dumps(
+                manifest.model_dump(mode="json"),
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
             version = hashlib.sha256(payload).hexdigest()
             target = self._path(version, ".json")
             if not target.exists() or _digest(target) != version:

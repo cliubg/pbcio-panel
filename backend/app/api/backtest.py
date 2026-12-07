@@ -13,7 +13,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
-from tivelo_contracts.base import Digest
 
 from app.api.auth import COOKIE_NAME
 from app.backtest.entry_inputs import EntryFilters
@@ -23,8 +22,8 @@ from app.enriched_generation import EnrichedGenerationUnavailableError
 from app.market_time import cn_today
 from app.services.backtest import BacktestConfig, BacktestService
 from app.services.daily_health import DailyIntegrityError
-from app.services.engine_jobs.daily_snapshot import DailySnapshotRef
 from app.services.workload import admit_request, workload
+from app.snapshot_refs import DailySnapshotRef, DataDigest
 
 logger = logging.getLogger(__name__)
 
@@ -378,7 +377,7 @@ class StrategyBacktestRequest(BaseModel):
     price_basis: BacktestPriceBasis = "qfq"
     snapshot: DailySnapshotRef | None = None
     entry_filters: EntryFilters | None = None
-    filter_data_version: Digest | None = None
+    filter_data_version: DataDigest | None = None
 
 
 def _guard_minute_strategy_backtest(
@@ -711,7 +710,7 @@ async def strategy_stream(
     price_basis: BacktestPriceBasis = "qfq",
     snapshot: str | None = None,
     entry_filters: str | None = None,
-    filter_data_version: Digest | None = None,
+    filter_data_version: DataDigest | None = None,
     request_id: Annotated[str | None, Query(pattern=r"^[a-zA-Z0-9_-]{1,80}$")] = None,
 ):
     """SSE 流式策略回测: 实时推送进度, 完成后推送结果, 支持重连 (刷新/切页后恢复)。

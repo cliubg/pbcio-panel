@@ -4,20 +4,14 @@ from dataclasses import dataclass
 from datetime import date, time, timedelta
 
 from tivelo_contracts.artifacts import SnapshotBundle
-from tivelo_contracts.base import Contract, Digest, fingerprint
+from tivelo_contracts.base import fingerprint
 
 from app.market_time import CN_TZ
+from app.snapshot_refs import DailySnapshotRef as DailySnapshotRef
 
 from .artifacts import read_document, verify_completed
-from .models import NodeId
 from .preparation_models import LockedCapture, RepositoryDailyInput, RepositoryFactorInput
 from .storage import JobError
-
-
-class DailySnapshotRef(Contract):
-    job_id: Digest
-    node_id: NodeId
-    snapshot_id: Digest
 
 
 @dataclass(frozen=True)

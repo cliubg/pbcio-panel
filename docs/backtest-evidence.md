@@ -32,6 +32,8 @@
 
 数据来源标注为本次读取的本地标准化快照，**不把当前配置的数据源冒充为历史入库来源**。不读取密钥、环境变量或完整偏好配置。
 
+普通回测的市场过滤按上交所交易日历选取上一交易日。2024 至 2026 年以休市公告为准，其他年份沿用本地标准日线中已有的市场交易日。每次运行将实际使用的日期和收盘时点保存到过滤数据版本，重跑读取对应版本。[2024 年休市安排](https://www.sse.com.cn/disclosure/announcement/general/c/c_20231226_5733939.shtml) · [2025 年休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20241223_10767110.shtml) · [2026 年休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20251222_10802510.shtml)
+
 每次正式回测的报告保存在运行数据目录的 `backtest_runs/<run_id>.json`。按回测编号读取：
 
 ```text
