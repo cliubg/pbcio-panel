@@ -266,6 +266,19 @@ export interface EngineJobPlan {
   effective_budget?: Required<EngineExecutionBudget> | null
 }
 
+export interface LocalDailySnapshotRequest {
+  idempotency_key: string
+  symbols: string[]
+  start: string
+  end: string
+}
+
+export interface LocalDailySnapshotPlan {
+  plan_version: '1.6'
+  request: LocalDailySnapshotRequest & { budget: { max_attempts: number } }
+  source_revision: string
+}
+
 export interface EngineJobPreview {
   plan_id: string
   plan: EngineJobPlan
@@ -427,7 +440,7 @@ export interface EngineJobAttempt {
   started_at: string
   finished_at: string | null
   progress: { done: number; total: number; phase: string } | null
-  error: { code: string; source_issues?: RepositorySourceIssue[] } | null
+  error: { code: string; message?: string; source_issues?: RepositorySourceIssue[] } | null
   artifact: EngineArtifactReference | null
   pending_error?: string
   worker?: Record<string, number | boolean | null>
@@ -435,6 +448,7 @@ export interface EngineJobAttempt {
 
 export interface EngineJobRecord {
   job_id: string
+  kind?: 'local_daily_snapshot'
   plan_id: string
   status: EngineJobStatus
   created_at: string

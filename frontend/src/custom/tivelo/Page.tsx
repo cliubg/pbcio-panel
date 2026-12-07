@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { QK } from '@/lib/queryKeys'
-import type { EngineJobPreview, EngineJobRecord, EngineJobRequest, EngineJobStatus, RepositorySourceIssue } from '@/lib/engineJobTypes'
+import type { EngineJobPreview, EngineJobRecord, EngineJobRequest, EngineJobStatus, LocalDailySnapshotRequest, RepositorySourceIssue } from '@/lib/engineJobTypes'
 import { JobForm } from './JobForm'
 import { Report } from './Report'
 import { Schedules } from './Schedules'
@@ -19,6 +19,7 @@ const viewTabClass = 'min-h-7 cursor-pointer whitespace-nowrap rounded-full px-1
 const taskTimeOptions: Intl.DateTimeFormatOptions = {
   year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
 }
+const localProgressLabels: Record<string, string> = { reading: '读取本地行情', publishing: '保存快照' }
 
 function sourceFailureMessage(issue: RepositorySourceIssue) {
   const subject = `${issue.trading_date} 的 ${issue.symbol}`
@@ -118,14 +119,15 @@ function Stages({ job }: { job: EngineJobRecord }) {
               </div>
               {progress && (
                 <p className="mt-1 break-words font-mono text-xs text-secondary">
-                  {progress.phase} · {progress.done} / {progress.total}
+                  {(job.kind === 'local_daily_snapshot' ? localProgressLabels[progress.phase] : undefined) ?? progress.phase}
+                  {' · '}{progress.done} / {progress.total}
                 </p>
               )}
               {latest?.error && (
                 <p role="status" className="mt-2 text-sm text-red-700 dark:text-danger">
                   {latest.error.source_issues?.length
                     ? sourceFailureMessage(latest.error.source_issues[0])
-                    : ERROR_HINTS[latest.error.code] ?? '阶段未完成，请查看尝试记录。'}
+                    : latest.error.message ?? ERROR_HINTS[latest.error.code] ?? '阶段未完成，请查看尝试记录。'}
                 </p>
               )}
               {node.attempts.length > 0 && (
@@ -168,14 +170,18 @@ export function JobDetail({
   nodeId = '',
   onNode,
   onCopy,
+  onCopyLocal,
   executionAvailable = true,
+  localCaptureAvailable = false,
 }: {
   id: string
   job: Pick<UseQueryResult<EngineJobRecord>, 'data' | 'error' | 'isPending' | 'isFetching' | 'refetch'>
   nodeId?: string
   onNode?: (nodeId: string) => void
   onCopy?: (request: EngineJobRequest) => void
+  onCopyLocal?: (request: LocalDailySnapshotRequest) => void
   executionAvailable?: boolean
+  localCaptureAvailable?: boolean
 }) {
   const client = useQueryClient()
   const plan = useQuery({
@@ -183,12 +189,16 @@ export function JobDetail({
     queryFn: () => api.engineJobPlan(id),
     retry: false,
   })
-  const nodes = plan.data?.request.nodes ?? []
+  const local = job.data?.kind === 'local_daily_snapshot'
+  const localPlan = plan.data?.plan_version === '1.6' ? plan.data : undefined
+  const enginePlan = plan.data?.plan_version !== '1.6' ? plan.data : undefined
+  const nodes = enginePlan?.request.nodes ?? []
   // Explicit deep links never fall back to a different node's report.
-  const selectedNode = nodeId || nodes[0]?.node_id || ''
+  const selectedNode = nodeId || (local ? 'prices' : nodes[0]?.node_id) || ''
   const capture = nodes.find((node) => node.node_id === selectedNode)?.capture
-  const snapshotReady = !!capture && job.data?.nodes[`${selectedNode}.snapshot`]?.status === 'succeeded'
-  const canReadSnapshot = executionAvailable || (
+  const localSnapshotNode = local && selectedNode === 'prices'
+  const snapshotReady = (localSnapshotNode || !!capture) && job.data?.nodes[`${selectedNode}.snapshot`]?.status === 'succeeded'
+  const canReadSnapshot = localSnapshotNode || executionAvailable || (
     capture?.datasets.length === 2 &&
     capture.datasets.some((item) => item.kind === 'tsp_repository_daily' && item.layout === 'daily_raw_v1') &&
     capture.datasets.some((item) => item.kind === 'tsp_repository_factors' && item.representation === 'cumulative_forward')
@@ -226,17 +236,18 @@ export function JobDetail({
       </div>
     )
   const state = job.data
-  const needsNewObservation = nodes.some((node) => (node.capture ?? node.prepare)?.datasets.some((source, index) => {
+  const localSourceChanged = local && state.nodes['prices.snapshot']?.attempts.at(-1)?.error?.code === 'DATA_CONFLICT'
+  const needsNewObservation = localSourceChanged || nodes.some((node) => (node.capture ?? node.prepare)?.datasets.some((source, index) => {
     const stage = state.nodes[`${node.node_id}.sync_${String(index).padStart(2, '0')}`]
     return source.kind && source.kind !== 'local_jsonl' && stage && stage.status !== 'succeeded' && stage.attempts.length > 0
   }))
-  const maxAttempts = plan.data?.effective_budget?.max_attempts ?? plan.data?.request.budget?.max_attempts
+  const maxAttempts = enginePlan?.effective_budget?.max_attempts ?? plan.data?.request.budget?.max_attempts
   const exhausted =
     maxAttempts !== undefined &&
     Object.values(state.nodes).some(
       (node) => node.status !== 'succeeded' && node.attempts.length >= maxAttempts,
     )
-  const disabled = !executionAvailable || action.isPending || unavailable(plan.error) || unavailable(action.error)
+  const disabled = !(local ? localCaptureAvailable : executionAvailable) || action.isPending || unavailable(plan.error) || unavailable(action.error)
   const publishedCapture = snapshotReady && !!snapshot.data && !snapshot.error
   const backtestScope = snapshot.data?.backtest
   return (
@@ -267,7 +278,12 @@ export function JobDetail({
               {action.isPending ? '正在请求…' : '按原输入重试'}
             </Button>
           )}
-          {onCopy && <Button variant="quiet" disabled={!plan.data || disabled} onClick={() => plan.data && onCopy(plan.data.request)}>
+          {local && onCopyLocal && <Button variant="quiet" disabled={!localPlan || disabled}
+            onClick={() => localPlan && onCopyLocal(localPlan.request)}>
+            <Copy aria-hidden="true" className="size-3.5" />
+            复制为新任务
+          </Button>}
+          {!local && onCopy && <Button variant="quiet" disabled={!enginePlan || disabled} onClick={() => enginePlan && onCopy(enginePlan.request)}>
             <Copy aria-hidden="true" className="size-3.5" />
             复制为新任务
           </Button>}
@@ -336,7 +352,7 @@ export function JobDetail({
         />
       )}
       {!publishedCapture && <Stages job={state} />}
-      {(nodes.length > 1 || (nodeId && plan.data && !nodes.some((node) => node.node_id === nodeId))) && (
+      {(nodes.length > 1 || (nodeId && enginePlan && !nodes.some((node) => node.node_id === nodeId))) && (
         <div className="space-y-2">
           <label htmlFor="research-node" className="text-sm font-medium">
             研究步骤
@@ -358,7 +374,7 @@ export function JobDetail({
           </select>
         </div>
       )}
-      {capture ? (
+      {capture || localSnapshotNode ? (
         <section aria-label="采集快照" className="space-y-2 text-sm">
           {!snapshotReady ? <p className="text-secondary">此步骤尚未发布快照。</p>
             : !canReadSnapshot ? <p className="text-secondary">研究任务执行服务暂不可用，恢复后可查看此快照。</p>
@@ -387,7 +403,7 @@ export function JobDetail({
                   </Link>
                 </div>
               )}
-              {!backtestScope && capture.datasets.some(item => item.kind === 'tsp_repository_factors') && (
+              {!backtestScope && (local || capture?.datasets.some(item => item.kind === 'tsp_repository_factors')) && (
                 <p className="text-secondary">策略回测需要同一范围的原始日K和完整复权因子。可按下方覆盖信息补齐数据，再生成快照。</p>
               )}
               <ul aria-label="快照数据覆盖" className="divide-y divide-border">
@@ -405,7 +421,8 @@ export function JobDetail({
                     </p>
                     <span className={cn('ml-auto text-right text-xs tabular-nums', dataset.coverage.status === 'complete' ? 'text-secondary' : 'text-red-700 dark:text-red-300')}>
                       {({ complete: '覆盖完整', partial: '覆盖不完整', empty: '无行情', error: '采集失败' })[dataset.coverage.status]}
-                      {' · '}{dataset.coverage.completed_units}/{dataset.coverage.requested_units} 个覆盖单位
+                      {' · '}{dataset.coverage.completed_units}/{dataset.coverage.requested_units}
+                      {local ? (dataset.dataset_id === 'factors' ? ' 只股票' : ' 条本地日线') : ' 个覆盖单位'}
                     </span>
                     {dataset.coverage.issues?.[0] && <p className="order-last w-full break-words text-xs text-secondary">
                       {dataset.coverage.issues[0].instrument_id && `${dataset.coverage.issues[0].instrument_id} · `}{dataset.coverage.issues[0].detail}
@@ -453,7 +470,7 @@ export function JobDetail({
 export function EngineResearch() {
   const client = useQueryClient()
   const [params, setParams] = useSearchParams()
-  const [form, setForm] = useState<{ kind: 'job'; initial?: EngineJobRequest } | { kind: 'snapshot' } | null>(null)
+  const [form, setForm] = useState<{ kind: 'job'; initial?: EngineJobRequest } | { kind: 'snapshot'; initial?: LocalDailySnapshotRequest } | null>(null)
   const [scheduleTemplate, setScheduleTemplate] = useState<EngineJobPreview | null>(null)
   const [taskListOpen, setTaskListOpen] = useState(false)
   const taskListId = useId()
@@ -464,13 +481,14 @@ export function EngineResearch() {
     enabled: !showingSchedules,
     retry: false,
     refetchInterval: (query) =>
-      unavailable(query.state.error) || query.state.data?.execution_available === false
+      unavailable(query.state.error) || (query.state.data?.execution_available === false && !query.state.data.local_daily_snapshot_available)
         ? false
         : query.state.data?.items.some((job) => active(job.status))
           ? 3000
           : 10000,
   })
   const executionAvailable = jobs.data?.execution_available !== false && !unavailable(jobs.error)
+  const localCaptureAvailable = jobs.data?.local_daily_snapshot_available === true && !unavailable(jobs.error)
   const listed = unavailable(jobs.error) ? [] : (jobs.data?.items ?? [])
   const selected = params.get('job') || listed[0]?.job_id || ''
   const listedSelection = listed.find((item) => item.job_id === selected)
@@ -480,7 +498,9 @@ export function EngineResearch() {
     enabled: !!selected && !showingSchedules,
     retry: false,
     refetchInterval: (query) =>
-      unavailable(query.state.error) || !executionAvailable
+      unavailable(query.state.error) || !(executionAvailable || (
+        localCaptureAvailable && (query.state.data ?? listedSelection)?.kind === 'local_daily_snapshot'
+      ))
         ? false
         : active(query.state.data?.status ?? 'succeeded') || active(listedSelection?.status ?? 'succeeded')
           ? 2500
@@ -567,7 +587,7 @@ export function EngineResearch() {
                   <Plus aria-hidden="true" className="hidden size-3.5 min-[400px]:block" />
                   新建任务
                 </Button>
-                <Button variant="primary" disabled={!executionAvailable} onClick={() => {
+                <Button variant="primary" disabled={!executionAvailable && !localCaptureAvailable} onClick={() => {
                   showJobs(false)
                   setForm({ kind: 'snapshot' })
                 }}>
@@ -580,7 +600,11 @@ export function EngineResearch() {
         }
       />
       {jobs.data?.execution_available === false && (
-        <p role="status" className="px-4 pt-2 text-sm text-secondary">执行服务暂不可用。可查看已有任务并下载已发布结果。</p>
+        <p role="status" className="px-4 pt-2 text-sm text-secondary">
+          {localCaptureAvailable
+            ? '可以生成本地日K快照、回测并查阅已有任务。触发计划和其他引擎任务暂不可用。'
+            : '执行服务暂不可用。可查看已有任务并下载已发布结果。'}
+        </p>
       )}
       <div className="min-h-0 flex-1 p-2 md:px-5">
       {showingSchedules ? <Schedules id={params.get('schedule') || ''} template={scheduleTemplate}
@@ -660,7 +684,7 @@ export function EngineResearch() {
         </aside>
         <section aria-label="研究详情" className="min-h-0 min-w-0 lg:overflow-y-auto">
           {form?.kind === 'snapshot' ? (
-            <SnapshotForm onCreated={created} onClose={() => setForm(null)} />
+            <SnapshotForm onCreated={created} onClose={() => setForm(null)} local={localCaptureAvailable} initial={form.initial} />
           ) : form ? (
             <JobForm initial={form.initial} onCreated={created} onClose={() => setForm(null)} onSchedule={preview => schedules('', preview)} />
           ) : selected ? (
@@ -671,7 +695,9 @@ export function EngineResearch() {
               nodeId={params.get('node') ?? ''}
               onNode={(node) => select(selected, node)}
               onCopy={(initial) => setForm({ kind: 'job', initial })}
+              onCopyLocal={(initial) => setForm({ kind: 'snapshot', initial })}
               executionAvailable={executionAvailable}
+              localCaptureAvailable={localCaptureAvailable}
             />
           ) : jobs.isPending ? (
             <LoadingLines label="正在读取研究工作台" />
@@ -680,7 +706,8 @@ export function EngineResearch() {
               <EmptyState
                 icon={Workflow}
                 title="还没有研究任务"
-                hint={executionAvailable ? '从本地日K生成快照，或者新建任务并选择已有回测归档。' : '此数据目录暂无研究任务归档。'}
+                hint={executionAvailable ? '从本地日K生成快照，或者新建任务并选择已有回测归档。'
+                  : localCaptureAvailable ? '从本地日K生成快照，开始策略回测。' : '此数据目录暂无研究任务归档。'}
               />
             )
           )}

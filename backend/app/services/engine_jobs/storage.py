@@ -11,6 +11,7 @@ from typing import get_args
 
 from pydantic import TypeAdapter
 
+from .local_snapshot_models import LOCAL_DAILY_JOB, LocalDailyPlan
 from .record_format import JobRelativePath, PlanVersion, record_bytes
 from .stage_graph import stages
 
@@ -62,6 +63,16 @@ class JobStore:
                 "CREATE VIEW IF NOT EXISTS job_catalog AS "
                 "SELECT *,0 AS pinned FROM jobs UNION ALL SELECT *,1 AS pinned FROM pinned_jobs"
             )
+            # Legacy workers continue to see their original dispatch catalog on downgrade.
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS local_daily_jobs (id TEXT PRIMARY KEY, "
+                "request_key TEXT UNIQUE NOT NULL, plan BLOB NOT NULL, state TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE VIEW IF NOT EXISTS workbench_job_catalog AS "
+                "SELECT id,request_key,plan,state,pinned AS kind FROM job_catalog "
+                "UNION ALL SELECT *,2 AS kind FROM local_daily_jobs"
+            )
             connection.execute(
                 "CREATE TRIGGER IF NOT EXISTS pinned_job_reservations BEFORE INSERT ON jobs "
                 "WHEN EXISTS(SELECT 1 FROM pinned_jobs) BEGIN "
@@ -101,7 +112,7 @@ class JobStore:
         with self.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT state,pinned FROM job_catalog WHERE id=?", (job_id,)
+                "SELECT state,kind FROM workbench_job_catalog WHERE id=?", (job_id,)
             ).fetchone()
             if row is None:
                 raise JobError("NOT_FOUND", "研究任务不存在")
@@ -109,7 +120,7 @@ class JobStore:
             try:
                 yield state
                 state["updated_at"] = now()
-                table = "pinned_jobs" if row[1] else "jobs"
+                table = ("jobs", "pinned_jobs", "local_daily_jobs")[row[1]]
                 connection.execute(
                     f"UPDATE {table} SET state=? WHERE id=?", (json.dumps(state), job_id)
                 )
@@ -124,6 +135,7 @@ class JobStore:
             raise JobError("RESOURCE_LIMIT", "研究任务计划超过大小限制")
         identity = plan.plan_id
         created = now()
+        local = isinstance(plan, LocalDailyPlan)
         state = {
             "job_id": identity,
             "plan_id": identity,
@@ -137,10 +149,13 @@ class JobStore:
             },
             "artifact": None,
         }
+        if local:
+            state["kind"] = LOCAL_DAILY_JOB
         with self.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            request_catalog = "local_daily_jobs" if local else "job_catalog"
             row = connection.execute(
-                "SELECT id,plan,state FROM job_catalog WHERE request_key=?",
+                f"SELECT id,plan,state FROM {request_catalog} WHERE request_key=?",
                 (plan.request.idempotency_key,),
             ).fetchone()
             if row is not None:
@@ -148,11 +163,12 @@ class JobStore:
                     raise JobError("DATA_CONFLICT", "相同请求键已绑定其他输入，请创建新请求")
                 return json.loads(row[2])
             count = connection.execute(
-                "SELECT count(*) FROM job_catalog WHERE json_extract(state,'$.status') IN ('queued','running','publishing','cancelling')"
+                "SELECT count(*) FROM workbench_job_catalog WHERE json_extract(state,'$.status') "
+                "IN ('queued','running','publishing','cancelling')"
             ).fetchone()[0]
             if count >= 128:
                 raise JobError("RESOURCE_LIMIT", "研究任务等待队列已满")
-            table = "pinned_jobs" if plan.plan_version == "1.5" else "jobs"
+            table = "local_daily_jobs" if local else ("pinned_jobs" if plan.plan_version == "1.5" else "jobs")
             connection.execute(
                 f"INSERT INTO {table} VALUES (?,?,?,?)",
                 (
@@ -168,7 +184,7 @@ class JobStore:
     def get(self, job_id):
         with self.connection() as connection:
             row = connection.execute(
-                "SELECT state FROM job_catalog WHERE id=?", (job_id,)
+                "SELECT state FROM workbench_job_catalog WHERE id=?", (job_id,)
             ).fetchone()
         if row is None:
             raise JobError("NOT_FOUND", "研究任务不存在")
@@ -177,15 +193,15 @@ class JobStore:
     def _stored_plan(self, job_id):
         with self.connection() as connection:
             row = connection.execute(
-                "SELECT plan FROM job_catalog WHERE id=?", (job_id,)
+                "SELECT plan,kind FROM workbench_job_catalog WHERE id=?", (job_id,)
             ).fetchone()
         if row is None:
             raise JobError("NOT_FOUND", "研究任务不存在")
-        return row[0]
+        return row
 
     def plan_document(self, job_id) -> dict:
         """Read the exact archived plan without constructing engine execution types."""
-        payload = self._stored_plan(job_id)
+        payload, _ = self._stored_plan(job_id)
         if not isinstance(payload, bytes) or len(payload) > _MAX_PLAN_BYTES:
             raise JobError("ARTIFACT_CORRUPT", "研究计划文件格式不正确")
         if hashlib.sha256(payload).hexdigest() != job_id:
@@ -199,21 +215,26 @@ class JobStore:
         return plan
 
     def plan(self, job_id):
-        from .models import JobPlan
+        payload, kind = self._stored_plan(job_id)
+        if kind == 2:
+            plan = LocalDailyPlan.model_validate_json(payload)
+        else:
+            from .models import JobPlan
 
-        plan = JobPlan.model_validate_json(self._stored_plan(job_id))
+            plan = JobPlan.model_validate_json(payload)
         if plan.plan_id != job_id:
             raise JobError("ARTIFACT_CORRUPT", "研究计划指纹不一致")
         return plan
 
-    def find_request(self, key):
+    def find_request(self, key, *, local_daily=False):
+        catalog = "local_daily_jobs" if local_daily else "job_catalog"
         with self.connection() as connection:
             row = connection.execute(
-                "SELECT id FROM job_catalog WHERE request_key=?", (key,)
+                f"SELECT id FROM {catalog} WHERE request_key=?", (key,)
             ).fetchone()
         return None if row is None else self.plan(row[0])
 
-    def list(self, *, limit=100, active=False):
+    def list(self, *, limit=100, active=False, local_daily=None):
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("invalid job list limit")
         with self.connection() as connection:
@@ -223,8 +244,11 @@ class JobStore:
                 if active
                 else ""
             )
+            catalog = {
+                None: "workbench_job_catalog", True: "local_daily_jobs", False: "job_catalog",
+            }[local_daily]
             rows = connection.execute(
-                f"SELECT state FROM job_catalog {condition} ORDER BY json_extract(state,'$.created_at') DESC, id LIMIT ?",
+                f"SELECT state FROM {catalog} {condition} ORDER BY json_extract(state,'$.created_at') DESC, id LIMIT ?",
                 (limit,),
             ).fetchall()
         return [json.loads(row[0]) for row in rows]
@@ -337,8 +361,12 @@ class JobStore:
             attempt["finished_at"], attempt["error"] = now(), error
             if metrics is not None:
                 attempt["worker"] = metrics
-            # The job is completed only after its final manifest is committed.
-            state["status"] = "running" if status == "succeeded" else status
+            if status == "succeeded" and state.get("kind") == LOCAL_DAILY_JOB:
+                # The snapshot manifest is the final artifact of this one-stage job.
+                state["artifact"], state["status"] = artifact, status
+            else:
+                # The DAG is completed only after its final manifest is committed.
+                state["status"] = "running" if status == "succeeded" else status
 
     def cancel(self, job_id):
         with self.transaction(job_id) as state:

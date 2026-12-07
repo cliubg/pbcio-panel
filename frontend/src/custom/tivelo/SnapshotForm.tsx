@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { Database, X } from 'lucide-react'
 import { StockFinancialSearch } from '@/components/financials/StockFinancialSearch'
 import { api } from '@/lib/api'
-import type { EngineJobRecord, EngineJobRequest, EngineRepositoryDailyInput } from '@/lib/engineJobTypes'
+import type { EngineJobRecord, EngineJobRequest, EngineRepositoryDailyInput, LocalDailySnapshotRequest } from '@/lib/engineJobTypes'
 import { cnToday, klineDateRange } from '@/lib/kline'
 import { useDataStatus } from '@/lib/useSharedQueries'
 import { Button, ErrorNotice, inputClass } from './ui'
@@ -62,12 +62,18 @@ function captureRequest(key: string, symbols: string[], start: string, end: stri
   }
 }
 
-export function SnapshotForm({ onCreated, onClose }: {
+export function SnapshotForm({ onCreated, onClose, local, initial }: {
   onCreated: (job: EngineJobRecord) => void
   onClose: () => void
+  local?: boolean
+  initial?: LocalDailySnapshotRequest
 }) {
-  const [selected, setSelected] = useState<Record<string, string>>({})
-  const [dates, setDates] = useState<{ start?: string; end?: string }>({})
+  const [selected, setSelected] = useState<Record<string, string>>(
+    () => Object.fromEntries(initial?.symbols.map(symbol => [symbol, '']) ?? []),
+  )
+  const [dates, setDates] = useState<{ start?: string; end?: string }>(
+    () => initial ? { start: initial.start, end: initial.end } : {},
+  )
   const [selectionError, setSelectionError] = useState('')
   const request = useRef<{ scope: string; key: string } | null>(null)
   const daily = useDataStatus().data?.daily
@@ -77,8 +83,9 @@ export function SnapshotForm({ onCreated, onClose }: {
   const start = dates.start ?? (daily?.earliest_date && daily.earliest_date > defaultStart ? daily.earliest_date : defaultStart)
   const end = dates.end ?? maxEnd
   const submit = useMutation({
-    mutationFn: async (body: EngineJobRequest) => {
-      const preview = await api.previewEngineJob(body)
+    mutationFn: async (body: LocalDailySnapshotRequest) => {
+      if (local) return api.captureLocalDailySnapshot(body)
+      const preview = await api.previewEngineJob(captureRequest(body.idempotency_key, body.symbols, body.start, body.end))
       return api.submitEngineJob(preview.plan.request, preview.plan_id)
     },
   })
@@ -93,7 +100,7 @@ export function SnapshotForm({ onCreated, onClose }: {
     }
     const scope = JSON.stringify({ symbols, start, end })
     if (request.current?.scope !== scope) request.current = { scope, key: newRequestKey() }
-    submit.mutate(captureRequest(request.current.key, symbols, start, end), { onSuccess: onCreated })
+    submit.mutate({ idempotency_key: request.current.key, symbols, start, end }, { onSuccess: onCreated })
   }
 
   return (

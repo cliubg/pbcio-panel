@@ -512,9 +512,23 @@ async def _application_lifespan(app: FastAPI):
             app.state.engine_job_archive = JobStore(store.data_dir)
         except Exception:  # noqa: BLE001 — an unreadable archive must not prevent startup
             logger.error("研究任务归档无法打开")
+    app.state.local_daily_snapshot_manager = None
+    try:
+        from app.services.engine_jobs.local_snapshot_manager import LocalDailySnapshotManager
+
+        job_store = app.state.engine_job_archive
+        if job_store is None and app.state.engine_job_manager is not None:
+            job_store = app.state.engine_job_manager.store
+        if job_store is not None:
+            app.state.local_daily_snapshot_manager = LocalDailySnapshotManager(job_store, repo)
+    except Exception:  # noqa: BLE001 — local capture is optional at startup, like other research jobs
+        logger.warning("本地日线快照服务启动失败")
     try:
         yield
     finally:
+        local_capture = getattr(app.state, "local_daily_snapshot_manager", None)
+        if local_capture and not local_capture.shutdown():
+            logger.warning("本地日线快照进程尚未退出，保留执行锁")
         engine_manager = getattr(app.state, "engine_job_manager", None)
         if engine_manager and not engine_manager.shutdown():
             logger.warning("独立引擎任务进程尚未退出，保留执行锁")

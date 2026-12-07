@@ -1696,34 +1696,25 @@ class KlineRepository:
 
     def get_backtest_raw_daily(self, symbols, start: date, end: date) -> pl.DataFrame:
         """Read original OHLC from the date partitions, never from enriched prices."""
-        from tivelo_contracts.errors import TiveloError
-        from tivelo_data.legacy.repository_files import date_partition_files
+        from app.tickflow.local_daily import read_backtest_raw_prices
 
         table = self.store.data_dir / daily_dirname("stock")
-        try:
-            files = date_partition_files(table, start, end)
-            if not files:
-                raise ValueError("回测区间没有本地原始日 K，请先同步行情")
-            query = pl.scan_parquet(
-                sorted(files), glob=False, hive_partitioning=True, extra_columns="ignore",
-                schema={"symbol": pl.String, "date": pl.Date,
-                        **dict.fromkeys(("open", "high", "low", "close"), pl.Float64)},
-                cast_options=pl.ScanCastOptions(float_cast="upcast", integer_cast="allow-float"),
-            )
-            if symbols:
-                query = query.filter(pl.col("symbol").is_in(symbols))
-            prices = guarded_collect(query.select(
-                "symbol", pl.col("date").cast(pl.Date),
-                *(pl.col(name).cast(pl.Float64).alias(f"raw_{name}")
-                  for name in ("open", "high", "low", "close")),
-            ))
-            if files != date_partition_files(table, start, end):
-                raise ValueError("回测期间原始日 K 已更新，请重新运行")
-        except (TiveloError, OSError, pl.exceptions.PolarsError) as exc:
-            raise ValueError("无法读取完整的原始日 K，请检查行情同步状态") from exc
-        if prices.is_empty():
-            raise ValueError("所选标的没有本地原始日 K，请先同步行情")
-        return prices
+        return read_backtest_raw_prices(table, symbols, start, end)
+
+    def local_daily_snapshot_revision(self, start: date, end: date) -> str:
+        from app.tickflow.local_daily import local_daily_snapshot_revision
+
+        return local_daily_snapshot_revision(self.store.data_dir / daily_dirname("stock"), start, end)
+
+    def read_local_daily_snapshot(
+        self, symbols: list[str], start: date, end: date, *, expected_revision: str | None = None,
+    ):
+        from app.tickflow.local_daily import read_local_daily_snapshot
+
+        return read_local_daily_snapshot(
+            self.store.data_dir / daily_dirname("stock"), symbols, start, end,
+            expected_revision=expected_revision,
+        )
 
     def get_index_daily(
         self,

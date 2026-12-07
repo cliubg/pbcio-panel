@@ -5,6 +5,7 @@ from tivelo_contracts.errors import TiveloError
 
 from app.api import engine_job_records
 from app.api.engine_job_records import manager
+from app.services.engine_jobs.local_snapshot_models import LOCAL_DAILY_JOB
 from app.services.engine_jobs.models import JobRequest
 from app.services.engine_jobs.price_variants import SavePriceVariant, save_price_variant
 from app.services.engine_jobs.schedule_models import ScheduleControl, ScheduleRequest
@@ -114,17 +115,19 @@ def submit(request: Request, body: JobRequest, expected_plan_id: DataDigest | No
 
 @execution_router.post("/{job_id}/cancel")
 def cancel(request: Request, job_id: str):
-    return invoke(lambda: manager(request).cancel(job_id))
+    return invoke(lambda: engine_job_records.job_executor(request, job_id).cancel(job_id))
 
 
 @execution_router.post("/{job_id}/retry")
 def retry(request: Request, job_id: str):
-    return invoke(lambda: manager(request).retry(job_id))
+    return invoke(lambda: engine_job_records.job_executor(request, job_id).retry(job_id))
 
 
 @execution_router.get("/{job_id}/snapshots/{node_id}")
 def snapshot(request: Request, job_id: str, node_id: str):
     if getattr(request.app.state, "engine_job_manager", None) is None:
+        return engine_job_records.archived_daily_snapshot(request, job_id, node_id)
+    if invoke(lambda: manager(request).store.get(job_id)).get("kind") == LOCAL_DAILY_JOB:
         return engine_job_records.archived_daily_snapshot(request, job_id, node_id)
 
     def read():

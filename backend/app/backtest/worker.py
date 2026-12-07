@@ -272,6 +272,11 @@ def _worker_entry(task: dict[str, Any], event_queue, cancel_event) -> None:
 
         worker_entry(task, event_queue, cancel_event)
         return
+    if task.get("kind") == "local_daily_snapshot":
+        from app.services.engine_jobs.local_snapshot_manager import capture_worker_entry
+
+        capture_worker_entry(task, event_queue, cancel_event)
+        return
     sampler = _PeakRssSampler()
     sampler.start()
     started = time.perf_counter()
@@ -524,6 +529,10 @@ def run_worker_task(
                 raise BacktestWorkerError("研究节点执行失败", code=failure.get("code", "ENGINE_EXECUTION_FAILED"))
             if failure.get("code") == "SNAPSHOT_UNAVAILABLE":
                 raise BacktestWorkerError(failure["message"], code="SNAPSHOT_UNAVAILABLE")
+            if task["kind"] == "local_daily_snapshot":
+                raise BacktestWorkerError(
+                    failure.get("message", "本地日线快照生成失败"), code=failure.get("code", "INVALID_INPUT"),
+                )
             raise BacktestWorkerError(
                 f"{failure.get('message', 'worker failed')}\n{failure.get('traceback', '')}".rstrip()
             )

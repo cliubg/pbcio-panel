@@ -27,6 +27,8 @@ class SnapshotDailySource:
         try:
             store = JobStore(data_dir)
             snapshot = open_daily_snapshot(store, ref.job_id, ref.node_id, ref.snapshot_id)
+            if snapshot.scope is None:
+                raise ValueError("快照需要同一范围的原始日K与完整复权因子")
             return cls(ref, snapshot.scope, snapshot.directory, snapshot.cutoff)
         except JobError as exc:
             raise ValueError(f"无法打开回测快照。{exc}") from exc

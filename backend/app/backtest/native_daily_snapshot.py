@@ -44,7 +44,7 @@ class DailySnapshotScope:
 
 @dataclass(frozen=True)
 class PublishedDailySnapshot:
-    scope: DailySnapshotScope
+    scope: DailySnapshotScope | None
     directory: Path
     cutoff: datetime
     snapshot_id: str
@@ -111,11 +111,7 @@ def _scope(inputs, datasets) -> DailySnapshotScope:
                               f"v1:{provider}:{baseline}", tuple(bar_data["artifacts"]), tuple(factor_data["artifacts"]))
 
 
-def open_daily_snapshot(store, job_id, node_id, expected_snapshot_id=None) -> PublishedDailySnapshot:
-    plan = store.plan_document(job_id)
-    locked = next((item for item in plan["inputs"] if item["request"]["node_id"] == node_id), None)
-    if locked is None or not locked.get("preparation"):
-        raise JobError("NOT_FOUND", "任务中没有这个快照节点")
+def _published_manifest(store, job_id, node_id):
     stage_id = node_id + ".snapshot"
     nodes = store.get(job_id)["nodes"]
     stage = nodes.get(stage_id)
@@ -131,6 +127,28 @@ def open_daily_snapshot(store, job_id, node_id, expected_snapshot_id=None) -> Pu
     manifest = read_document(store.path(artifact.path, "bundle.json"))
     if sha256(manifest).hexdigest() != artifact.identity:
         raise JobError("ARTIFACT_CORRUPT", "快照清单与已发布记录不符")
+    return nodes, attempt, artifact, directory, manifest
+
+
+def open_daily_snapshot(store, job_id, node_id, expected_snapshot_id=None) -> PublishedDailySnapshot:
+    plan = store.plan_document(job_id)
+    if plan["plan_version"] == "1.6":
+        from app.services.engine_jobs.local_snapshot_models import LOCAL_DAILY_NODE
+
+        from .local_daily_bundle import read_local_daily_bundle
+
+        if node_id != LOCAL_DAILY_NODE:
+            raise JobError("NOT_FOUND", "任务中没有这个快照节点")
+        _, _, artifact, directory, manifest = _published_manifest(store, job_id, node_id)
+        local = read_local_daily_bundle(directory, store.plan(job_id), manifest=manifest)
+        if expected_snapshot_id is not None and local.snapshot_id != expected_snapshot_id:
+            raise ValueError("快照标识已改变，请从引擎研究重新打开")
+        return PublishedDailySnapshot(local.scope, directory, local.cutoff, local.snapshot_id, artifact, local.datasets)
+
+    locked = next((item for item in plan["inputs"] if item["request"]["node_id"] == node_id), None)
+    if locked is None or not locked.get("preparation"):
+        raise JobError("NOT_FOUND", "任务中没有这个快照节点")
+    nodes, attempt, artifact, directory, manifest = _published_manifest(store, job_id, node_id)
     bundle = json.loads(manifest)
     if (bundle["format"], bundle["format_version"], bundle["encoding"]) != ("tivelo-snapshot-bundle", "1.0", "parquet-v2"):
         raise ValueError("当前工作台不支持此快照文件格式")
@@ -183,9 +201,10 @@ def _verified_member(directory: Path, part):
 def daily_snapshot_summary(store, job_id, node_id) -> dict:
     try:
         snapshot = open_daily_snapshot(store, job_id, node_id)
-        for part in (*snapshot.scope.bars, *snapshot.scope.factors):
-            with _verified_member(snapshot.directory, part):
-                pass
+        for dataset in snapshot.datasets:
+            for part in dataset["contents"]["artifacts"]:
+                with _verified_member(snapshot.directory, part):
+                    pass
         fields = ("dataset_id", "record_type", "knowledge_basis", "source_ids", "price_basis", "scope", "coverage")
         datasets = [
             {"version_id": dataset["version_id"], **{key: dataset["contents"][key] for key in fields}}
@@ -193,9 +212,10 @@ def daily_snapshot_summary(store, job_id, node_id) -> dict:
         ]
     except (AttributeError, KeyError, TypeError) as exc:
         raise JobError("ARTIFACT_CORRUPT", "快照清单格式不正确") from exc
+    scope = snapshot.scope
     return {
         "snapshot_id": snapshot.snapshot_id, "bundle_id": snapshot.artifact.identity, "path": snapshot.artifact.path,
-        "backtest": {"symbols": sorted(snapshot.scope.symbols.values()), "start": snapshot.scope.start, "end": snapshot.scope.end},
+        "backtest": {"symbols": sorted(scope.symbols.values()), "start": scope.start, "end": scope.end} if scope else None,
         "datasets": datasets,
     }
 

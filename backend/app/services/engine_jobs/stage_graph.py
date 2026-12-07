@@ -1,7 +1,11 @@
 """Expand the allowed workbench operations into an executable stage graph."""
 
+from .local_snapshot_models import LOCAL_DAILY_STAGE, LocalDailyPlan
+
 
 def stages(plan):
+    if isinstance(plan, LocalDailyPlan):
+        return {LOCAL_DAILY_STAGE: ("snapshot", None, ())}
     output = {}
     final = {
         node.node_id: node.node_id + (".snapshot" if node.capture else ".report")

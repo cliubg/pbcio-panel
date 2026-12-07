@@ -319,6 +319,107 @@ assert not any(name.startswith('tivelo_') for name in sys.modules)
         repo.db.close()
 
 
+def test_local_research_job_generates_a_replayable_snapshot_and_recovers_lost_ack(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import backtest, engine_job_records
+    from app.config import settings
+    from app.services import heavy_job_limiter
+    from app.services.engine_jobs.local_snapshot_manager import LocalDailySnapshotManager
+    from app.services.engine_jobs.storage import JobStore
+    from app.tickflow.repository import DataStore, KlineRepository
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
+    _write_worker_strategy(tmp_path)
+    data = DataStore(tmp_path)
+    repository = KlineRepository(data)
+    catalog = JobStore(tmp_path)
+    manager = LocalDailySnapshotManager(catalog, repository, autostart=False)
+    try:
+        days = [date(2025, 7, day) for day in range(1, 5)]
+        bars = pl.DataFrame({
+            "symbol": ["600000.SH"] * 4,
+            "date": days,
+            **dict.fromkeys(("open", "high", "low", "close"), [10.0, 5.2, 5.4, 5.6]),
+            "volume": [1_000.0] * 4,
+            "amount": [500_000.0] * 4,
+        })
+        repository.append_daily(bars)
+        pl.DataFrame({"symbol": ["600000.SH"], "trade_date": [days[1]], "ex_factor": [2.0]}).write_parquet(
+            tmp_path / "adj_factor" / "all.parquet",
+        )
+        app = FastAPI()
+        app.state.engine_job_archive = catalog
+        app.state.local_daily_snapshot_manager = manager
+        app.include_router(engine_job_records.recovery_router())
+        app.include_router(backtest.router)
+        request = {"idempotency_key": "local-replay", "symbols": ["600000.SH"],
+                   "start": "2025-07-01", "end": "2025-07-04"}
+
+        with TestClient(app) as api:
+            endpoint = "/api/engine-jobs"
+            availability = api.get(endpoint).json()
+            assert availability == {"items": [], "execution_available": False, "local_daily_snapshot_available": True}
+            submitted = api.post(endpoint + "/local-daily", json=request)
+            assert submitted.status_code == 200, submitted.text
+            job = submitted.json()
+            job_id = job["job_id"]
+            assert job["kind"] == "local_daily_snapshot" and job["status"] == "queued"
+            assert api.post(endpoint + "/local-daily", json=request).json()["job_id"] == job_id
+            assert api.post(endpoint + "/local-daily", json={**request, "end": "2025-07-03"}).status_code == 409
+            assert not catalog.list(active=True, local_daily=False) and not catalog.active_ids()
+
+            assert manager.run_once()
+            job_path = endpoint + "/" + job_id
+            saved = api.get(job_path).json()
+            assert saved["status"] == "succeeded", saved
+            report = api.get(job_path + "/snapshots/prices")
+            assert report.status_code == 200, report.text
+            snapshot = report.json()
+            assert snapshot["backtest"] == {"symbols": ["600000.SH"], "start": "2025-07-01", "end": "2025-07-04"}
+            assert api.get(job_path + "/plan").json()["request"]["symbols"] == ["600000.SH"]
+
+            # Replay the parent-state gap after the worker committed the immutable bundle.
+            with catalog.transaction(job_id) as state:
+                stage = state["nodes"]["prices.snapshot"]
+                state["status"] = stage["status"] = stage["attempts"][-1]["status"] = "publishing"
+            assert manager.shutdown()
+            manager = LocalDailySnapshotManager(catalog, repository, autostart=False)
+            app.state.local_daily_snapshot_manager = manager
+            assert manager.run_once()
+            assert api.get(job_path + "/snapshots/prices").json()["snapshot_id"] == snapshot["snapshot_id"]
+            assert len(api.get(job_path).json()["nodes"]["prices.snapshot"]["attempts"]) == 1
+
+            repository.append_daily(bars.with_columns(pl.col("open", "high", "low", "close") * 2))
+            response = api.post("/api/backtest/strategy/run", json={
+                "strategy_id": "worker_always_entry", "symbols": ["600000.SH"],
+                "start": "2025-07-01", "end": "2025-07-04", "matching": "close_t",
+                "snapshot": {"job_id": job_id, "node_id": "prices", "snapshot_id": snapshot["snapshot_id"]},
+                "overrides": {"basic_filter": {"enabled": False}},
+                "commission_pct": 0, "stamp_tax_pct": 0, "slippage_bps": 0,
+            })
+            assert response.status_code == 200, response.text
+            result = response.json()
+            assert result["trades"][0]["entry_price"] == 5.0
+            assert result["config"]["snapshot"]["snapshot_id"] == snapshot["snapshot_id"]
+
+            another = api.post(endpoint + "/local-daily", json={**request, "idempotency_key": "local-stale"}).json()
+            another_path = endpoint + "/" + another["job_id"]
+            assert api.post(another_path + "/cancel").json()["status"] == "cancelled"
+            assert api.post(another_path + "/retry").json()["status"] == "queued"
+            repository.append_daily(bars)
+            assert manager.run_once()
+            failed = api.get(another_path).json()
+            assert failed["status"] == "failed"
+            assert failed["nodes"]["prices.snapshot"]["attempts"][-1]["error"]["code"] == "DATA_CONFLICT"
+    finally:
+        assert manager.shutdown()
+        data.close()
+
+
 def test_extension_entry_filters_use_market_predecessor_and_replay_locked_inputs(tmp_path, monkeypatch):
     import json
 

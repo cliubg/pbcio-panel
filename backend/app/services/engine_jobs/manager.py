@@ -420,7 +420,7 @@ class EngineJobManager:
     def run_once(self):
         """Execute at most one node. Useful for a deterministic local maintenance runner."""
         with self._work:
-            jobs = list(reversed(self.store.list(active=True, limit=128)))
+            jobs = list(reversed(self.store.list(active=True, limit=128, local_daily=False)))
             if not jobs or self._stop.is_set():
                 return False
             job_id = jobs[0]["job_id"]
