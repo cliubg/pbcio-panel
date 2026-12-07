@@ -362,15 +362,20 @@ it('keeps grouped pages reachable in the mobile drawer', async () => {
   await mountGrouped('/')
   const opener = host.querySelector<HTMLButtonElement>('button[title="打开菜单"]')!
   const sidebar = host.querySelector('aside')!
+  const bar = opener.closest('header')!
+  expect(bar.querySelector('a[aria-label="PBCIO 总览"]')?.getAttribute('href')).toBe('/')
+  expect(host.querySelector('main')?.contains(bar)).toBe(false)
   expect(sidebar.hasAttribute('inert')).toBe(true)
   await act(async () => opener.click())
   expect(sidebar.hasAttribute('inert')).toBe(false)
+  expect(bar.hasAttribute('inert')).toBe(true)
   expect(document.activeElement?.getAttribute('title')).toBe('关闭菜单')
   const folder = host.querySelector<HTMLButtonElement>('button[aria-label="交易工作台"]')!
   await act(async () => folder.click())
   expect(folder.getAttribute('aria-expanded')).toBe('true')
   await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/data"]')!.click())
   expect(sidebar.hasAttribute('inert')).toBe(true)
+  expect(bar.hasAttribute('inert')).toBe(false)
   expect(document.activeElement).toBe(opener)
 })
 

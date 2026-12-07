@@ -809,24 +809,32 @@ export function Layout() {
   return (
     <div
       className="grid h-full overflow-hidden bg-base text-foreground transition-[grid-template-columns] duration-200 ease-smooth motion-reduce:transition-none"
-      style={{ gridTemplateColumns: isDesktop ? `${railMode ? '4.25rem' : '15.5rem'} minmax(0, 1fr)` : 'minmax(0, 1fr)' }}
+      style={{
+        gridTemplateColumns: isDesktop ? `${railMode ? '4.25rem' : '15.5rem'} minmax(0, 1fr)` : 'minmax(0, 1fr)',
+        gridTemplateRows: isDesktop ? undefined : 'auto minmax(0, 1fr)',
+      }}
     >
       {drawerVisible && (
         <div className="tsp-sidebar-scrim" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
       )}
       {!isDesktop && (
-        <button
-          ref={drawerOpener}
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="tsp-sidebar-trigger"
-          aria-expanded={drawerVisible}
-          aria-controls="tsp-sidebar"
-          tabIndex={drawerVisible ? -1 : undefined}
-          title="打开菜单"
-        >
-          <Menu className="h-5 w-5" aria-hidden="true" />
-        </button>
+        <header className="tsp-mobile-bar" {...(drawerVisible ? { inert: '' } : {})}>
+          <button
+            ref={drawerOpener}
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="tsp-sidebar-trigger"
+            aria-expanded={drawerVisible}
+            aria-controls="tsp-sidebar"
+            title="打开菜单"
+          >
+            <Menu className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <Link to="/" className="tsp-mobile-brand" aria-label="PBCIO 总览">
+            <Logo size={20} />
+            <span>PBCIO</span>
+          </Link>
+        </header>
       )}
       <aside
         id="tsp-sidebar"

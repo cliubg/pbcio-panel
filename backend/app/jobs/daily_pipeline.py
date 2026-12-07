@@ -1107,6 +1107,7 @@ def _run_tracked(fn, job_label: str) -> bool:
     try:
         result = run_with_capacity(job_id, lambda: fn(on_progress=progress))
         job_store.succeed(job_id, result)
+        _invalidate("last_runs")
         succeeded = True
         logger.info("scheduled %s completed: job_id=%s", job_label, job_id)
     except JobCancelledError:

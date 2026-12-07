@@ -12,6 +12,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import data as data_api
+from app.jobs import daily_pipeline
+from app.services import pipeline_jobs
 from app.services.data_status_cache import DataStatusCache
 from app.services.pipeline_jobs import job_store
 
@@ -118,3 +120,35 @@ def test_busy_status_does_not_wait_for_job_persistence_lock(tmp_path, monkeypatc
             assert cache._thread is None
         finally:
             job_store._lock.release()
+
+
+@pytest.mark.parametrize(("result", "field"), [
+    ({"instruments_rows": 42}, "last_instruments_run"),
+    ({"daily_days": 4}, "last_pipeline_run"),
+])
+def test_status_refreshes_after_scheduled_job_finishes(tmp_path, monkeypatch, cache, result, field):
+    store = pipeline_jobs.JobStore(store_dir=tmp_path / "jobs")
+    monkeypatch.setattr(data_api, "job_store", store)
+    monkeypatch.setattr(pipeline_jobs, "job_store", store)
+    for name in data_api._TABLE_TTLS:
+        monkeypatch.setattr(data_api, f"_safe_aggregate_{name}", lambda _repo: None)
+    app = FastAPI()
+    app.include_router(data_api.router)
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+
+    with TestClient(app) as client:
+        client.get("/api/data/status").raise_for_status()
+        if cache._thread is not None:
+            cache._thread.join(2)
+        initial = client.get("/api/data/status").json()
+        assert initial["stats_pending"] is False
+        assert initial[field] is None
+
+        assert daily_pipeline._run_tracked(lambda **_progress: result, "test_scheduled_sync")
+        terminal, = store.list_recent()
+        assert terminal["status"] == "succeeded"
+
+        client.get("/api/data/status").raise_for_status()
+        if cache._thread is not None:
+            cache._thread.join(2)
+        assert client.get("/api/data/status").json()[field] == terminal["finished_at"]
