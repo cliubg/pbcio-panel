@@ -163,6 +163,24 @@ def test_native_session_reloads_only_when_credential_changes(monkeypatch, tmp_pa
     assert second != first and stopped == [True] and not native._is_started
 
 
+def test_historical_quotes_start_without_a_snapshot_request(monkeypatch, tmp_path):
+    import sys
+
+    calls = []
+    sdk = SimpleNamespace(_clean=lambda raw: raw)
+    native = SimpleNamespace(_is_started=False, get_his_dats=lambda *args: calls.append(args) or {"Date": ["20260102"]})
+    monkeypatch.setitem(sys.modules, "tdxaidata", SimpleNamespace(tqs=sdk))
+    monkeypatch.setitem(sys.modules, "tdxaidata.tdxaidata",
+                        SimpleNamespace(_NativeTdxAiData=SimpleNamespace(get_instance=lambda: native)))
+    monkeypatch.setattr(tc, "materialize_lib", lambda *_: tmp_path / "test.dylib")
+    monkeypatch.setattr(tc, "_ACTIVE_SESSION", None)
+    monkeypatch.setenv(tc.LIB_ENV, str(tmp_path))
+    client = tc.TdxQuantClient("TDX-fixture", lib_root=tmp_path)
+    assert not calls
+    assert client.his_dats("600519.SH", date(2026, 1, 10), 1, period="1m")["Date"] == ["20260102"]
+    assert len(calls) == 1
+
+
 # ---------------------------------------------------------------- client: 重试语义
 def _client_with_raw(monkeypatch, returns: list[object], sleep_log: list[float]):
     c = object.__new__(tc.TdxQuantClient)
@@ -224,6 +242,26 @@ def test_server_error_retains_reason_and_can_retry(monkeypatch):
     c = _client_with_raw(monkeypatch, [{"error": "server busy", "error_code": 503}, {"Date": ["20260101"]}], sleeps)
     assert c.his_dats("600519.SH", date(2026, 1, 10), 1)["Date"] == ["20260101"]
     assert sleeps
+
+
+def test_upstream_timeout_does_not_hold_the_same_ui_request_in_retries(monkeypatch):
+    sleeps: list[float] = []
+    client = _client_with_raw(monkeypatch, [{"ErrorId": 5, "Error": "Server response timed out"}], sleeps)
+    with pytest.raises(tc.TdxQuantError, match="response timed out"):
+        client.his_dats("600519.SH", date(2026, 1, 10), 1, period="1m")
+    assert sleeps == []
+
+
+def test_slow_invalid_response_is_returned_without_another_native_request(monkeypatch):
+    sleeps: list[float] = []
+    client = _client_with_raw(
+        monkeypatch, [{"ErrorId": 5, "Error": "Invalid server response"}, {"Date": ["20260101"]}], sleeps,
+    )
+    elapsed = iter([1.0, 31.0])
+    monkeypatch.setattr(tc.time, "monotonic", lambda: next(elapsed))
+    with pytest.raises(tc.TdxQuantError, match="Invalid server response"):
+        client.his_dats("600519.SH", date(2026, 1, 10), 1, period="1m")
+    assert sleeps == []
 
 
 def test_historical_minute_failure_stops_remaining_symbols():

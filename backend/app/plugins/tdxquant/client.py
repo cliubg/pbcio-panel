@@ -46,6 +46,7 @@ SNAPSHOT_FIELDS = (
 _RETRIES = 3
 _NONE_RETRIES = 2  # 空返回(可能是永久性坏代码)只补试一次
 _RETRY_SLEEP_S = 0.6
+_RETRY_WINDOW_S = 15.0
 _UNIVERSE_TTL_S = 12 * 3600.0
 _SESSION_LOCK = threading.RLock()
 _ACTIVE_SESSION: str | None = None
@@ -91,27 +92,6 @@ class TdxQuantClient:
             self._session_identity = _bind_native_session(self._native_cls, dll, api_key)
         self._universe: list[str] = []
         self._universe_at = 0.0
-        self._warmup()
-
-    def _warmup(self, attempts: int = 5) -> None:
-        """DLL 冷启动后有一段"未就绪"窗口, 业务调用持续失败(实测首批整批丢弃)。
-
-        用最小快照轮询到就绪; 一直失败不抛 — 后续调用可能自愈, 只留告警。
-        """
-        for _ in range(attempts):
-            try:
-                with _SESSION_LOCK:
-                    raw = self._native_cls.get_instance().get_market_snapshot_batch("600519.SH", "Now")
-                _raise_response_error(raw, self.api_key)
-                rows = self._tqs._clean(raw)
-                if isinstance(rows, dict) and rows:
-                    return
-            except TdxQuantAuthError:
-                return
-            except Exception:  # noqa: BLE001 — 就绪探测, 任何异常都重试
-                pass
-            time.sleep(1.2)
-        logger.warning("TdxQuant 原生层预热未成功(%d 次), 首批业务调用可能失败重试", attempts)
 
     def close(self) -> None:  # 原生 DLL 常驻进程, 无可回收句柄; 保留接口对齐 loader
         self._universe.clear()
@@ -124,6 +104,7 @@ class TdxQuantClient:
         永久错误重试也只会快失败(返回 None), 不至于长阻塞。
         """
         last: Exception = TdxQuantError(f"{method} 未知失败")
+        started = time.monotonic()
         for attempt in range(_RETRIES):
             try:
                 with _SESSION_LOCK:
@@ -140,9 +121,16 @@ class TdxQuantClient:
                     break
             except TdxQuantAuthError:
                 raise
+            except TdxQuantError as exc:
+                if "response timed out" in str(exc).lower():
+                    raise
+                last = exc
             except Exception as exc:  # noqa: BLE001 — 原生 ctypes 层异常类型不可枚举
                 last = TdxQuantError(f"{method}: {exc}")
-            time.sleep(_RETRY_SLEEP_S)
+            if time.monotonic() - started >= _RETRY_WINDOW_S:
+                break
+            if attempt + 1 < _RETRIES:
+                time.sleep(_RETRY_SLEEP_S)
         raise last
 
     # ---- 股票池 ----
