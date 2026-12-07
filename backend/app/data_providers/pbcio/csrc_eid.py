@@ -22,6 +22,13 @@ _FIRST_SHARE_CLASS_FORM = "2030-1010"
 _MONEY_MARKET_CATEGORY = "6020-6020"
 _INCOME_DENOMINATORS = {"每百份": 100, "每万份": 10000, "每百万份": 1000000}
 _INCOME_WITH_DENOMINATOR = re.compile(r"(.+?)\s*[（(](每(?:百|万|百万)份)[）)]")
+# The issuer's July 2026 factsheet lists both names under the same trading code.
+_SHARED_MONEY_FUND = {
+    ("370010", "15"): {
+        "2030-1010": ("A", "摩根货币A"),
+        "2030-1020": ("B", "摩根货币B"),
+    },
+}
 _ISSUES = {
     "unregistered_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
     "ambiguous_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
@@ -29,6 +36,7 @@ _ISSUES = {
     "missing_disclosed_share_nav": ("missing_share_nav", "同份公告的份额净值缺失"),
     "conflicting_yield_shares": ("conflicting_yield", "同一份额的同日收益披露存在冲突"),
     "invalid_yield_shares": ("invalid_yield", "收益字段无效或年化比例与披露百分数不一致"),
+    "unverified_yield_share": ("identity", "同一代码的收益记录缺少已核对的披露份额标识"),
 }
 
 
@@ -178,16 +186,24 @@ class CsrcEidProvider(ResearchProvider):
         metadata = {
             "observation_kind": "fund_yield_date", "valuation_start": first.isoformat(), "valuation_end": last.isoformat(),
             "raw_record_count": len(raw), "unregistered_fund_shares": 0, "ambiguous_fund_shares": 0,
-            "conflicting_yield_shares": 0, "invalid_yield_shares": 0, "missing_yield_fields": 0, "converted_income_rows": 0,
+            "conflicting_yield_shares": 0, "invalid_yield_shares": 0, "missing_yield_fields": 0,
+            "converted_income_rows": 0, "shared_code_class_rows": 0, "unverified_yield_share": 0,
         }
         observations = defaultdict(list)
-        invalid = set()
+        invalid = {}
         fund_ids = defaultdict(set)
         for entry in raw:
             code = str(entry.get("code") or "")
             day = entry["valuationDate"]
             fund = entry.get("fund")
-            fund_ids[code].add(_object_id(fund))
+            fund_id = _object_id(fund)
+            fund_ids[code].add(fund_id)
+            reported_shares = _SHARED_MONEY_FUND.get((code, fund_id), {})
+            classification = entry.get("classification")
+            form = classification.get("code") if isinstance(classification, dict) else ""
+            share_class, share_name = reported_shares.get(form, ("", ""))
+            if share_name != str(entry.get("shortName") or "").strip():
+                share_class = ""
             currency = str(fund.get("raiseCurrency") or "").upper() if isinstance(fund, dict) else ""
             currency = currency if re.fullmatch(r"[A-Z]{3}", currency) else None
             try:
@@ -199,20 +215,23 @@ class CsrcEidProvider(ResearchProvider):
                 if rate is None and percent is not None:
                     rate = percent / 100
             except ValueError:
-                invalid.add((code, day))
+                invalid[code, day, share_class] = "invalid_yield_shares"
                 continue
             if income is not None or rate is not None:
-                observations[code, day].append(((income, denominator, rate, currency), entry))
+                if reported_shares and not share_class:
+                    invalid.setdefault((code, day, ""), "unverified_yield_share")
+                    continue
+                observations[code, day, share_class].append(((income, denominator, rate, currency), entry))
             else:
                 metadata["missing_yield_fields"] += 1
 
         rows, failures = [], []
-        for code, day in sorted(observations.keys() | invalid):
-            values = observations.get((code, day), [])
+        for code, day, share_class in sorted(observations.keys() | invalid.keys()):
+            values = observations.get((code, day, share_class), [])
             symbols = shares.get(code, set())
             field = ""
-            if (code, day) in invalid:
-                field = "invalid_yield_shares"
+            if (code, day, share_class) in invalid:
+                field = invalid[code, day, share_class]
             elif not symbols:
                 field = "unregistered_fund_shares"
             elif len(symbols) != 1 or len(fund_ids[code]) != 1 or "" in fund_ids[code]:
@@ -230,6 +249,7 @@ class CsrcEidProvider(ResearchProvider):
             fund_id = next(iter(fund_ids[code]))
             income_per_10000 = income * 10000 / denominator if income is not None and denominator else None
             metadata["converted_income_rows"] += int(denominator in {100, 1000000})
+            metadata["shared_code_class_rows"] += int(bool(share_class))
             rows.append({
                 "symbol": next(iter(symbols)), "native_symbol": code, "date": day, "date_role": "fund_yield_date",
                 "value": float(rate) if rate is not None else None,
@@ -241,6 +261,7 @@ class CsrcEidProvider(ResearchProvider):
                 "currency": currency,
                 "source_record_id": str(entry["idStr"]), "source_fund_id": fund_id,
                 "source_disclosure_id": _object_id(entry.get("uploadInfoDetail")) or None,
+                **({"source_share_class": share_class, "source_share_name": entry["shortName"].strip()} if share_class else {}),
                 "publication_source": "证监会基金电子披露",
                 "source_url": f"http://eid.csrc.gov.cn/fund/disclose/fund_detail.do?fundId={fund_id}",
             })

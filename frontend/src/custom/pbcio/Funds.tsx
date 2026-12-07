@@ -49,10 +49,15 @@ export function Funds() {
   const nav = useQuery({ queryKey: QK.pbcioObservations('fund_nav', navQuery), queryFn: () => api.pbcioObservations('fund_nav', navQuery), enabled: !!symbol && view === 'nav', refetchInterval: 60000 })
   const earnings = useQuery({ queryKey: QK.pbcioObservations('fund_money_yield', navQuery), queryFn: () => api.pbcioObservations('fund_money_yield', navQuery),
     enabled: !!symbol && view === 'nav' && (moneyMarket || !registeredType || registeredType === '待分类'), refetchInterval: 60000 })
-  const earningsRows = earnings.data?.rows ?? []
+  const yields = earnings.data?.rows ?? []
+  const shareClasses = new Map(yields.filter(row => row.source_share_class).map(row =>
+    [String(row.source_share_class), String(row.source_share_name || row.source_share_class)]))
+  const requestedShare = params.get('share_class') || ''
+  const shareClass = shareClasses.has(requestedShare) ? requestedShare : shareClasses.size === 1 ? [...shareClasses.keys()][0] : ''
+  const earningsRows = shareClasses.size ? yields.filter(row => row.source_share_class === shareClass) : yields
   const convertedIncome = earningsRows.some(row => row.source_income_shares === 100 || row.source_income_shares === 1000000)
   const incomeHeading = convertedIncome ? '折算每万份已实现收益' : '每万份已实现收益'
-  const showEarnings = moneyMarket || earningsRows.length > 0
+  const showEarnings = moneyMarket || yields.length > 0
   const chooseNavSource = view === 'nav' && !showEarnings && Boolean(nav.data?.reason && !nav.data.source)
   const compareNav = !showEarnings || Boolean(nav.data?.rows.length)
   const performance = useQuery({ queryKey: ['pbcio', 'fundPerformance', symbol, benchmark, start, end], queryFn: () => api.pbcioFundPerformance(symbol, benchmark, start, end), enabled: !!symbol && view === 'nav' && compareNav })
@@ -103,7 +108,8 @@ export function Funds() {
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',
-      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? navSource : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare' },
+      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? navSource : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare',
+        ...(view === 'nav' && shareClass ? { source_share_class: shareClass } : {}) },
     }} />
     <div className="pbcio-body space-y-5">
       <div className="pbcio-controls">
@@ -118,7 +124,7 @@ export function Funds() {
       <CatalogLayout selected={symbol} onClear={() => update({ symbol: '', view: '' })} catalog={<section className="min-w-0 space-y-3">
           <div className="text-xs text-secondary">已登记 {catalog.data?.total ?? 0} 项档案</div>
           <Notice error={catalog.error} loading={catalog.isLoading} empty={!catalog.isLoading && !catalog.data?.items.length ? '当前筛选没有匹配份额，可调整分类、经理或关键词。' : undefined} />
-          {symbol ? <CatalogEntries rows={catalog.data?.items ?? []} symbol={symbol} onSelect={row => update({ symbol: String(row.symbol), report_period: '' })} /> : <div className="pbcio-directory-full"><Records rows={catalog.data?.items ?? []} columns={[['name', '名称'], ['symbol', '份额代码'], ['category', '细分类']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '' })} /></div>}
+          {symbol ? <CatalogEntries rows={catalog.data?.items ?? []} symbol={symbol} onSelect={row => update({ symbol: String(row.symbol), report_period: '', share_class: '' })} /> : <div className="pbcio-directory-full"><Records rows={catalog.data?.items ?? []} columns={[['name', '名称'], ['symbol', '份额代码'], ['category', '细分类']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '', share_class: '' })} /></div>}
           <div className="flex gap-2">
             <button type="button" className="text-sm text-accent disabled:opacity-40" disabled={!offset} onClick={() => update({ offset: String(Math.max(0, offset - 40)) })}>上一页</button>
             <button type="button" className="text-sm text-accent disabled:opacity-40" disabled={offset + 40 >= (catalog.data?.total ?? 0)} onClick={() => update({ offset: String(offset + 40) })}>下一页</button>
@@ -137,7 +143,7 @@ export function Funds() {
             </div>
             <Notice error={profile.error ?? managers.error} loading={profile.isLoading} />
             {view === 'profile' && <><dl className="pbcio-profile-grid">{fields.filter(field => !['基金名称', '来源'].includes(field.label)).map(field => <div key={field.label} className={field.label === '业绩比较基准' ? 'pbcio-profile-wide' : ''}><dt>{field.label}</dt><dd>{field.label === '登记市场（E场内/O场外）' ? ({ E: '场内登记（E）', O: '场外登记（O）' } as Record<string, string>)[String(field.value)] || displayValue(field.value) : displayValue(field.value)}</dd></div>)}</dl><p className="text-xs text-secondary">档案来源 {String(profile.data?.source || known?.source || '待发布')}{fineClass?.classification_provider ? ' · 分类来源 ' + String(fineClass.classification_provider) : ''}</p></>}
-            {view === 'profile' && (sameCode.data?.items.filter(row => row.symbol !== symbol).length || 0) > 0 && <section className="space-y-2"><h3 className="text-sm font-medium">同码其他登记档案</h3><p className="text-xs text-secondary">按相同六位代码列作参考；通道或转型关系尚需原披露核实，各记录净值与费用保持独立。</p><Records rows={sameCode.data?.items.filter(row => row.symbol !== symbol) ?? []} columns={[['name', '名称'], ['symbol', '登记代码'], ['fund_market', '登记市场']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '' })} /></section>}
+            {view === 'profile' && (sameCode.data?.items.filter(row => row.symbol !== symbol).length || 0) > 0 && <section className="space-y-2"><h3 className="text-sm font-medium">同码其他登记档案</h3><p className="text-xs text-secondary">按相同六位代码列作参考；通道或转型关系尚需原披露核实，各记录净值与费用保持独立。</p><Records rows={sameCode.data?.items.filter(row => row.symbol !== symbol) ?? []} columns={[['name', '名称'], ['symbol', '登记代码'], ['fund_market', '登记市场']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '', share_class: '' })} /></section>}
             {view === 'managers' && <>
               <h3 className="text-sm font-medium">现任经理与任期</h3>
               {!!managers.data?.summary.as_of && <p className="text-xs text-secondary">观察日 {String(managers.data.summary.as_of)}{managers.data.source ? ' · 来源 ' + managers.data.source : ''}</p>}
@@ -158,7 +164,15 @@ export function Funds() {
                   <h3 className="text-sm font-semibold">货币基金收益</h3>
                   <Link className="text-xs text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: navSource, dataset: 'fund_money_yield', symbol })}>管理收益来源</Link>
                 </div>
-                <Notice error={earnings.error} loading={earnings.isLoading} empty={!earnings.isLoading && !earningsRows.length ? earnings.data?.reason || '所选区间暂无已发布收益。' : undefined} />
+                {shareClasses.size > 1 && <label className="flex flex-wrap items-center gap-2 text-sm">披露份额
+                  <select value={shareClass} className={inputClass} onChange={event => update({ share_class: event.target.value })}>
+                    <option value="">选择份额</option>
+                    {[...shareClasses].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                  </select>
+                </label>}
+                {shareClasses.size === 1 && <p className="text-xs text-secondary">披露份额 {shareClasses.get(shareClass)}</p>}
+                <Notice error={earnings.error} loading={earnings.isLoading} empty={!earnings.isLoading && !earningsRows.length
+                  ? earnings.data?.reason || (shareClasses.size > 1 ? '请选择要查看收益的披露份额。' : '所选区间暂无已发布收益。') : undefined} />
                 {earningsRows.length > 0 && <>
                   <div className="grid min-w-0 gap-4 xl:grid-cols-2">
                     <div className="min-w-0"><h4 className="mb-2 text-xs text-secondary">七日年化收益率</h4>

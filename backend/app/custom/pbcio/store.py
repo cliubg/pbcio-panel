@@ -78,6 +78,8 @@ def _row_key(row: dict) -> str:
         return hashlib.sha256(f"{row['symbol']}|{row['record_id']}".encode()).hexdigest()
     identity = [row.get("symbol", ""), row.get("date", "")]
     identity.extend(row.get(field) for field in _VERSION_FIELDS)
+    if row.get("date_role") == "fund_yield_date" and row.get("source_share_class"):
+        identity.append(row["source_share_class"])
     return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 

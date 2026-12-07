@@ -253,6 +253,33 @@ it('shows official cash fund yields separately and uses the same source in the a
     { symbol, start_date: '2026-12-01', end_date: '2026-12-07' }, 0)
 })
 
+it('requires a disclosed share class before charting a shared trading code', async () => {
+  const symbol = '370010.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
+    { symbol, name: '同码货币基金样本', market: 'CN', asset_type: 'fund', category: '货币型' },
+  ], total: 1 })
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '样本', reason: '样本无净值' })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'csrc_eid', generation: 1, summary: {},
+    rows: dataset === 'fund_money_yield' ? [
+      { symbol, date: '2026-12-07', source_share_class: 'A', source_share_name: '样本A', income_per_10000: 0.4123, seven_day_annualized_yield: 0.01913 },
+      { symbol, date: '2026-12-07', source_share_class: 'B', source_share_name: '样本B', income_per_10000: 0.5279, seven_day_annualized_yield: 0.02021 },
+    ] : [],
+  }))
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav`)
+  const section = host.querySelector('[aria-label="货币基金收益"]')!
+  expect(section.textContent).toContain('请选择要查看收益的披露份额')
+  expect(section.querySelector('tbody')).toBeNull()
+  const chooser = section.querySelector('select')!
+  await act(async () => {
+    chooser.value = 'B'
+    chooser.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(section.querySelector('tbody')?.textContent).toContain('0.5279')
+  expect(section.querySelector('tbody')?.textContent).not.toContain('0.4123')
+  expect(getResearchContext()?.filters?.source_share_class).toBe('B')
+})
+
 it('resolves the legacy policy-bond code and keeps spread benchmarks in the same compiler', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
     { symbol: 'CFETS_CDB.CN', name: 'CFETS 国开债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },

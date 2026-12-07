@@ -17,6 +17,8 @@ const YIELD_FIELDS = [
   ['conflicting_yield_shares', '同日收益冲突'],
   ['invalid_yield_shares', '收益格式或口径异常'],
   ['converted_income_rows', '每百份或每百万份已换算'],
+  ['shared_code_class_rows', '同码份额已分别发布'],
+  ['unverified_yield_share', '披露份额待核'],
 ] as const
 
 export function FundNavReceipt({ metadata }: { metadata: unknown }) {

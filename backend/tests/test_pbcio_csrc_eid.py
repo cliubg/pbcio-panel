@@ -245,6 +245,33 @@ def test_original_fund_source_keeps_daily_yield_partitions_independent_of_nav(tm
     assert service.observations("fund_nav", symbol)["rows"] == []
 
 
+def test_same_trading_code_keeps_verified_classes_and_revisions_distinct(tmp_path, monkeypatch):
+    symbol = "370010.OF"
+
+    def earning(record, name, form, value):
+        return {**disclosure(record, "370010", fund=15, nav="", form=form, bulletin=7100),
+                "shortName": name, "gainPer": value, "yearSevenDayYieldRate": "0.0200"}
+
+    source, _ = provider(monkeypatch, [
+        earning(1, "摩根货币A", "2030-1010", "0.1111"),
+        earning(2, "摩根货币B", "2030-1020", "0.2222"),
+        earning(3, "未核实份额", "2030-1030", "0.3333"),
+    ], {"370010": {symbol}}, page_size=10)
+    original = source.fetch("fund_money_yield", {"date": DAY})
+    assert original.metadata["shared_code_class_rows"] == 2
+    assert original.metadata["unverified_yield_share"] == 1
+    assert [(row["source_share_class"], row["income_per_10000"]) for row in original.rows] == [("A", 0.1111), ("B", 0.2222)]
+    store = ResearchService(tmp_path)
+    store.store.publish("fund_money_yield", "csrc_eid", original.rows, original.metadata)
+    updated = {**original.rows[-1], "income_per_10000": 0.2345, "source_record_id": "99"}
+    store.store.publish("fund_money_yield", "csrc_eid", [updated], original.metadata)
+    reopened = ResearchService(tmp_path)
+    observed = reopened.observations("fund_money_yield", symbol)
+    assert [(row["source_share_class"], row["income_per_10000"]) for row in observed["rows"]] == [("A", 0.1111), ("B", 0.2345)]
+    selected = reopened.observations("fund_money_yield", symbol, filters={"source_share_class": "B"})
+    assert selected["rows"] == [observed["rows"][-1]]
+
+
 def test_market_sync_runs_in_original_queue_reads_catalog_and_preserves_history(tmp_path, monkeypatch):
     service = ResearchService(tmp_path)
     service.store.publish("catalog", "fixture", [

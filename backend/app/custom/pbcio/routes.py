@@ -169,13 +169,14 @@ def observations(
     start_date: date | None = None, end_date: date | None = None, limit: int = Query(5000, ge=1, le=100000),
     table: str = "", period_end: str = "", currency: str = "", accession: str = "", form: str = "",
     term_years: float | None = Query(None, gt=0, le=100),
-    manager_as_of: date | None = None,
+    manager_as_of: date | None = None, share_class: str = Query("", pattern=r"^[A-Z]?$"),
 ):
     try:
         return _service(request).observations(
             dataset, symbol, source=source,
             start=start_date.isoformat() if start_date else "", end=end_date.isoformat() if end_date else "", limit=limit,
             filters={"table": table, "period_end": period_end, "currency": currency, "accession": accession, "form": form,
+                     "source_share_class": share_class,
                      **({"term_years": term_years} if term_years is not None else {}),
                      **({"manager_as_of": manager_as_of.isoformat()} if manager_as_of else {})},
         )

@@ -834,7 +834,7 @@ class ResearchService:
                 for row in rows
             ]
         if filters:
-            allowed = {"table", "period_end", "period_start", "currency", "accession", "form", "term_years"}
+            allowed = {"table", "period_end", "period_start", "currency", "accession", "form", "term_years", "source_share_class"}
             for key, value in filters.items():
                 if key in allowed and value not in (None, ""):
                     if key == "term_years":
