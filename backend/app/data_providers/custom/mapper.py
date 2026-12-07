@@ -2,6 +2,6 @@
 
 import sys
 
-from tivelo_data.http import mapper as _implementation
+from pbcio_host_core.custom_http import mapper as _implementation
 
 sys.modules[__name__] = _implementation

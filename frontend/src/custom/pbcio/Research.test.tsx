@@ -16,7 +16,13 @@ import { SourceManager, SourceRouting, SyncForm } from './SourceManagement'
 
 const chartRows = vi.hoisted(() => vi.fn())
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => <div>真实图表组件占位</div> }))
-vi.mock('@/components/stock-analysis/AnalysisKChart', () => ({ AnalysisKChart: ({ rows }: { rows: unknown[] }) => { chartRows(rows); return null }, LEVEL_GROUPS: [] }))
+vi.mock('@/components/stock-analysis/AnalysisKChart', async importOriginal => {
+  const original = await importOriginal<typeof import('@/components/stock-analysis/AnalysisKChart')>()
+  return { ...original, AnalysisKChart: (props: Parameters<typeof original.AnalysisKChart>[0]) => {
+    chartRows(props.rows)
+    return <original.AnalysisKChart {...props} />
+  } }
+})
 vi.mock('@/components/financials/StockFinancialDetail', () => ({ StockFinancialDetail: () => null }))
 vi.mock('@/components/data/FinancialSyncPanel', () => ({ FinancialSyncPanel: () => null }))
 vi.mock('@/components/StockPanel', () => ({ StockPanel: () => null }))
@@ -113,6 +119,57 @@ it('opens an index detail from the full directory and returns without losing its
   expect(host.querySelector('[aria-label="标的详情"]')).toBeNull()
   expect((host.querySelector('[aria-label="搜索股票或指数"]') as HTMLInputElement).value).toBe('沪深')
   expect(getResearchContext()?.filters?.category).toBe('宽基')
+})
+
+it.each([
+  { tab: 'index', market: 'CN', symbol: '000010.SH' },
+  { tab: 'stock', market: 'US', symbol: 'AAPL.US' },
+])('keeps the technical levels grouped across daily, weekly and monthly views for $symbol', async ({ tab, market, symbol }) => {
+  const row = { symbol, date: '2026-12-04', open: 10, high: 12, low: 9, close: 11, volume: 100 }
+  vi.mocked(api.pbcioObservations).mockResolvedValue({ symbol, dataset: 'daily', rows: [row], summary: {}, generation: 1 })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: {
+      sr: [{ type: 'sr', label: '成交密集区', value: 12.4, side: 'resistance' }],
+      pivot: [{ type: 'pivot', label: '支撑位 S1', value: 10.6, side: 'support', rank: 1 }],
+      extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [],
+    },
+    summary: '旧技术摘要文本', dates: [row.date], series: {},
+  })
+  await mount(<Stocks />, `/research/stocks?tab=${tab}&market=${market}&symbol=${symbol}`)
+  const detail = host.querySelector('[aria-label="标的详情"]')!
+  for (const period of ['日线技术', '周线', '月线']) {
+    await act(async () => [...detail.querySelectorAll('button')].find(button => button.textContent === period)!.click())
+    const levels = detail.querySelector('[aria-label="关键价位明细"]')
+    expect(levels).not.toBeNull()
+    expect(levels?.textContent).toContain('成交密集区')
+    expect(levels?.textContent).toContain('支撑位 S1')
+    expect(detail.textContent).not.toContain('旧技术摘要文本')
+    if (period !== '日线技术') expect(detail.textContent).toContain('日线价位参考')
+  }
+})
+
+it('keeps a close-only index as a line on the aggregated views without presenting a technical summary as levels', async () => {
+  const symbol = 'SAMPLE.HK'
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol, dataset: 'daily', rows: [
+      { symbol, date: '2026-11-27', close: 97 },
+      { symbol, date: '2026-11-30', close: 98 },
+      { symbol, date: '2026-12-01', close: 99 },
+      { symbol, date: '2026-12-04', close: 100 },
+    ], summary: {}, generation: 1,
+  })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '该来源只提供收盘价', dates: [], series: {},
+  })
+  await mount(<Stocks />, `/research/stocks?tab=index&market=HK&symbol=${symbol}`)
+  const detail = host.querySelector('[aria-label="标的详情"]')!
+  for (const [period, count] of [['日线技术', 4], ['周线', 2], ['月线', 2]] as const) {
+    await act(async () => [...detail.querySelectorAll('button')].find(button => button.textContent === period)!.click())
+    expect(detail.textContent).toContain('当前来源提供收盘序列')
+    expect(detail.textContent).toContain(`${count} 个有效周期`)
+    expect(detail.querySelector('[aria-label="关键价位明细"]')).toBeNull()
+  }
 })
 
 it('keeps the source investment type independent from the fund category in queries and AI context', async () => {

@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.custom.pbcio.service import ResearchService
 from app.data_providers.pbcio import SourceError, fuyao_funds
 
 
@@ -87,3 +88,33 @@ def test_nav_window_uses_calendar_months_across_leap_day(monkeypatch, start, exp
 
     rows, _ = fuyao_funds.fetch_fund_data(query, "fund_nav", {"symbol": "110022.OF", "start_date": start})
     assert [row["date"] for row in rows] == [start]
+
+
+def test_fuyao_reit_nav_uses_reported_dates_without_claiming_a_frequency(monkeypatch):
+    monkeypatch.setattr(fuyao_funds, "cn_today", lambda: date(2026, 12, 7))
+
+    def query(_path, _params):
+        return {"item": [
+            {"nav_date": _stamp("2025-12-31"), "unit_nav": 2.01, "adj_nav": 2.43},
+            {"nav_date": _stamp("2026-06-30"), "unit_nav": 2.05, "adj_nav": 2.52},
+        ]}
+
+    rows, _ = fuyao_funds.fetch_fund_data(
+        query, "fund_nav", {"symbol": "180101.SZ", "start_date": "2025-12-07"},
+    )
+    assert [row["date"] for row in rows] == ["2025-12-31", "2026-06-30"]
+    assert all(row["date_role"] == "fund_nav_date" and row.get("frequency") is None for row in rows)
+    assert [row["adj_nav"] for row in rows] == [2.43, 2.52]
+
+
+def test_legacy_fuyao_nav_reads_with_corrected_metadata_without_rewriting_the_archive(tmp_path):
+    service = ResearchService(tmp_path)
+    old = {"symbol": "180101.SZ", "date": "2026-06-30", "value": 2.05, "frequency": "daily"}
+    service.store.publish("fund_nav", "fuyao", [old])
+    generation = service.store.manifest()["generation"]
+    row, = service.observations("fund_nav", "180101.SZ", source="fuyao")["rows"]
+
+    assert (row["date"], row["value"], row["source"]) == ("2026-06-30", 2.05, "fuyao")
+    assert row["date_role"] == "fund_nav_date" and row.get("frequency") is None
+    assert service.store.rows("fund_nav", source="fuyao")[0]["frequency"] == "daily"
+    assert service.store.manifest()["generation"] == generation

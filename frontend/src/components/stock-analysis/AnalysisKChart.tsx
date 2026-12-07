@@ -44,6 +44,7 @@ interface Props {
   seriesDates?: string[]
   /** 默认开启的价位组 */
   defaultLevelTypes?: LevelType[]
+  dailyLevelReference?: boolean
   /** 预留:新闻/暴雷/利好日期标记 */
   markers?: ChartMarker[]
   /** 预留:事件区间高亮 */
@@ -65,6 +66,7 @@ export function AnalysisKChart({
   series,
   seriesDates,
   defaultLevelTypes = ['sr', 'pivot', 'keltner_s'],
+  dailyLevelReference = false,
   markers,
   ranges,
   onDateClick,
@@ -79,10 +81,11 @@ export function AnalysisKChart({
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
 
   const model = useMemo(() => buildAnalysisChartModel({
-    rows, levels, series, seriesDates, activeTypes, pivotRank, hoveredKey, markers, ranges,
-  }), [rows, levels, series, seriesDates, activeTypes, pivotRank, hoveredKey, markers, ranges])
+    rows, levels, series, seriesDates, dailyLevelReference, activeTypes, pivotRank, hoveredKey, markers, ranges,
+  }), [rows, levels, series, seriesDates, dailyLevelReference, activeTypes, pivotRank, hoveredKey, markers, ranges])
 
-  const paneHeights = useMemo(() => plotPaneHeights(height, 1), [height])
+  const hasVolume = model.series.some(item => item.id === 'volume')
+  const paneHeights = useMemo(() => plotPaneHeights(height, hasVolume ? 1 : 0), [height, hasVolume])
   const scope = `${scopeKey ?? ''}:${model.rows[0]?.date ?? ''}:${model.rows.length}`
 
   // 切股 / 区间变化后清掉上一份数据的悬浮高亮
@@ -107,7 +110,7 @@ export function AnalysisKChart({
       {/* 价位开关按钮组 */}
       {levels && (
         <div className="flex flex-wrap items-center gap-1.5 mb-2">
-          <span className="text-[10px] text-muted mr-1">关键价位</span>
+          <span className="text-[10px] text-muted mr-1">{dailyLevelReference ? '日线价位参考' : '关键价位'}</span>
           {LEVEL_GROUPS.map(group => {
             const active = activeTypes.has(group.key)
             // 枢轴点数量按当前档位过滤显示;其他组显示原始数量
@@ -120,6 +123,7 @@ export function AnalysisKChart({
                 key={group.key}
                 onClick={() => toggleType(group.key)}
                 disabled={raw.length === 0}
+                aria-pressed={active}
                 title={`${group.label} (${count} 个)`}
                 className={`inline-flex items-center gap-1 h-6 px-2 rounded-md text-[10px] font-medium border transition-all disabled:opacity-30 disabled:cursor-not-allowed ${
                   active
@@ -165,10 +169,10 @@ export function AnalysisKChart({
         height={height}
         paneHeights={paneHeights}
         pricePrecision={2}
-        visibleBars={VISIBLE_BARS}
+        visibleBars={dailyLevelReference && model.rows.length < VISIBLE_BARS ? 'all' : VISIBLE_BARS}
         rightOffsetPixels={ANALYSIS_LABEL_BAND_PX}
         annotations={model.annotations}
-        paneTitles={['', '成交量']}
+        paneTitles={hasVolume ? ['', '成交量'] : ['']}
         onSelect={date => onDateClick?.(date)}
         onCrosshairMove={point => {
           if (!point) { setHoveredKey(null); return }
@@ -248,15 +252,15 @@ function LevelOverview({
         style={dim ? { opacity: 0.35 } : undefined}
       >
         <span className="h-1.5 w-1.5 rounded-full shrink-0 transition-transform" style={{ backgroundColor: color, transform: hit ? 'scale(1.5)' : 'scale(1)' }} />
-        <span className={`text-[11px] w-24 shrink-0 truncate ${hit ? 'text-foreground font-medium' : 'text-secondary'}`}>{point.label}</span>
-        <span className={`text-[11px] font-mono ${hit ? 'text-foreground font-bold' : 'text-foreground'}`}>{point.value.toFixed(2)}</span>
-        <span className="text-[9px] font-mono text-muted">{fmtPct(point.value)}</span>
+        <span title={point.label} className={`min-w-0 flex-1 truncate text-[11px] ${hit ? 'text-foreground font-medium' : 'text-secondary'}`}>{point.label}</span>
+        <span className={`shrink-0 text-[11px] font-mono ${hit ? 'text-foreground font-bold' : 'text-foreground'}`}>{point.value.toFixed(2)}</span>
+        <span className="shrink-0 text-[9px] font-mono text-muted">{fmtPct(point.value)}</span>
       </div>
     )
   }
 
   return (
-    <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 rounded-lg border border-border/40 bg-base/20 px-3 py-2">
+    <section aria-label="关键价位明细" className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 rounded-lg border border-border/40 bg-base/20 px-3 py-2">
       {/* 当前价 */}
       <div className="sm:col-span-2 flex items-center gap-2 pb-1 border-b border-border/30 mb-0.5">
         <span className="text-[10px] text-muted">当前价</span>
@@ -284,6 +288,6 @@ function LevelOverview({
           </div>
         )}
       </div>
-    </div>
+    </section>
   )
 }

@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from tivelo_contracts.data import BarQuery
 from tivelo_contracts.errors import ErrorCode, TiveloError
 from tivelo_data import DataEngine
+from tivelo_data.http.client import CheckedDailyClient
 from tivelo_data.providers import FixedSourceResolver, SyncContext, local_context
 
 from app.api.engine_jobs import router
@@ -29,7 +30,7 @@ from app.data_providers.custom.config import (
     CustomSourceConfig,
     DatasetConfig,
 )
-from app.data_providers.custom.provider import GenericHTTPProvider
+from app.data_providers.custom import provider as custom_http
 from app.services import preferences
 from app.services.engine_jobs.manager import EngineJobManager
 from app.services.engine_jobs.models import JobRequest, ResearchNode
@@ -65,8 +66,9 @@ def checked_source():
     providers = []
 
     def build(handler, auth=None):
-        source = GenericHTTPProvider(
-            CustomSourceConfig("desk", "Desk", auth or AuthConfig(), {"daily": daily_config()})
+        source = CheckedDailyClient(
+            CustomSourceConfig("desk", "Desk", auth or AuthConfig(), {"daily": daily_config()}),
+            custom_http._token_from_env,
         )
         source._client.close()
         source._client = httpx.Client(transport=httpx.MockTransport(handler))

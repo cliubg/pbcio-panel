@@ -84,8 +84,13 @@ def _release_digest(vendor, transport, *, factors=False):
     ):
         adapter[path] = hashlib.sha256(root.joinpath(*path.split("/")).read_bytes()).hexdigest()
     connection = {"fuyao": "fuyao_history.py", "tdxquant": "tdx_runtime.py"}[vendor]
-    shared_source = files("pbcio_host_core").joinpath(connection).read_bytes()
-    adapter[f"pbcio_host_core/{connection}"] = hashlib.sha256(shared_source).hexdigest()
+    shared_paths = (connection,)
+    if vendor == "fuyao" and factors:
+        shared_paths += ("custom_http/transport.py",)
+    shared = files("pbcio_host_core")
+    for path in shared_paths:
+        content = shared.joinpath(*path.split("/")).read_bytes()
+        adapter[f"pbcio_host_core/{path}"] = hashlib.sha256(content).hexdigest()
     return hashlib.sha256(
         json.dumps(
             {

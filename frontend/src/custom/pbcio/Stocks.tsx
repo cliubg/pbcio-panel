@@ -137,26 +137,44 @@ function FinancialStatements({ symbol, name, market }: { symbol: string; name: s
   </section>
 }
 
+function periodStart(day: string, frequency: string) {
+  const date = new Date(day + 'T00:00:00Z')
+  if (frequency === 'week') date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7)
+  else date.setUTCDate(1)
+  return date.toISOString().slice(0, 10)
+}
+
 function InstrumentChart({ symbol, start, end, isIndex = false }: { symbol: string; start: string; end: string; isIndex?: boolean }) {
   const [frequency, setFrequency] = useState('daily')
   const params = { symbol, start_date: start, end_date: end }
   const history = useQuery({ queryKey: QK.pbcioObservations('daily', params), queryFn: () => api.pbcioObservations('daily', params), enabled: !!symbol })
-  const technical = useQuery({ queryKey: QK.pbcioTechnical(symbol, start, end), queryFn: () => api.pbcioTechnical(symbol, start, end), enabled: !!symbol })
+  const technical = useQuery({ queryKey: QK.pbcioTechnical(symbol, start, end), queryFn: () => api.pbcioTechnical(symbol, start, end), enabled: !!symbol && frequency !== 'native' })
+  const levelGroups = technical.data?.levels
+  const levels = levelGroups && Object.values(levelGroups).some(group => group.length > 0) ? levelGroups : undefined
   const rows = useMemo<KlineRow[]>(() => {
     const daily = (history.data?.rows ?? []).filter(row => ['open', 'high', 'low', 'close'].every(key => typeof row[key] === 'number' && Number.isFinite(row[key]) && Number(row[key]) > 0))
       .map<KlineRow>(row => ({ ...row, date: String(row.date), open: Number(row.open), high: Number(row.high), low: Number(row.low), close: Number(row.close), volume: typeof row.volume === 'number' ? row.volume : undefined }))
     if (frequency === 'daily' || frequency === 'native') return daily
     const groups = new Map<string, KlineRow>()
     for (const row of daily) {
-      const day = new Date(row.date + 'T00:00:00Z')
-      if (frequency === 'week') day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7)
-      else day.setUTCDate(1)
-      const key = day.toISOString().slice(0, 10)
+      const key = periodStart(row.date, frequency)
       const old = groups.get(key)
       groups.set(key, old ? { ...old, high: Math.max(old.high, row.high), low: Math.min(old.low, row.low), close: row.close, volume: old.volume != null && row.volume != null ? old.volume + row.volume : undefined } : { ...row, date: key })
     }
     return [...groups.values()]
   }, [history.data, frequency])
+  const closeOnlyRows = useMemo(() => {
+    if (rows.length || frequency === 'native') return []
+    const daily = (history.data?.rows ?? []).flatMap(row =>
+      typeof row.date === 'string' && typeof row.close === 'number' && Number.isFinite(row.close) && row.close > 0
+        ? [{ ...row, date: row.date }]
+        : [])
+    if (frequency === 'daily') return daily
+    const closes = new Map<string, ResearchRow>()
+    for (const row of daily) closes.set(periodStart(row.date, frequency), row)
+    return [...closes.values()]
+  }, [history.data, rows.length, frequency])
+  const lastObservation = history.data?.rows.at(-1)
   return <section className="space-y-4">
     {!!history.data?.rows.length && <Metrics items={[
       { label: '区间价格变化', value: signedNumber(typeof history.data.summary.change_ratio === 'number' ? history.data.summary.change_ratio * 100 : null) + '%', note: '所选来源的价格变化' },
@@ -169,17 +187,21 @@ function InstrumentChart({ symbol, start, end, isIndex = false }: { symbol: stri
     ]} onChange={setFrequency} />
     <Notice error={history.error} loading={history.isLoading} empty={!history.isLoading && !history.data?.rows.length ? history.data?.reason || '尚无该区间的已发布日线，请在数据管理同步该标的。' : undefined} />
     {!!history.data?.rows.length && history.data.rows.length < 30 && <p className="text-xs text-secondary">所选区间实际发布 {history.data.rows.length} 个观察日，未以零变动代替未取得的历史；上市、停牌及来源覆盖需分别核对。</p>}
-    {!rows.length && !!history.data?.rows.length && <>
-      <LineChart rows={history.data.rows} field="close" scope={symbol + '-close'} unit="原指数收盘点位" />
+    {!!closeOnlyRows.length && <>
+      <LineChart rows={closeOnlyRows} field="close" scope={symbol + '-close-' + frequency}
+        unit={isIndex ? '原指数收盘点位' : '收盘价' + (lastObservation?.currency ? `（${lastObservation.currency}）` : '')} />
       <p className="text-xs text-secondary">当前来源提供收盘序列，四价和成交量以实际提供字段为准。</p>
     </>}
-    {frequency === 'native' ? <StockPanel symbol={symbol} showIntraday dateRange={{ start, end }} height={620} /> : !!rows.length && <AnalysisKChart rows={rows} scopeKey={symbol + frequency} height={440}
-      levels={frequency === 'daily' ? technical.data?.levels : undefined} defaultLevelTypes={['sr', 'pivot', 'keltner_s']}
-      series={frequency === 'daily' ? technical.data?.series : undefined} seriesDates={technical.data?.dates} />}
-    {technical.data?.summary && <p className="text-sm text-secondary">{technical.data.summary}</p>}
-    {!!rows.length && <div className="text-sm text-secondary">
-      {rows.length} 个有效周期 · {rows[0].date} 至 {rows.at(-1)?.date} · 来源 {String(history.data?.rows.at(-1)?.source ?? '—')}
-      {' · 价格口径 ' + (isIndex && history.data?.rows.at(-1)?.price_basis === 'raw' ? '原指数点位（收益版本按源披露）' : basisLabel(history.data?.rows.at(-1)?.price_basis))}
+    {frequency === 'native' ? <StockPanel symbol={symbol} showIntraday dateRange={{ start, end }} height={620} /> : !!rows.length && <>
+      <AnalysisKChart rows={rows} scopeKey={symbol + frequency} height={440}
+        levels={levels} dailyLevelReference={frequency !== 'daily'}
+        series={frequency === 'daily' ? technical.data?.series : undefined} seriesDates={frequency === 'daily' ? technical.data?.dates : undefined} />
+      <Notice error={technical.error} loading={technical.isLoading}
+        empty={technical.isSuccess && !levels ? '当前区间暂无日线关键价位。' : undefined} />
+    </>}
+    {frequency !== 'native' && !!(rows.length || closeOnlyRows.length) && <div className="text-sm text-secondary">
+      {rows.length || closeOnlyRows.length} 个有效周期 · 实际观察 {String(history.data?.summary.start_date || history.data?.rows[0]?.date || '—')} 至 {String(history.data?.summary.end_date || lastObservation?.date || '—')} · 来源 {String(lastObservation?.source ?? '—')}
+      {' · 价格口径 ' + (isIndex && lastObservation?.price_basis === 'raw' ? '原指数点位（收益版本按源披露）' : basisLabel(lastObservation?.price_basis))}
       {history.data?.rows.every(row => row.volume == null) && ' · 来源未提供标准化成交量'}
     </div>}
   </section>

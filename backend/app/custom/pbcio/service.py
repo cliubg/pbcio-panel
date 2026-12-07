@@ -744,6 +744,13 @@ class ResearchService:
             ]
         if dataset == "financials":
             rows = derive_quarter_cashflows(rows)
+        if dataset == "fund_nav":
+            rows = [
+                {**row, "date_role": "fund_nav_date", "frequency": None}
+                if row.get("source") == "fuyao" and row.get("frequency") == "daily" and not row.get("date_role")
+                else row
+                for row in rows
+            ]
         if filters:
             allowed = {"table", "period_end", "period_start", "currency", "accession", "form", "term_years"}
             for key, value in filters.items():
@@ -838,7 +845,7 @@ class ResearchService:
             "series": series, "start_date": dates[0], "end_date": dates[-1], "count": len(dates),
             "fund_summary": observation_summary(series[0]["points"]), "benchmark_summary": observation_summary(series[1]["points"]),
             "benchmark_price_basis": index[dates[-1]].get("price_basis"),
-            "comparison_note": "基金采用来源复权单位净值；参考指数保留原披露口径。价格指数不含分红，不将两条序列的差值直接称为同口径超额收益。",
+            "comparison_note": "基金采用来源复权单位净值，参考指数沿用原披露口径。价格指数不含分红。区间变动和回撤均按双方共同观测的日期计算。",
             "missing_adjusted_nav": len(nav) - len(fund),
             "basis": "来源复权单位净值及参考指数，首个共同有效日为100，保留各自原币口径",
             "fund_change_ratio": round(fund[dates[-1]]["adj_nav"] / fund[dates[0]]["adj_nav"] - 1, 8),

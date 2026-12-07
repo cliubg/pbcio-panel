@@ -10,12 +10,18 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
-from tivelo_data.http import config as research_config
-from tivelo_data.http.client import DAILY_FIELDS, CheckedDailyClient
+from pbcio_host_core.custom_http.transport import DAILY_FIELDS, HTTPSourceClient, HTTPSourceError
 
 from app.config import settings
 from app.data_providers.base import AssetType, ProviderRequestError
-from app.data_providers.custom.config import CN_RAW_DAILY_PROFILE, CustomSourceConfig, DatasetConfig
+from app.data_providers.custom.config import (
+    CN_EX_FACTOR_PROFILE,
+    CN_RAW_DAILY_PROFILE,
+    CN_RAW_MINUTE_PROFILES,
+    CustomSourceConfig,
+    DatasetConfig,
+    minute_mapping_error,
+)
 from app.data_providers.custom.mapper import (
     apply_transforms,
     map_rows,
@@ -26,12 +32,10 @@ from app.tickflow.rate_limits import chunked, sleep_between_batches
 
 logger = logging.getLogger(__name__)
 
-# Keep saved declarations readable when the independent Data release is rolled back.
-CN_EX_FACTOR_PROFILE = "cn.equity.ex-factor.events.v1"
 RESEARCH_PROFILES = {
     "daily": (CN_RAW_DAILY_PROFILE,),
     "adj_factor": (CN_EX_FACTOR_PROFILE,),
-    "minute": ("cn.equity.regular.1m.raw.lot100.start.v1", "cn.equity.regular.1m.raw.lot100.end.v1"),
+    "minute": tuple(CN_RAW_MINUTE_PROFILES),
 }
 
 _REQUIRED = {
@@ -102,7 +106,7 @@ def _normalize_pct_units(
     return df
 
 
-class GenericHTTPProvider(CheckedDailyClient):
+class GenericHTTPProvider(HTTPSourceClient):
     """HTTP-backed custom source. It only handles fetching and schema mapping."""
 
     def __init__(self, config: CustomSourceConfig) -> None:
@@ -115,8 +119,7 @@ class GenericHTTPProvider(CheckedDailyClient):
             if cfg.research_profile is not None and cfg.research_profile not in RESEARCH_PROFILES.get(dataset, ()):
                 errors.append(f"{dataset}: unknown research profile")
             if dataset == "minute" and cfg.research_profile in RESEARCH_PROFILES["minute"]:
-                check = getattr(research_config, "minute_mapping_error", None)
-                if check and (error := check(cfg, self.config.auth)):
+                if error := minute_mapping_error(cfg, self.config.auth):
                     errors.append(f"{dataset}: {error}")
             if cfg.research_profile == CN_EX_FACTOR_PROFILE and cfg.transforms:
                 errors.append(f"{dataset}: the research profile requires ISO ex-dates and untransformed event ratios")
@@ -167,6 +170,8 @@ class GenericHTTPProvider(CheckedDailyClient):
                     cfg, symbols=symbols, start_time=start_time, end_time=end_time
                 )
             except Exception as e:  # noqa: BLE001
+                if isinstance(e, HTTPSourceError) and e.code != "SOURCE_UNAVAILABLE":
+                    raise
                 last = e
                 if attempt < retries:
                     time.sleep(1.0 * (attempt + 1))
@@ -178,82 +183,66 @@ class GenericHTTPProvider(CheckedDailyClient):
         symbols: list[str],
         start_time: datetime | None,
         end_time: datetime | None,
-        asset_type: str = "stock",  # noqa: ARG002
+        asset_type: AssetType = "stock",  # noqa: ARG002
         on_chunk_done=None,
     ) -> pl.DataFrame:
-        cfg = self._dataset("daily")
-        frames: list[pl.DataFrame] = []
-        chunks = chunked(symbols, cfg.batch)
-        failed: list[str] = []
-        for i, chunk in enumerate(chunks):
-            sleep_between_batches(i, cfg.rpm)
-            try:
-                rows = self._request_rows_retry(
-                    cfg, chunk, start_time=start_time, end_time=end_time
-                )
-            except Exception as e:  # noqa: BLE001
-                # 单批失败只隔离该批 (#226): 之前任一批 502 会让整个 stage
-                # 抛异常, 已成功批次的结果留在内存里全部丢弃
-                failed.extend(chunk)
-                logger.warning(
-                    "custom daily: batch %d/%d failed (%d symbols), skipped: %s",
-                    i + 1, len(chunks), len(chunk), e,
-                )
-                if on_chunk_done:
-                    on_chunk_done(i + 1, len(chunks))
-                continue
-            df = self._mapped_frame(cfg, rows)
-            df = normalize_daily(df, source=self.name)
-            if not df.is_empty():
-                frames.append(df)
-            if on_chunk_done:
-                on_chunk_done(i + 1, len(chunks))
-        if failed:
-            logger.warning(
-                "custom daily: %d/%d symbols missing due to batch failures: %s",
-                len(failed), len(symbols), ", ".join(failed[:20]),
-            )
-        return pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
-
+        return self._history_frame("daily", symbols, start_time, end_time, normalize_daily, on_chunk_done)
 
     def get_adj_factors(
         self,
         symbols: list[str],
         start_time: datetime | None,
         end_time: datetime | None,
-        asset_type: str = "stock",  # noqa: ARG002
+        asset_type: AssetType = "stock",  # noqa: ARG002
         on_chunk_done=None,
     ) -> pl.DataFrame:
-        cfg = self._dataset("adj_factor")
-        frames: list[pl.DataFrame] = []
+        return self._history_frame(
+            "adj_factor", symbols, start_time, end_time, normalize_adj_factors, on_chunk_done,
+        )
+
+    def _history_frame(
+        self, dataset, symbols, start_time, end_time, normalize, on_chunk_done,
+    ) -> pl.DataFrame:
+        cfg = self._dataset(dataset)
         chunks = chunked(symbols, cfg.batch)
-        failed: list[str] = []
-        for i, chunk in enumerate(chunks):
-            sleep_between_batches(i, cfg.rpm)
+        frames: list[pl.DataFrame] = []
+        failed_symbols: list[str] = []
+        last_failure: Exception | None = None
+        for index, chunk in enumerate(chunks):
+            sleep_between_batches(index, cfg.rpm)
             try:
                 rows = self._request_rows_retry(
-                    cfg, chunk, start_time=start_time, end_time=end_time
+                    cfg, chunk, start_time=start_time, end_time=end_time,
                 )
-            except Exception as e:  # noqa: BLE001
-                failed.extend(chunk)
-                logger.warning(
-                    "custom adj_factor: batch %d/%d failed (%d symbols), skipped: %s",
-                    i + 1, len(chunks), len(chunk), e,
-                )
+            except Exception as error:  # noqa: BLE001 — an independent failed batch can be skipped.
+                last_failure = error
+                stop = isinstance(error, HTTPSourceError) and error.code in {
+                    "RATE_LIMITED", "AUTHENTICATION_FAILED",
+                }
+                if stop:
+                    failed_symbols.extend(symbol for batch in chunks[index:] for symbol in batch)
+                else:
+                    failed_symbols.extend(chunk)
                 if on_chunk_done:
-                    on_chunk_done(i + 1, len(chunks))
+                    on_chunk_done(index + 1, len(chunks))
+                if stop:
+                    break
                 continue
-            df = self._mapped_frame(cfg, rows)
-            df = normalize_adj_factors(df, source=self.name)
-            if not df.is_empty():
-                frames.append(df)
+            frame = normalize(self._mapped_frame(cfg, rows), source=self.name)
+            if not frame.is_empty():
+                frames.append(frame)
             if on_chunk_done:
-                on_chunk_done(i + 1, len(chunks))
-        if failed:
+                on_chunk_done(index + 1, len(chunks))
+        if failed_symbols:
             logger.warning(
-                "custom adj_factor: %d/%d symbols missing due to batch failures: %s",
-                len(failed), len(symbols), ", ".join(failed[:20]),
+                "custom %s: %d/%d symbols lacked results after a source failure (%s)",
+                dataset, len(failed_symbols), len(symbols),
+                getattr(last_failure, "code", type(last_failure).__name__),
             )
+            # The HTTP transport reports explicit failures. Existing provider
+            # overrides may raise ordinary exceptions to mark a skipped batch.
+            if not frames and isinstance(last_failure, ProviderRequestError):
+                raise last_failure
         return pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
 
     def get_realtime(self) -> list[dict]:
@@ -385,8 +374,10 @@ class GenericHTTPProvider(CheckedDailyClient):
                     cfg, symbols=chunk, start_time=start_time, end_time=end_time,
                     override_params=override or None, override_body=override or None,
                 )
+            except HTTPSourceError:
+                raise
             except Exception as exc:  # history failures must reach the task
-                raise ProviderRequestError(f"自定义源 {self.name} 分钟请求失败: {type(exc).__name__}") from exc
+                raise ProviderRequestError(f"自定义源 {self.name} 分钟请求失败: {type(exc).__name__}") from None
             df = self._mapped_frame(cfg, rows)
             df = self._normalize_minute(df)
             yield df

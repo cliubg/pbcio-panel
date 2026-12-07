@@ -223,7 +223,9 @@ datas += collect_data_files("tivelo_data", include_py_files=True, includes=[
     "adapters/cn_ex_rights.py", "adapters/cn_factor_observation.py", "adapters/cn_factors.py",
     "legacy/fuyao_history.py", "legacy/tdx_runtime.py", "legacy/frame.py", "legacy/pacing.py",
 ])
-datas += collect_data_files("pbcio_host_core", include_py_files=True, includes=["fuyao_history.py", "tdx_runtime.py"])
+datas += collect_data_files("pbcio_host_core", include_py_files=True, includes=[
+    "fuyao_history.py", "tdx_runtime.py", "custom_http/transport.py",
+])
 datas += collect_data_files("tivelo_market_cn", includes=["calendar_presets/*.json", "quantity_presets/*.json", "fee_presets/*.json", "price_presets/*.json"])
 datas += collect_data_files("tzdata")
 

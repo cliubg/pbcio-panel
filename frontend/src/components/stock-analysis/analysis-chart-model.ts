@@ -92,6 +92,7 @@ export interface AnalysisChartInput {
   series?: LevelSeries
   /** series 数据对应的日期数组(与 series 各数组对齐) */
   seriesDates?: string[]
+  dailyLevelReference?: boolean
   activeTypes: Iterable<LevelType>
   pivotRank?: 1 | 2 | 3
   /** 双向联动高亮:当前悬浮的价位键(levelKey)或曲线组(group) */
@@ -171,6 +172,7 @@ export function collectPriceLines(
   levels: Record<LevelType, PriceLevel[]> | undefined,
   active: Set<LevelType>,
   pivotRank: 1 | 2 | 3,
+  dailyLevelReference = false,
 ): CollectedPriceLine[] {
   if (!levels) return []
   const out: CollectedPriceLine[] = []
@@ -178,7 +180,7 @@ export function collectPriceLines(
     if (!active.has(group.key)) continue
     for (const point of levels[group.key] ?? []) {
       if (point.type === 'pivot' && point.rank !== undefined && point.rank > pivotRank) continue
-      if (CURVE_GROUP_TYPES.has(point.type)) continue
+      if (!dailyLevelReference && CURVE_GROUP_TYPES.has(point.type)) continue
       out.push({ value: point.value, label: point.label, color: strengthColor(point.strength, group.color), type: point.type })
     }
   }
@@ -214,14 +216,16 @@ export function buildAnalysisChartModel(input: AnalysisChartInput): AnalysisChar
     id: 'price', type: 'Candlestick', pane: 0,
     data: rows.map(row => ({ time: row.date, open: row.open, high: row.high, low: row.low, close: row.close })),
   }]
-  series.push({
-    id: 'volume', type: 'Volume', pane: 1, priceFormat: 'volume',
-    data: rows.map(row => ({
-      time: row.date,
-      value: row.volume ?? 0,
-      color: row.close >= row.open ? VOL_UP : VOL_DOWN,
-    })),
-  })
+  if (rows.some(row => row.volume != null)) {
+    series.push({
+      id: 'volume', type: 'Volume', pane: 1, priceFormat: 'volume',
+      data: rows.map(row => row.volume == null ? { time: row.date } : {
+        time: row.date,
+        value: row.volume,
+        color: row.close >= row.open ? VOL_UP : VOL_DOWN,
+      }),
+    })
+  }
 
   const hitCurves: AnalysisChartModel['hitCurves'] = []
   for (const def of CURVE_DEFS) {
@@ -239,7 +243,7 @@ export function buildAnalysisChartModel(input: AnalysisChartInput): AnalysisChar
     hitCurves.push({ key: def.group, values })
   }
 
-  const horizontal = collectPriceLines(input.levels, active, pivotRank)
+  const horizontal = collectPriceLines(input.levels, active, pivotRank, input.dailyLevelReference)
   const lines: NonNullable<AnnotationData['priceLines']> = []
   const hoveredLines: NonNullable<AnnotationData['priceLines']> = []
   for (const line of horizontal) {

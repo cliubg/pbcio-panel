@@ -141,7 +141,7 @@ def _nav(query, symbol: str, params: dict) -> tuple[list[dict], dict]:
                          "value": value, "unit_nav": value, "adj_nav": numeric(raw.get("adj_nav")),
                          "adjusted_nav_basis": "source_reported_adjusted_nav", "currency": currency,
                          "unit": f"{currency}/share" if currency else "source_currency/share",
-                         "frequency": "daily", "source_url": _API + _NAV,
+                         "date_role": "fund_nav_date", "source_url": _API + _NAV,
                          "original_fields": raw, "record_id": f"{symbol}|{day}"})
     return rows, {"observation_kind": "fund_nav_date", "provider_window": vendor_range,
                   "requested_window": [start, end]}

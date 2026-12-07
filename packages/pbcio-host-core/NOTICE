@@ -6,6 +6,12 @@ tree 9975dc6a72a614937ca68e3245e8a77385cda067. The original LICENSE is included.
 Origin by module:
 - provider_base.py: backend/app/data_providers/base.py
 - normalizer.py: backend/app/data_providers/normalizer.py
+- custom_http/config.py and custom_http/mapper.py: declaration parsing and field
+  transforms from backend/app/data_providers/custom (original blobs
+  75c5dba26582d0c4e05ce436dc79ecaf811201ff and 4a7bb0f5f0bb097996e12eae2237994494cfcadc).
+- custom_http/transport.py: PBCIO implementation of bounded observations,
+  credential redaction and typed failures. Declaration semantics are based on
+  backend/app/data_providers/custom/provider.py (blob c95809abac7edf015be0217f44b3ee31f4811459).
 - fuyao_history.py: authentication, HTTP envelopes and raw history from
   backend/app/plugins/fuyao/client.py (blob c928bbe12f167b70c97d53fa4bd2ffe20fbc0945),
   with explicit response validation, exact numbers and retry information

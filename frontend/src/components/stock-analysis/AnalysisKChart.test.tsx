@@ -91,6 +91,29 @@ it('switches level groups and pivot ranks from the toolbar', async () => {
   expect(lastPlot().annotations.priceLines.map((line: any) => line.value)).toContain(11.1)
 })
 
+it('keeps the daily levels and toggles as horizontal references on the aggregated chart', async () => {
+  await renderChart({ dailyLevelReference: true, series: undefined })
+  expect(host.textContent).toContain('日线价位参考')
+  expect(lastPlot().visibleBars).toBe('all')
+  const toggle = button('布林带3')
+  await act(async () => toggle.click())
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  expect(lastPlot().series.map((item: any) => item.id)).toEqual(['price', 'volume'])
+  expect(lastPlot().annotations.priceLines.some((line: any) => line.label.includes('布林'))).toBe(true)
+  expect(host.querySelector('[aria-label="关键价位明细"]')?.textContent).toContain('布林')
+})
+
+it('keeps a missing volume observation blank and omits an entirely missing volume series', async () => {
+  const missing = rows.map(row => ({ ...row, volume: undefined }))
+  await renderChart({ rows: missing })
+  expect(lastPlot().series.some((item: any) => item.id === 'volume')).toBe(false)
+  expect(lastPlot().paneTitles).toEqual([''])
+  await renderChart({ rows: [rows[0], ...missing.slice(1)] })
+  const volume = lastPlot().series.find((item: any) => item.id === 'volume')
+  expect(volume.data[0].value).toBe(rows[0].volume)
+  expect(volume.data[1]).toEqual({ time: rows[1].date })
+})
+
 it('highlights the level under the crosshair and clears it when the pointer leaves', async () => {
   await renderChart()
   await act(async () => lastPlot().onCrosshairMove({ time: '2026-10-30', price: 12.42, pixelsPerPrice: 0.01 }))
