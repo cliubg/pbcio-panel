@@ -589,8 +589,7 @@ export function EngineResearch() {
                 onClick={() => { if (showingSchedules) showJobs(false) }}>
                 研究任务
               </button>
-              <button type="button" aria-current={showingSchedules ? 'page' : undefined} className={cn(viewTabClass, 'disabled:cursor-not-allowed disabled:opacity-50')}
-                disabled={!executionAvailable}
+              <button type="button" aria-current={showingSchedules ? 'page' : undefined} className={viewTabClass}
                 onClick={() => { if (!showingSchedules) schedules() }}>
                 触发计划
               </button>
@@ -616,7 +615,7 @@ export function EngineResearch() {
       {jobs.data?.execution_available === false && (
         <p role="status" className="px-4 pt-2 text-sm text-secondary">
           {localCaptureAvailable
-            ? '可以生成本地日K快照、回测并查阅已有任务。触发计划和其他引擎任务暂不可用。'
+            ? '本地日K快照、快照计划、回测和任务归档可用。'
             : '执行服务暂不可用。可查看已有任务并下载已发布结果。'}
         </p>
       )}

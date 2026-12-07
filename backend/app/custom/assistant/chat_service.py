@@ -169,6 +169,7 @@ async def chat_stream(
     financial_scheduler: Any = None,
     engine_job_store: Any = None,
     engine_job_manager: Any = None,
+    local_daily_snapshot_manager: Any = None,
 ) -> AsyncIterator[str]:
     """执行一轮对话, 逐行 yield NDJSON 事件(见模块 __init__ 的协议注释)。"""
     if not ai_configured():
@@ -207,6 +208,7 @@ async def chat_stream(
         financial_scheduler=financial_scheduler,
         engine_job_store=engine_job_store,
         engine_job_manager=engine_job_manager,
+        local_daily_snapshot_manager=local_daily_snapshot_manager,
         engine_research=research_selection,
     )
     if data_dir and (context or {}).get("domain") and not research_selection:

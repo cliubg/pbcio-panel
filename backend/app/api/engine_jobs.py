@@ -1,13 +1,13 @@
 """Thin workbench routes for content-locked research DAGs."""
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 from tivelo_contracts.errors import TiveloError
 
 from app.api import engine_job_records
 from app.api.engine_job_records import manager
 from app.services.engine_jobs.models import JobRequest
 from app.services.engine_jobs.price_variants import SavePriceVariant, save_price_variant
-from app.services.engine_jobs.schedule_models import ScheduleControl, ScheduleRequest
+from app.services.engine_jobs.schedule_models import ScheduleRequest
 from app.services.engine_jobs.snapshot_query import read_snapshot_summary
 from app.snapshot_refs import DataDigest
 
@@ -71,30 +71,6 @@ def schedule_calendar_presets():
 @execution_router.post("/schedules")
 def create_schedule(request: Request, body: ScheduleRequest):
     return invoke(lambda: manager(request).create_schedule(body))
-
-
-@execution_router.get("/schedules")
-def list_schedules(request: Request, limit: int = Query(default=50, ge=1, le=100)):
-    return invoke(lambda: {"items": manager(request).schedule_store().list(limit=limit)})
-
-
-@execution_router.get("/schedules/{schedule_id}")
-def get_schedule(request: Request, schedule_id: str):
-    return invoke(lambda: manager(request).schedule_store().get(schedule_id))
-
-
-@execution_router.post("/schedules/{schedule_id}/enabled")
-def enable_schedule(request: Request, schedule_id: str, body: ScheduleControl):
-    return invoke(lambda: manager(request).set_schedule_enabled(schedule_id, body.enabled))
-
-
-@execution_router.get("/schedules/{schedule_id}/deliveries")
-def schedule_deliveries(
-    request: Request, schedule_id: str, limit: int = Query(default=50, ge=1, le=100)
-):
-    return invoke(
-        lambda: {"items": manager(request).schedule_store().deliveries(schedule_id, limit=limit)}
-    )
 
 
 @execution_router.get("/schedules/{schedule_id}/calendar")

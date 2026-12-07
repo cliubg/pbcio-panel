@@ -4,15 +4,18 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import ValidationError
+from pydantic import StrictBool, ValidationError
 
 from app.services.engine_jobs.artifact_records import read_published_report
 from app.services.engine_jobs.local_snapshot_models import (
     LOCAL_DAILY_JOB,
     LocalDailyRequest,
+    LocalDailyScheduleRequest,
     StockSymbol,
 )
+from app.services.engine_jobs.record_format import FrozenRecord
 from app.services.engine_jobs.result_export import DOWNLOAD_CHUNK, prepare_result_zip
+from app.services.engine_jobs.schedule_catalog import ScheduleCatalog
 from app.services.engine_jobs.snapshot_query import read_snapshot_daily_bars, read_snapshot_summary
 from app.services.engine_jobs.storage import JobError
 from app.snapshot_refs import DailySnapshotRef, DataDigest, NodeId, SnapshotPriceBasis
@@ -60,6 +63,54 @@ def list_jobs(request: Request, limit: int = Query(default=50, ge=1, le=100)):
         return result
 
     return invoke(read_jobs)
+
+
+class ScheduleEnabled(FrozenRecord):
+    enabled: StrictBool
+
+
+def _schedule_call(request, operation):
+    def run():
+        return operation(ScheduleCatalog(
+            archive_store(request), getattr(request.app.state, "local_daily_snapshot_manager", None),
+            getattr(request.app.state, "engine_job_manager", None),
+        ))
+
+    if getattr(request.app.state, "engine_job_manager", None) is not None:
+        from app.api.engine_jobs import invoke as engine_invoke
+
+        return engine_invoke(run)
+    return invoke(run)
+
+
+@router.get("/schedules")
+def schedules(request: Request, limit: int = Query(default=50, ge=1, le=100)):
+    return _schedule_call(request, lambda catalog: {
+        "items": catalog.list(limit=limit),
+        "local_daily_available": catalog.local_manager is not None,
+        "execution_available": catalog.legacy is not None,
+        "archive_error": catalog.archive_error,
+    })
+
+
+@router.post("/schedules/local-daily")
+def create_local_schedule(request: Request, body: LocalDailyScheduleRequest):
+    return invoke(lambda: local_snapshot_manager(request).schedules.create(body))
+
+
+@router.get("/schedules/{schedule_id}")
+def schedule(request: Request, schedule_id: str):
+    return _schedule_call(request, lambda catalog: catalog.get(schedule_id))
+
+
+@router.post("/schedules/{schedule_id}/enabled")
+def enable_schedule(request: Request, schedule_id: str, body: ScheduleEnabled):
+    return _schedule_call(request, lambda catalog: catalog.set_enabled(schedule_id, body.enabled))
+
+
+@router.get("/schedules/{schedule_id}/deliveries")
+def schedule_deliveries(request: Request, schedule_id: str, limit: int = Query(default=50, ge=1, le=100)):
+    return _schedule_call(request, lambda catalog: {"items": catalog.deliveries(schedule_id, limit=limit)})
 
 
 @router.get("/{job_id}")
@@ -156,7 +207,7 @@ def snapshot_daily_bars(
 def recovery_router() -> APIRouter:
     recovery = APIRouter()
     # Reserve execution routes that otherwise look like job IDs.
-    for path in ("/schema", "/inputs", "/price-views", "/schedules", "/schedules/{rest:path}"):
+    for path in ("/schema", "/inputs", "/price-views", "/schedules/schema", "/schedules/calendar-presets"):
         recovery.add_api_route(PREFIX + path, unavailable, methods=["GET"], include_in_schema=False)
     recovery.include_router(router)
     recovery.add_api_route(PREFIX + "/{job_id}/snapshots/{node_id}", archived_daily_snapshot, methods=["GET"])

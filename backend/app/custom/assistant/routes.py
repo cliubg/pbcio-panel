@@ -101,6 +101,7 @@ def build_router() -> APIRouter:
                 financial_scheduler=getattr(request.app.state, "financial_scheduler", None),
                 engine_job_store=engine_job_store,
                 engine_job_manager=manager,
+                local_daily_snapshot_manager=getattr(request.app.state, "local_daily_snapshot_manager", None),
             )):
                 yield line + "\n"
 

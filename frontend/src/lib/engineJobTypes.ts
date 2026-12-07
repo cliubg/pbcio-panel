@@ -341,6 +341,7 @@ export interface EngineCalendarPreset {
 }
 
 export interface EngineScheduleRecord {
+  kind?: undefined
   schedule_id: string
   request: EngineScheduleRequest
   enabled: boolean
@@ -348,10 +349,25 @@ export interface EngineScheduleRecord {
   updated_at: string
   next_due_at: string | null
   last_delivery_id: string | null
-  last_error: { code: string } | null
+  last_error: { code: string, message?: string } | null
+  execution_available?: boolean
   publication_cursor?: { format: 'tivelo-publication-cursor-v1', stream_id: string, sequence: number, event_id: string | null, dataset_id: string }
   calendar?: Omit<EngineScheduleCalendar, 'occurrences'> & { trading_days: number, last_due_at: string }
 }
+
+export interface LocalDailyScheduleRequest {
+  schedule_key: string
+  symbols: string[]
+  window_days: number
+}
+
+export interface LocalDailyScheduleRecord extends Omit<EngineScheduleRecord, 'kind' | 'request'> {
+  kind: 'local_daily'
+  request: LocalDailyScheduleRequest
+  last_cutoff: string | null
+}
+
+export type WorkbenchScheduleRecord = EngineScheduleRecord | LocalDailyScheduleRecord
 
 export interface EngineScheduleDelivery {
   delivery_id: string
@@ -364,7 +380,7 @@ export interface EngineScheduleDelivery {
   request_key: string
   plan_id: string | null
   job_id: string | null
-  error: { code: string } | null
+  error: { code: string, message?: string } | null
   created_at: string
   updated_at: string
 }

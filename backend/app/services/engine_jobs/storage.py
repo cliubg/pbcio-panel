@@ -73,6 +73,9 @@ class JobStore:
                 "SELECT id,request_key,plan,state,pinned AS kind FROM job_catalog "
                 "UNION ALL SELECT *,2 AS kind FROM local_daily_jobs"
             )
+            from .local_daily_schedules import LocalDailySchedules
+
+            LocalDailySchedules.install(connection)
             connection.execute(
                 "CREATE TRIGGER IF NOT EXISTS pinned_job_reservations BEFORE INSERT ON jobs "
                 "WHEN EXISTS(SELECT 1 FROM pinned_jobs) BEGIN "

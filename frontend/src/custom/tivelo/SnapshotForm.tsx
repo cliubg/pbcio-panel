@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Database, X } from 'lucide-react'
 import { StockFinancialSearch } from '@/components/financials/StockFinancialSearch'
@@ -110,35 +110,8 @@ export function SnapshotForm({ onCreated, onClose, local, initial }: {
         <p className="mt-0.5 text-sm leading-5 text-secondary">把所选 A 股的本地日K和复权因子保存为固定版本，供策略回测使用。</p>
       </header>
       <fieldset disabled={submit.isPending} className="min-w-0 space-y-3">
-        <div>
-          <label htmlFor="snapshot-symbol" className="mb-1.5 block text-sm font-medium">回测标的</label>
-          <StockFinancialSearch inputId="snapshot-symbol" assetTypes="stock" className="max-w-none [&_input]:h-8 [&_input]:rounded-btn [@media(pointer:coarse)]:[&_input]:h-9" onSelect={(symbol, name) => {
-            if (!/^[0-9]{6}\.(SH|SZ|BJ)$/.test(symbol)) return
-            setSelected(current => ({ ...current, [symbol]: name }))
-            setSelectionError('')
-            submit.reset()
-          }} />
-          {selectionError && <p role="alert" className="mt-2 text-sm text-danger">{selectionError}</p>}
-          {Object.keys(selected).length > 0 && (
-            <ul aria-label="已选标的" className="mt-1.5 flex flex-wrap gap-1.5">
-              {Object.entries(selected).map(([symbol, name]) => (
-                <li key={symbol}>
-                  <Button compact
-                    aria-label={`移除 ${name || symbol}`}
-                    onClick={() => {
-                      setSelected(({ [symbol]: _, ...remaining }) => remaining)
-                      submit.reset()
-                    }}
-                  >
-                    {name && <span>{name}</span>}
-                    <span className="font-mono text-secondary">{symbol}</span>
-                    <X aria-hidden="true" className="ml-1 size-3.5 text-secondary" />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <SnapshotSymbols selected={selected} setSelected={setSelected} error={selectionError}
+          onEdit={() => { setSelectionError(''); submit.reset() }} />
 
         <div>
           <div className="grid gap-2.5 min-[360px]:grid-cols-2">
@@ -173,4 +146,39 @@ export function SnapshotForm({ onCreated, onClose, local, initial }: {
       </div>
     </form>
   )
+}
+
+export function SnapshotSymbols({ selected, setSelected, error, onEdit }: {
+  selected: Record<string, string>
+  setSelected: Dispatch<SetStateAction<Record<string, string>>>
+  error?: string
+  onEdit: () => void
+}) {
+  return <div>
+    <label htmlFor="snapshot-symbol" className="mb-1.5 block text-sm font-medium">回测标的</label>
+    <StockFinancialSearch inputId="snapshot-symbol" assetTypes="stock"
+      className="max-w-none [&_input]:h-8 [&_input]:rounded-btn [@media(pointer:coarse)]:[&_input]:h-9"
+      onSelect={(symbol, name) => {
+        if (!/^[0-9]{6}\.(SH|SZ|BJ)$/.test(symbol)) return
+        setSelected(current => ({ ...current, [symbol]: name }))
+        onEdit()
+      }} />
+    {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
+    {Object.keys(selected).length > 0 && (
+      <ul aria-label="已选标的" className="mt-1.5 flex flex-wrap gap-1.5">
+        {Object.entries(selected).map(([symbol, name]) => (
+          <li key={symbol}>
+            <Button compact aria-label={`移除 ${name || symbol}`} onClick={() => {
+              setSelected(({ [symbol]: _, ...remaining }) => remaining)
+              onEdit()
+            }}>
+              {name && <span>{name}</span>}
+              <span className="font-mono text-secondary">{symbol}</span>
+              <X aria-hidden="true" className="ml-1 size-3.5 text-secondary" />
+            </Button>
+          </li>
+        ))}
+      </ul>
+    )}
+  </div>
 }

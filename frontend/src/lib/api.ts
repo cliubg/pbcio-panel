@@ -8,7 +8,7 @@ import type { NavLayout } from './navLayout'
 import type { StockInfoBarLayout } from './stock-info-fields'
 import type { ChartIndicatorDefinition, ChartIndicatorLibrary, IndicatorEvaluation, IndicatorEvaluationRequest, IndicatorImportPreview, IndicatorLibraryResponse, IndicatorPackage } from './custom-chart-indicators'
 import type { EngineCalendarPreset, EngineInputCatalog, EngineJobPlan, EngineJobPreview, EngineJobRecord, EngineJobRequest, EngineResearchReport, EngineScheduleCalendar, EngineScheduleDelivery, EngineScheduleRecord, EngineScheduleRequest, EngineSnapshotSummary, LocalDailySnapshotPlan, LocalDailySnapshotRequest } from './engineJobTypes'
-import type { DailySnapshotRef, EnginePriceChoice, EnginePriceVariant, SnapshotPriceBasis } from './engineJobTypes'
+import type { DailySnapshotRef, EnginePriceChoice, EnginePriceVariant, LocalDailyScheduleRecord, LocalDailyScheduleRequest, SnapshotPriceBasis, WorkbenchScheduleRecord } from './engineJobTypes'
 export type { EngineJobPlan, EngineJobRecord, EngineJobRequest, EngineResearchReport } from './engineJobTypes'
 
 const BASE = ''
@@ -3001,14 +3001,17 @@ export const api = {
     method: 'POST', body: JSON.stringify(body), quiet: true,
   }),
   engineScheduleSchema: () => request<Record<string, unknown>>('/api/engine-jobs/schedules/schema', { quiet: true }),
-  engineSchedules: (limit = 50) => request<{ items: EngineScheduleRecord[] }>(`/api/engine-jobs/schedules?limit=${limit}`, { quiet: true }),
-  engineSchedule: (id: string) => request<EngineScheduleRecord>(`/api/engine-jobs/schedules/${encodeURIComponent(id)}`, { quiet: true }),
+  engineSchedules: (limit = 50) => request<{ items: WorkbenchScheduleRecord[], local_daily_available?: boolean, execution_available?: boolean, archive_error?: { message: string } | null }>(`/api/engine-jobs/schedules?limit=${limit}`, { quiet: true }),
+  engineSchedule: (id: string) => request<WorkbenchScheduleRecord>(`/api/engine-jobs/schedules/${encodeURIComponent(id)}`, { quiet: true }),
   engineScheduleCalendar: (id: string) => request<EngineScheduleCalendar>(`/api/engine-jobs/schedules/${encodeURIComponent(id)}/calendar`, { quiet: true }),
   engineCalendarPresets: () => request<{ items: EngineCalendarPreset[] }>('/api/engine-jobs/schedules/calendar-presets', { quiet: true }),
   createEngineSchedule: (body: EngineScheduleRequest) => request<EngineScheduleRecord>('/api/engine-jobs/schedules', {
     method: 'POST', body: JSON.stringify(body), quiet: true,
   }),
-  setEngineScheduleEnabled: (id: string, enabled: boolean) => request<EngineScheduleRecord>(`/api/engine-jobs/schedules/${encodeURIComponent(id)}/enabled`, {
+  createLocalDailySchedule: (body: LocalDailyScheduleRequest) => request<LocalDailyScheduleRecord>('/api/engine-jobs/schedules/local-daily', {
+    method: 'POST', body: JSON.stringify(body), quiet: true,
+  }),
+  setEngineScheduleEnabled: (id: string, enabled: boolean) => request<WorkbenchScheduleRecord>(`/api/engine-jobs/schedules/${encodeURIComponent(id)}/enabled`, {
     method: 'POST', body: JSON.stringify({ enabled }), quiet: true,
   }),
   engineScheduleDeliveries: (id: string, limit = 50) => request<{ items: EngineScheduleDelivery[] }>(`/api/engine-jobs/schedules/${encodeURIComponent(id)}/deliveries?limit=${limit}`, { quiet: true }),

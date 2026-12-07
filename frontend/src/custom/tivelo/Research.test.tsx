@@ -15,6 +15,7 @@ import type {
   EnginePriceChoice,
   EngineResearchReport,
   EngineScheduleRecord,
+  LocalDailyScheduleRecord,
 } from '@/lib/engineJobTypes'
 import { EngineResearch } from './Page'
 import { JobForm } from './JobForm'
@@ -202,6 +203,44 @@ async function input(selector: string, value: string) {
 const form = (onCreated = vi.fn(), initial?: EngineJobRequest) => (
   <JobForm onCreated={onCreated} onClose={vi.fn()} initial={initial} />
 )
+
+test('saves and enables a local daily plan through the existing schedules view without external engines', async () => {
+  let saved: LocalDailyScheduleRecord | undefined
+  const identity = 'd'.repeat(64)
+  vi.mocked(api.engineJobs).mockResolvedValue({ items: [], execution_available: false, local_daily_snapshot_available: true })
+  vi.spyOn(api, 'engineSchedules').mockImplementation(async () => ({
+    items: saved ? [saved] : [], local_daily_available: true, execution_available: false,
+  }))
+  vi.spyOn(api, 'engineSchedule').mockImplementation(async () => saved!)
+  vi.spyOn(api, 'engineScheduleDeliveries').mockResolvedValue({ items: [] })
+  vi.spyOn(api, 'instrumentSearch').mockResolvedValue({ results: [
+    { symbol: '600000.SH', name: '浦发银行', code: '600000', asset_type: 'stock' },
+  ] })
+  const create = vi.spyOn(api, 'createLocalDailySchedule').mockImplementation(async (request) => {
+    saved = { kind: 'local_daily', schedule_id: identity, request, enabled: false, created_at: '2026-12-08T00:00:00Z',
+      updated_at: '2026-12-08T00:00:00Z', next_due_at: null, last_delivery_id: null, last_error: null, last_cutoff: null }
+    return saved
+  })
+  const enable = vi.spyOn(api, 'setEngineScheduleEnabled').mockImplementation(async (_, enabled) => {
+    saved = { ...saved!, enabled }
+    return saved
+  })
+
+  await render()
+  await click('触发计划')
+  await click('创建日K计划')
+  await input('input[maxlength="80"]', '盘后快照')
+  await input('#snapshot-symbol', '600000')
+  const selection = [...host.querySelectorAll('button')].find(element => element.textContent?.includes('浦发银行'))!
+  expect(selection).toBeTruthy()
+  await act(async () => selection.click())
+  await click('保存为暂停计划')
+  expect(create).toHaveBeenCalledWith({ schedule_key: '盘后快照', symbols: ['600000.SH'], window_days: 180 })
+  await click('启用计划')
+  expect(enable).toHaveBeenCalledWith(identity, true)
+  expect(host.textContent).toContain('本地日K归档后')
+  expect(host.textContent).toContain('180 个自然日')
+})
 
 test('shows archived reports while execution controls are unavailable', async () => {
   vi.mocked(api.engineJobs).mockResolvedValue({ items: [job('a')], execution_available: false })

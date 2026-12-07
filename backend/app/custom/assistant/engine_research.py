@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.services.engine_jobs.artifact_records import read_published_report
 from app.services.engine_jobs.local_snapshot_models import LOCAL_DAILY_NODE
+from app.services.engine_jobs.schedule_catalog import ScheduleCatalog
 from app.services.engine_jobs.snapshot_query import read_snapshot_daily_bars, read_snapshot_summary
 from app.snapshot_refs import (
     SNAPSHOT_PRICE_BASES,
@@ -123,19 +124,34 @@ def _snapshot_values(snapshot, selection, published_at):
 
 
 def _schedule_values(ctx, selection):
-    manager = ctx.engine_job_manager
-    if manager is None:
+    if ctx.engine_job_store is None:
         return {"view": "schedules", "status": "unavailable", "message": "触发计划服务暂不可用"}
-    schedules = manager.schedule_store()
-    fields = ("schedule_id", "status", "enabled", "next_due_at", "updated_at", "last_error")
+    schedules = ScheduleCatalog(ctx.engine_job_store, ctx.local_daily_snapshot_manager, ctx.engine_job_manager)
+    fields = (
+        "schedule_id", "kind", "status", "enabled", "next_due_at", "updated_at",
+        "last_error", "last_cutoff", "execution_available",
+    )
+
+    def summary(item):
+        value = _fields(item, fields)
+        request = item.get("request") or {}
+        value["schedule_key"] = request.get("schedule_key")
+        if item.get("kind") == "local_daily":
+            symbols = request["symbols"]
+            value.update(trigger="本地已结束交易日日K归档", window_days=request["window_days"],
+                         symbol_count=len(symbols), symbols=symbols[:20])
+        return value
+
     if not selection.schedule_id:
-        return {"view": "schedules", "items": [_fields(item, fields) for item in schedules.list(limit=10)]}
+        items = schedules.list(limit=10)
+        return {"view": "schedules", "items": [summary(item) for item in items],
+                "archive_error": schedules.archive_error}
     schedule = schedules.get(selection.schedule_id)
     deliveries = schedules.deliveries(selection.schedule_id, limit=5)
     return {
-        "view": "schedules", "schedule": _fields(schedule, fields),
+        "view": "schedules", "schedule": summary(schedule),
         "deliveries": [
-            _fields(item, ("delivery_id", "due_at", "status", "trading_date", "job_id")) for item in deliveries
+            _fields(item, ("delivery_id", "due_at", "status", "trading_date", "job_id", "error")) for item in deliveries
         ],
     }
 

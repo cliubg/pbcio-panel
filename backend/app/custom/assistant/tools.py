@@ -171,6 +171,7 @@ class ToolContext:
     research_snapshot: dict | None = None
     engine_job_store: Any = None
     engine_job_manager: Any = None
+    local_daily_snapshot_manager: Any = None
     engine_research: dict | None = None
 
     @classmethod
@@ -186,6 +187,7 @@ class ToolContext:
         financial_scheduler: Any = None,
         engine_job_store: Any = None,
         engine_job_manager: Any = None,
+        local_daily_snapshot_manager: Any = None,
         engine_research: dict | None = None,
     ) -> ToolContext:
         return cls(
@@ -198,6 +200,7 @@ class ToolContext:
             financial_scheduler=financial_scheduler,
             engine_job_store=engine_job_store,
             engine_job_manager=engine_job_manager,
+            local_daily_snapshot_manager=local_daily_snapshot_manager,
             engine_research=engine_research,
         )
 

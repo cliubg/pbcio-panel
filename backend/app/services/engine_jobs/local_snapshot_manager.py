@@ -3,8 +3,11 @@
 import logging
 import sqlite3
 import threading
+from bisect import bisect_left, bisect_right
+from datetime import date
 from hashlib import sha256
 from pathlib import Path
+from time import monotonic
 
 from app.backtest.local_daily_bundle import read_local_daily_bundle, write_local_daily_bundle
 from app.backtest.worker import BacktestWorkerError, run_worker_task
@@ -16,9 +19,10 @@ from app.services.heavy_job_limiter import (
 )
 from app.services.mining_process_lock import MiningProcessLock, MiningProcessLockError
 from app.tickflow.local_daily import LocalDailyRevisionError
-from app.tickflow.repository import DataStore, KlineRepository
+from app.tickflow.repository import DataStore, KlineRepository, daily_dirname
 
 from .artifact_records import ArtifactReference, read_document
+from .local_daily_schedules import LocalDailySchedules
 from .local_snapshot_models import (
     LOCAL_DAILY_JOB,
     LOCAL_DAILY_STAGE,
@@ -46,6 +50,12 @@ class LocalDailySnapshotManager:
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self._dispatch = threading.Lock()
+        self._schedule_dispatch = threading.Lock()
+        self.schedules = LocalDailySchedules(store)
+        self._daily_path = store.data_dir / daily_dirname("stock")
+        self._daily_stamp = None
+        self._daily_dates = ()
+        self._next_schedule_check = 0.0
         self.thread = None
         if autostart:
             self.thread = threading.Thread(target=self._loop, name="pbcio-local-daily", daemon=True)
@@ -74,10 +84,89 @@ class LocalDailySnapshotManager:
         self.wake.set()
         return state
 
+    def set_schedule_enabled(self, identity, enabled):
+        with self._schedule_dispatch:
+            state = self.schedules.set_enabled(identity, enabled)
+        self.wake.set()
+        return state
+
+    def _closed_days(self, today):
+        directory = self._daily_path
+        if directory.is_symlink() or not directory.is_dir():
+            return ()
+        stat = directory.stat()
+        stamp = stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+        if stamp != self._daily_stamp:
+            days = []
+            for partition in directory.glob("date=*"):
+                try:
+                    day = date.fromisoformat(partition.name[5:])
+                except ValueError:
+                    continue
+                if partition.name == f"date={day}" and not partition.is_symlink() and partition.is_dir():
+                    days.append(day)
+            self._daily_dates = tuple(sorted(days))
+            self._daily_stamp = stamp
+        return self._daily_dates[:bisect_left(self._daily_dates, today)]
+
+    def _next_published_day(self, days, cutoff):
+        options = days[bisect_right(days, date.fromisoformat(cutoff)):] if cutoff else reversed(days)
+        for day in options:
+            partition = self._daily_path / f"date={day}"
+            if not partition.is_symlink() and any(file.is_file() for file in partition.glob("*.parquet")):
+                return day
+        return None
+
+    def run_scheduled(self, *, today=None):
+        with self._schedule_dispatch:
+            if self.stopping.is_set():
+                return False
+            schedules = self.schedules.list(limit=64, enabled_only=True)
+            if not schedules:
+                return False
+            days = self._closed_days(cn_today() if today is None else today)
+            for state in schedules:
+                delivery = self.schedules.pending(state)
+                if delivery is None:
+                    next_day = self._next_published_day(days, state["last_cutoff"])
+                    if next_day is None:
+                        continue
+                    delivery = self.schedules.reserve(state, next_day)
+                if self._submit_delivery(state, delivery):
+                    return True
+            return False
+
+    def _submit_delivery(self, state, delivery):
+        end = date.fromisoformat(delivery["trading_date"])
+        request = state["request"]
+        start = date.fromordinal(max(1, end.toordinal() - request["window_days"] + 1))
+        local_request = LocalDailyRequest(
+            idempotency_key=delivery["request_key"], symbols=request["symbols"], start=start, end=end,
+        )
+        try:
+            if self.store.find_request(local_request.idempotency_key, local_daily=True) is None:
+                self.repo.local_daily_snapshot_revision(end, end)
+            job = self.submit(local_request)
+        except (OSError, ValueError):
+            self.schedules.waiting(state, delivery)
+        except JobError as exc:
+            if exc.code in {"RESOURCE_LIMIT", "UNAVAILABLE"}:
+                self.schedules.waiting(state, delivery, exc.code, str(exc))
+            else:
+                self.schedules.failed(state, delivery, exc)
+        else:
+            self.schedules.submitted(state, delivery, job)
+            return True
+        return False
+
     def _loop(self):
         while not self.stopping.is_set():
             self.wake.clear()
             try:
+                instant = monotonic()
+                if instant >= self._next_schedule_check:
+                    self._next_schedule_check = instant + 5
+                    self.run_scheduled()
                 if self.run_once():
                     continue
             except (JobError, OSError, ValueError, sqlite3.Error):

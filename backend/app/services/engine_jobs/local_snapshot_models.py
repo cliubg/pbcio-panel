@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from app.snapshot_refs import DataDigest
 
@@ -14,6 +14,18 @@ LOCAL_DAILY_NODE = "prices"
 LOCAL_DAILY_STAGE = LOCAL_DAILY_NODE + ".snapshot"
 
 StockSymbol = Annotated[str, Field(pattern=r"^[0-9]{6}\.(SH|SZ|BJ)$")]
+
+class LocalDailyScheduleRequest(FrozenRecord):
+    schedule_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    symbols: Annotated[tuple[StockSymbol, ...], Field(min_length=1)]
+    window_days: Annotated[int, Field(strict=True, ge=1, le=3660)]
+
+    @field_validator("symbols")
+    @classmethod
+    def validate_symbols(cls, symbols):
+        if tuple(sorted(set(symbols))) != symbols:
+            raise ValueError("证券代码必须升序且唯一")
+        return symbols
 
 
 class LocalDailyBudget(FrozenRecord):
