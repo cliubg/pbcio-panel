@@ -99,7 +99,7 @@ def test_fund_catalog_reads_manager_terms_from_native_table_and_uses_archive_on_
     partition.write_bytes(valid_bytes)
 
     service.store.publish('fund_managers', 'example', [
-        {'symbol': symbol, 'record_id': 'replacement', 'date': '2024-01-01', 'name': '接任经理'},
+        {'symbol': symbol, 'record_id': 'replacement', 'date': '2024-01-01', 'name': '接任经理', 'begin_date': '2024-01-01'},
     ], {'snapshot_scope': {'symbol': symbol}})
     assert fresh.catalog(asset_type='fund')['items'][0]['manager'] == '接任经理'
 

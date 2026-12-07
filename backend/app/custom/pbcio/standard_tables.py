@@ -248,7 +248,8 @@ class FundManagerTable(_VerifiedArchiveTable):
     _DATASET = "fund_managers"
     _DESCRIPTION = "PBCIO 根据已发布基金经理档案逐值核验，自动更新。"
     _EXTRA_COLUMNS = ("manager_name", "ann_date", "date")
-    _READ_COLUMNS = ("symbol", "name", "manager_name", "begin_date", "end_date", "announcement_date", "ann_date", "date")
+    _READ_COLUMNS = ("symbol", "source", "name", "manager_name", "begin_date", "end_date",
+                     "announcement_date", "ann_date", "date", "record_id", "temporal_status")
 
     def catalog_rows(self, manifest: dict) -> list[dict] | None:
         frame = self._read_frame(manifest, self._READ_COLUMNS)

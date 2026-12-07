@@ -5,6 +5,7 @@ import math
 import re
 import threading
 import uuid
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -33,6 +34,7 @@ from .analytics import (
 )
 from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
+from .fund_reference import WIND_SECONDARY_CLASSIFICATION, manager_appointments, manager_source, profile_classification, select_classification
 from .incremental import date_batches, scope_watermark_key, watermark_after_publish
 from .jobs import ResearchJobs
 from .standard_tables import FundHoldingsTable, FundManagerTable, YieldCurveTable
@@ -609,47 +611,69 @@ class ResearchService:
         datasets = manifest["datasets"]
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
         keys = ("catalog", "fund_profiles", "fund_classifications", "fund_managers", "company_profiles")
+        routes = {key: value for key, value in self.config()["routes"].items()
+                  if key.split(":", 1)[0] in {"fund_classifications", "fund_managers"}}
         identity = (today, tuple((key, source, entity, entry.get("sha256") or entry.get("path"))
                                  for key in keys for source, entries in sorted(datasets.get(key, {}).items())
-                                 for entity, entry in sorted(entries.items())))
+                                 for entity, entry in sorted(entries.items())), tuple(sorted(routes.items())))
         with self._lock, self.store.read_snapshot(manifest):
             if identity == self._catalog_key:
                 return self._catalog_rows
             rows = [(row, "catalog") for row in self.store.rows("catalog", limit=1000000)]
+            catalogue_sources = {row["symbol"]: row.get("source", "") for row, _ in rows if row.get("asset_type") == "fund"}
             rows.extend(({**row, "asset_type": "fund", "market": "CN"}, "fund_profiles") for row in self.store.rows("fund_profiles", limit=1000000))
-            categories = {row["symbol"].split(".")[0]: row for row in self.store.rows("fund_classifications", limit=1000000)}
-            managers: dict[str, list[str]] = {}
+            published_classifications = self.store.rows("fund_classifications", limit=1000000)
+            categories = {row["symbol"]: row for row in published_classifications}
+            categories_by_source = {(row["symbol"], row["source"]): row for row in published_classifications}
+            classifications_by_fund_code = {row["fund_code"]: row for row in published_classifications
+                                            if row.get("source") == "eastmoney" and row.get("fund_code")
+                                            and row.get("classification_basis") == "published_directory_field"}
+            secondary = {row["symbol"]: projected for row, dataset in rows
+                         if dataset == "fund_profiles" and (projected := profile_classification(row))}
+            by_manager_source: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
             manager_rows = self.fund_managers.catalog_rows(manifest)
             if manager_rows is None:
                 manager_rows = self.store.rows("fund_managers", limit=1000000)
             for row in manager_rows:
-                announced = row.get("announcement_date") or row.get("ann_date") or row.get("date")
-                if announced and str(announced) > today:
-                    continue
-                if row.get("begin_date") and str(row["begin_date"]) > today:
-                    continue
-                if row.get("end_date") and str(row["end_date"]) < today:
-                    continue
-                managers.setdefault(row["symbol"], []).append(str(row.get("name") or row.get("manager_name") or ""))
+                by_manager_source[row["symbol"]][row["source"]].append(row)
+            managers = {}
+            for symbol, groups in by_manager_source.items():
+                chosen, available = manager_source(
+                    groups, routes.get(f"fund_managers:{symbol}") or routes.get("fund_managers", ""),
+                    catalogue_sources.get(symbol, ""),
+                )
+                current = [row["name"] for row in manager_appointments(groups.get(chosen, []), today)
+                           if row["appointment_state"] == "current"]
+                managers[symbol] = ("、".join(dict.fromkeys(current)), chosen, available)
             output = []
             operations = fund_operations(rows)
             issuers = {row["symbol"]: row for row in self.store.rows("company_profiles", source="sec", limit=1000000)}
             for original, dataset in rows:
                 row = dict(original)
                 if row.get("asset_type") == "fund":
+                    if row.get("classification_basis") == WIND_SECONDARY_CLASSIFICATION:
+                        row.pop("invest_type", None)
                     if row.get("invest_type"):
                         row["invest_type_provenance"] = {"source": row.get("source"), "dataset": dataset, "field": "invest_type"}
-                    classification = categories.get(row["symbol"].split(".")[0], {})
+                    symbol = row["symbol"]
+                    explicit = routes.get(f"fund_classifications:{symbol}") or routes.get("fund_classifications", "")
+                    published = categories_by_source.get((symbol, explicit)) if explicit else categories.get(symbol)
+                    if not published and explicit in ("", "eastmoney") and re.fullmatch(r"\d{6}\.(SH|SZ)", symbol):
+                        published = classifications_by_fund_code.get(symbol.split(".")[0])
+                    classification = select_classification(published, secondary.get(symbol), explicit)
                     fine = classification.get("category") or classification.get("fund_type")
                     if fine:
-                        row.update(category=fine, classification_source=classification.get("source"), classification_status="detailed_published")
+                        row.update(category=fine, classification_source=classification.get("source"),
+                                   classification_provider=classification.get("classification_provider"),
+                                   classification_status="detailed_published")
                     else:
-                        row.update(category=row.get("category") or row.get("fund_type") or "待分类", classification_status="broad_only")
+                        broad = None if row.get("classification_basis") == WIND_SECONDARY_CLASSIFICATION else row.get("category")
+                        row.update(category=broad or row.get("fund_type") or "待分类", classification_status="broad_only")
                     if row.get("operation_type"):
                         row["source_reported_operation_type"] = row["operation_type"]
                     row.update(operations.get(row["symbol"], {"operation_type": None, "operation_type_basis": None,
                                                            "operation_type_status": "not_reported", "operation_type_provenance": None}))
-                    row["manager"] = "、".join(dict.fromkeys(managers.get(row["symbol"], [])))
+                    row["manager"], row["manager_source"], row["manager_available_sources"] = managers.get(symbol, ("", "", []))
                 elif row.get("asset_type") == "stock" and row.get("market") == "US":
                     row.update(issuer_attributes(row["symbol"], issuers.get(row["symbol"], {})))
                 output.append(row)
@@ -719,6 +743,11 @@ class ResearchService:
             return self._observations(dataset, symbol, source=source, start=start, end=end, limit=limit, filters=filters)
 
     def _observations(self, dataset: str, symbol: str, *, source: str, start: str, end: str, limit: int, filters: dict | None) -> dict:
+        if symbol and dataset == "fund_managers":
+            return self._manager_observations(symbol, source=source, start=start, end=end, limit=limit,
+                                              as_of=(filters or {}).get("manager_as_of"))
+        if symbol and dataset == "fund_classifications":
+            return self._classification_observation(symbol, source=source)
         selected_source, available = self._observation_source(dataset, symbol, source)
         if available:
             return {
@@ -795,6 +824,56 @@ class ResearchService:
                 "returned_count": len(rows), "summary_scope": "filtered_window_before_row_limit" if has_window_summary else "returned_rows",
                 "metadata": metadata,
                 **({"trading_status": status[-1], "isolated_rows": isolated, "reason": "交易所停牌区间内的异常报价已隔离，原始对象保留；该区间没有可用的正常交易行情" if not rows else "停牌区间的异常报价已隔离"} if status and any(state.get("halted") for state in status) else {})}
+
+    def _manager_observations(self, symbol: str, *, source: str, start: str, end: str, limit: int, as_of) -> dict:
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        cutoff = date.fromisoformat(str(as_of)) if as_of else today
+        if cutoff > today:
+            raise ValueError("经理任期的观察日期不能晚于当前日期")
+        routes = self.config()["routes"]
+        explicit = source or routes.get(f"fund_managers:{symbol}") or routes.get("fund_managers", "")
+        gathered = self.store.rows("fund_managers", symbol=symbol, source=explicit or None, limit=1000000)
+        groups = defaultdict(list)
+        for row in gathered:
+            groups[row["source"]].append(row)
+        references = self.store.rows("catalog", symbol=symbol, limit=100) if len(groups) > 1 else []
+        reference = next((row["source"] for row in reversed(references) if row.get("asset_type") == "fund"), "")
+        chosen, available = manager_source(groups, explicit, reference)
+        effective = manager_appointments(groups.get(chosen, []), cutoff.isoformat())
+        summary = {
+            "as_of": cutoff.isoformat(),
+            "current_managers": list(dict.fromkeys(row["name"] for row in effective if row["appointment_state"] == "current")),
+            "unverified_terms": sum(row["appointment_state"] == "unverified" for row in effective),
+            "current_appointments_without_verified_start": sum(
+                row["appointment_state"] == "current" and row["appointment_start_status"] == "unverified" for row in effective
+            ),
+        }
+        rows = [row for row in effective if (not start or row["date"] >= start) and (not end or row["date"] <= end)][-limit:]
+        return {
+            "symbol": symbol, "dataset": "fund_managers", "source": chosen, "rows": rows, "summary": summary,
+            "generation": self.store.manifest()["generation"], "returned_count": len(rows),
+            **({"available_sources": available, "reason": "存在多个基金经理来源，请为该份额选择读取来源"} if available else {}),
+        }
+
+    def _classification_observation(self, symbol: str, *, source: str) -> dict:
+        routes = self.config()["routes"]
+        explicit = source or routes.get(f"fund_classifications:{symbol}") or routes.get("fund_classifications", "")
+        published = self.store.rows("fund_classifications", symbol=symbol, source=explicit or None)
+        # The published Eastmoney directory specifies a market-neutral six-digit share code.
+        if not published and explicit in ("", "eastmoney") and re.fullmatch(r"\d{6}\.(SH|SZ)", symbol):
+            canonical = symbol.split(".")[0]
+            published = [
+                {**row, "source_symbol": row["symbol"], "symbol": symbol}
+                for row in self.store.rows("fund_classifications", symbol=canonical + ".OF", source="eastmoney")
+                if row.get("fund_code") == canonical and row.get("classification_basis") == "published_directory_field"
+            ]
+        profiles = self.store.rows("fund_profiles", symbol=symbol, source="wind", limit=1) if explicit in ("", "wind") else []
+        selected = select_classification(published[-1] if published else None,
+                                         profile_classification(profiles[-1]) if profiles else None, explicit)
+        rows = [selected] if selected else []
+        return {"symbol": symbol, "dataset": "fund_classifications", "source": selected.get("source", explicit),
+                "rows": rows, "summary": {}, "returned_count": len(rows),
+                "generation": self.store.manifest()["generation"]}
 
     def compare(self, symbols: list[str], start: str, end: str, dataset: str = "daily") -> dict:
         if dataset not in {"daily", "series"}:

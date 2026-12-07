@@ -95,6 +95,22 @@ def _fund_value(values: dict, label: str):
     return next((value for name, value in values.items() if label in name), None)
 
 
+def _current_fund_managers(raw: dict, as_of: str) -> list[str]:
+    reported = [(field, value) for field, value in raw.items() if "现任基金经理姓名" in field and value]
+    if not reported:
+        return []
+    if len(reported) != 1 or not isinstance(reported[0][1], str):
+        raise SourceError("wind", "invalid_data", "万得未返回唯一的现任经理字段")
+    field, value = reported[0]
+    stamp = re.search(r"(\d{4})(?:年|-)(\d{1,2})(?:月|-)(\d{1,2})", field)
+    if stamp:
+        year, month, day = map(int, stamp.groups())
+        if f"{year:04d}-{month:02d}-{day:02d}" != as_of:
+            raise SourceError("wind", "date_mismatch", "万得所报的现任经理观察日与请求不一致")
+    names = (part.strip() for part in re.split(r"[,，、;；]", value))
+    return list(dict.fromkeys(name for name in names if name and name not in {"-", "--", "无", "暂无", "未披露", "N/A"}))
+
+
 def _fund_nav_column(columns: list[dict], *, cumulative: bool) -> str | None:
     matches = [
         column["name"] for column in columns
@@ -209,8 +225,8 @@ class WindProvider(ResearchProvider):
             raise SourceError(self.name, "input", "请设置完整的万得证券代码")
         if dataset == "daily":
             return self._daily(symbol, params)
-        if not re.fullmatch(r"\d{6}\.OF", symbol):
-            raise SourceError(self.name, "input", "境内公募需填写六位代码和 .OF 后缀")
+        if not re.fullmatch(r"\d{6}\.(OF|SH|SZ)", symbol):
+            raise SourceError(self.name, "input", "境内公募需填写六位份额代码和 .OF、.SH 或 .SZ 后缀")
         if dataset == "fund_nav":
             return self._nav(symbol, params)
         return self._profile(dataset, symbol, params)
@@ -270,21 +286,24 @@ class WindProvider(ResearchProvider):
                 if str(raw.get("Wind代码") or "").upper() != symbol:
                     raise SourceError(self.name, "symbol_mismatch", "万得返回基金代码与请求不一致")
                 name = _fund_value(raw, "现任基金经理姓名")
-                began = iso_date(_fund_value(raw, "现任基金经理任职日期"))
                 if dataset == "fund_managers":
-                    if name and re.search(r"[,，、;；]", str(name)):
-                        raise SourceError(self.name, "invalid_data", "万得未逐位返回基金经理任期")
-                    if name and began:
-                        rows.append({"symbol": symbol, "date": as_of, "name": str(name), "manager_name": str(name),
+                    names = _current_fund_managers(raw, as_of)
+                    began = iso_date(_fund_value(raw, "现任基金经理任职日期")) if len(names) == 1 else None
+                    for manager in names:
+                        rows.append({"symbol": symbol, "date": as_of, "name": manager, "manager_name": manager,
                                      "begin_date": began, "end_date": None, "temporal_status": "current",
-                                     "market": "CN", "record_id": f"{symbol}|{name}|{began}",
+                                     "market": "CN", "profile_as_of": as_of, "date_role": "profile_as_of",
+                                     "manager_identity_basis": "source_declared_current",
+                                     "appointment_start_status": "reported" if began else "unverified",
+                                     "record_id": f"{symbol}|{manager}|{began or 'observed_only'}",
                                      "original_fields": raw})
                 else:
                     category = _fund_value(raw, "二级分类")
                     rows.append({"symbol": symbol, "date": as_of, "name": raw.get("证券简称"),
-                                 "management": raw.get("基金管理人"), "category": category, "invest_type": category,
+                                 "management": raw.get("基金管理人"), "category": category,
                                  "manager_name": name, "market": "CN", "asset_type": "fund",
-                                 "classification_basis": "wind_investment_type_secondary", "original_fields": raw})
+                                 "classification_basis": "wind_investment_type_secondary", "date_role": "profile_as_of",
+                                 "original_fields": raw})
         return self.result(rows, profile_as_of=as_of)
 
     def _nav(self, symbol: str, params: dict) -> FetchResult:

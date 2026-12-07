@@ -62,14 +62,25 @@ export function Funds() {
   }, [syncJob.data?.job.id, syncJob.data?.job.status, qc])
   const latest = profile.data?.rows.at(-1)
   const known = identity.data?.items.find(item => item.symbol === symbol) || catalog.data?.items.find(item => item.symbol === symbol)
-  const currentManagers = (managers.data?.rows ?? []).filter(row =>
-    (!row.begin_date || String(row.begin_date) <= defaults.end) && (!row.end_date || String(row.end_date) >= defaults.end),
-  )
-  const historicalManagers = (managers.data?.rows ?? []).filter(row => !currentManagers.includes(row))
+  const currentManagers = (managers.data?.rows ?? []).filter(row => row.appointment_state === 'current')
+  const historicalManagers = (managers.data?.rows ?? []).filter(row => row.appointment_state === 'historical')
     .sort((a, b) => String(b.begin_date ?? '').localeCompare(String(a.begin_date ?? '')))
+  const otherManagers = (managers.data?.rows ?? []).filter(row => row.appointment_state === 'unverified' || row.appointment_state === 'upcoming')
+  const managerNames = Array.isArray(managers.data?.summary.current_managers)
+    ? managers.data.summary.current_managers.join('、') : [...new Set(currentManagers.map(row => String(row.manager_name ?? row.name ?? '')))].join('、')
   const managerColumns = [['name', '基金经理'], ['begin_date', '任职日'], ['end_date', '离任日'], ['announcement_date', '公告日']] as const
   const reportedOperation = ['ETF', 'LOF', '开放式', '封闭式', '契约型开放式', '契约型封闭式'].includes(String(latest?.operation_type)) ? latest?.operation_type : undefined
-  const fields = [{ label: '细分类', value: classification.data?.rows.at(-1)?.category ?? known?.category }, ...PROFILE_FIELDS.map(([key, label]) => ({ label, value: key === 'operation_type' ? known ? known.operation_type : reportedOperation : latest?.[key] ?? known?.[key] }))]
+  const fineClass = classification.data?.rows.at(-1)
+  const fields = [
+    { label: fineClass || known?.classification_status === 'detailed_published' ? '细分类' : '登记类别',
+      value: fineClass?.category ?? known?.category },
+    ...PROFILE_FIELDS.map(([key, label]) => ({
+      label,
+      value: key === 'operation_type' ? known ? known.operation_type : reportedOperation
+        : key === 'invest_type' && latest?.classification_basis === 'wind_investment_type_secondary' ? known?.invest_type
+        : latest?.[key] ?? known?.[key],
+    })),
+  ]
   const navRows: ResearchRow[] = (nav.data?.rows ?? []).map(row => ({ ...row, value: row.unit_nav ?? row.net_asset_value ?? row.nav ?? row.value }))
   const holdingPeriods = [...new Set((extra.data?.rows ?? []).map(row => String(row.period_end || '')).filter(Boolean))].sort().reverse()
   const holdingPeriod = params.get('report_period') || holdingPeriods[0] || ''
@@ -80,7 +91,7 @@ export function Funds() {
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',
-      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || 'tushare' : profile.data?.source || 'tushare' },
+      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? nav.data?.source || 'tushare' : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare' },
     }} />
     <div className="pbcio-body space-y-5">
       <div className="pbcio-controls">
@@ -104,20 +115,28 @@ export function Funds() {
         <section className="min-w-0 space-y-4">
           {!symbol ? <Notice empty="选择基金份额，查看分类、基金经理、产品档案和净值。" /> : <>
             <h2 className="text-lg font-semibold">{String(latest?.name ?? known?.name ?? symbol)}</h2>
-            <div className="text-sm text-secondary">现任基金经理 {[...new Set(currentManagers.map(row => String(row.manager_name ?? row.name ?? '')))].join('、') || '任职记录待同步'}</div>
+            <div className="text-sm text-secondary">现任基金经理 {managerNames || (managers.data?.reason ? '读取来源待选择' : '任职记录待核实')}</div>
+            {managers.data?.reason && <p className="text-xs text-secondary">{managers.data.reason}</p>}
             <Tabs value={view} choices={[['profile', '基金档案'], ['nav', '净值'], ['managers', '基金经理'], ['dividends', '分红'], ['holdings', '披露持仓'], ['assets', '披露规模'], ['filings', '人事公告原文']]} onChange={value => update({ view: value })} />
             <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
               <Button disabled={sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')} onClick={() => sync.mutate()}>同步当前资料</Button>
               {syncJob.data && <span role="status">任务 {syncJob.data.job.status}{syncJob.data.job.error ? ' · ' + syncJob.data.job.error : ''}</span>}
             </div>
             <Notice error={profile.error ?? managers.error} loading={profile.isLoading} />
-            {view === 'profile' && <><dl className="pbcio-profile-grid">{fields.filter(field => !['基金名称', '来源'].includes(field.label)).map(field => <div key={field.label} className={field.label === '业绩比较基准' ? 'pbcio-profile-wide' : ''}><dt>{field.label}</dt><dd>{field.label === '登记市场（E场内/O场外）' ? ({ E: '场内登记（E）', O: '场外登记（O）' } as Record<string, string>)[String(field.value)] || displayValue(field.value) : displayValue(field.value)}</dd></div>)}</dl><p className="text-xs text-secondary">档案来源 {String(profile.data?.source || known?.source || '待发布')} · 现任经理按当前任期列示，正式业绩基准按基金披露保留。</p></>}
+            {view === 'profile' && <><dl className="pbcio-profile-grid">{fields.filter(field => !['基金名称', '来源'].includes(field.label)).map(field => <div key={field.label} className={field.label === '业绩比较基准' ? 'pbcio-profile-wide' : ''}><dt>{field.label}</dt><dd>{field.label === '登记市场（E场内/O场外）' ? ({ E: '场内登记（E）', O: '场外登记（O）' } as Record<string, string>)[String(field.value)] || displayValue(field.value) : displayValue(field.value)}</dd></div>)}</dl><p className="text-xs text-secondary">档案来源 {String(profile.data?.source || known?.source || '待发布')}{fineClass?.classification_provider ? ' · 分类来源 ' + String(fineClass.classification_provider) : ''}</p></>}
             {view === 'profile' && (sameCode.data?.items.filter(row => row.symbol !== symbol).length || 0) > 0 && <section className="space-y-2"><h3 className="text-sm font-medium">同码其他登记档案</h3><p className="text-xs text-secondary">按相同六位代码列作参考；通道或转型关系尚需原披露核实，各记录净值与费用保持独立。</p><Records rows={sameCode.data?.items.filter(row => row.symbol !== symbol) ?? []} columns={[['name', '名称'], ['symbol', '登记代码'], ['fund_market', '登记市场']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '' })} /></section>}
             {view === 'managers' && <>
               <h3 className="text-sm font-medium">现任经理与任期</h3>
-              <Records rows={currentManagers} columns={managerColumns} />
+              {!!managers.data?.summary.as_of && <p className="text-xs text-secondary">观察日 {String(managers.data.summary.as_of)}{managers.data.source ? ' · 来源 ' + managers.data.source : ''}</p>}
+              <Records rows={currentManagers} columns={managerColumns}
+                renderers={{ begin_date: row => row.appointment_start_status === 'unverified' ? '待核实' : displayValue(row.begin_date) }} />
               <ManagerProfiles rows={currentManagers} />
               <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">历任经理与任期（{historicalManagers.length} 条）</summary><Records rows={historicalManagers} columns={managerColumns} /><ManagerProfiles rows={historicalManagers} /></details>
+              {otherManagers.length > 0 && <details className="space-y-3 rounded-lg border border-border p-3">
+                <summary className="cursor-pointer text-sm font-medium">待核实或未生效的任期（{otherManagers.length} 条）</summary>
+                <Records rows={otherManagers} columns={[...managerColumns, ['appointment_state', '任期状态']]}
+                  renderers={{ appointment_state: row => row.appointment_state === 'upcoming' ? '未生效' : '待核实' }} />
+              </details>}
             </>}
             {view === 'nav' && <>
               <DateRange start={start} end={end} onChange={update} />

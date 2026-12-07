@@ -301,9 +301,9 @@ it('uses the annual financial period and original currency rather than a later s
 
 it('uses current manager tenure independently from the NAV history end date and retains fine classifications', async () => {
   vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: '000001.OF', dataset, summary: {}, generation: 1, rows: dataset === 'fund_managers' ? [
-    { name: '现任甲', begin_date: '2025-01-01' },
-    { name: '已离任乙', begin_date: '2020-01-01', end_date: '2023-01-01' },
-    { name: '未来丙', begin_date: '2099-01-01' },
+    { name: '现任甲', begin_date: '2025-01-01', appointment_state: 'current' },
+    { name: '已离任乙', begin_date: '2020-01-01', end_date: '2023-01-01', appointment_state: 'historical' },
+    { name: '未来丙', begin_date: '2099-01-01', appointment_state: 'upcoming' },
   ] : dataset === 'fund_classifications' ? [{ category: '债券型-中短债' }] : [] }))
   await mount(<Funds />, '/research/funds?symbol=000001.OF&end=2021-01-01')
   expect(host.textContent).toContain('现任基金经理 现任甲')
@@ -333,8 +333,9 @@ it('shows the selected yield tenor provenance rather than another maturity in th
 
 it('prioritizes current managers and keeps former tenures under a closed disclosure', async () => {
   vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: '000001.OF', dataset, summary: {}, generation: 1, rows: dataset === 'fund_managers' ? [
-    { name: '已离任乙', begin_date: '2020-01-01', end_date: '2023-01-01', resume: '旧简介' },
-    { name: '现任甲', begin_date: '2025-01-01', resume: '当前简介' },
+    { name: '已离任乙', begin_date: '2020-01-01', end_date: '2023-01-01', resume: '旧简介', appointment_state: 'historical' },
+    { name: '现任甲', begin_date: '2025-01-01', resume: '当前简介', appointment_state: 'current' },
+    { name: '待核实丙', begin_date: '2020-01-02', appointment_state: 'unverified' },
   ] : [] }))
   await mount(<Funds />, '/research/funds?symbol=000001.OF&view=managers')
   const history = host.querySelector('details')!
@@ -342,6 +343,9 @@ it('prioritizes current managers and keeps former tenures under a closed disclos
   expect(history.textContent).toContain('已离任乙')
   expect(history.textContent).not.toContain('现任甲')
   expect(host.querySelector('h3')?.textContent).toBe('现任经理与任期')
+  const uncertain = [...host.querySelectorAll('details')].find(node => node.textContent?.includes('待核实丙'))
+  expect(uncertain?.textContent).toContain('待核实或未生效的任期')
+  expect(host.textContent).toContain('现任基金经理 现任甲')
 })
 
 it('restores the parent AI context when a detailed query closes and keeps it through parent refreshes', async () => {

@@ -29,7 +29,7 @@ def research_data(args: dict, ctx) -> dict:
         str(args["dataset"]), str(args.get("symbol", "")), source=str(args.get("source", "")),
         start=str(args.get("start_date", "")), end=str(args.get("end_date", "")),
         limit=max(1, min(int(args.get("limit", 30)), 200)),
-        filters={key: args[key] for key in ("table", "period_end", "period_start", "currency", "accession", "form", "term_years") if key in args},
+        filters={key: args[key] for key in ("table", "period_end", "period_start", "currency", "accession", "form", "term_years", "manager_as_of") if key in args},
     )
 
 
@@ -228,6 +228,7 @@ def schemas() -> list[dict[str, Any]]:
             "research_data",
             "读取当前研究页面同一已发布数据。美股三表用financials/filings，基金细分类必须查fund_classifications，档案/经理/净值用fund_profiles/fund_managers/fund_nav；投资风格不能替代细分类。曲线用yield_curve并带term_years，金银汇率DXY油价用series，行情用daily。基金持仓fund_holdings按当前报告期带period_end，权重按不同分母分别解释。rows为限量明细；单标的summary反映完整筛选区间，含实际起止、当前值和变化，不把明细limit当历史缺失。返回原币、单位及来源。",
             {**common, "dataset": string, "source": string, "limit": {"type": "integer"},
+             "manager_as_of": {"type": "string", "description": "基金经理任期观察日 YYYY-MM-DD，缺省为今天，独立于净值区间"},
              **{key: string for key in ("table", "period_end", "period_start", "currency", "accession", "form")},
              "term_years": {"type": "number"}},
             ["dataset", "symbol"],

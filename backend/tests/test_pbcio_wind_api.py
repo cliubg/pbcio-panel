@@ -103,3 +103,46 @@ def test_wind_symbol_group_keeps_successful_rows_and_defers_remaining_calls_on_r
     assert result.metadata["partial"] is True
     assert result.metadata["failed_symbols"][0]["category"] == "rate_limit"
     assert result.metadata["deferred_symbols"] == ["000852.SH"]
+@pytest.mark.parametrize("symbol", ["510300.SH", "159915.SZ", "000001.OF"])
+def test_wind_fund_profile_accepts_registered_market_code_and_keeps_classification_separate(monkeypatch, symbol):
+    from app.data_providers.pbcio.wind import WindProvider
+
+    names = ["Wind代码", "证券简称", "投资类型_二级分类", "基金管理人", "现任基金经理姓名", "现任基金经理任职日期"]
+
+    def call(_self, server, tool, params):
+        assert server == "fund_data" and tool == "get_fund_info" and symbol in params["question"]
+        return [{"columns": [{"name": label} for label in names],
+                 "rows": [[symbol, "合成基金", "偏债混合型", "测试机构", "经理甲", "2024-01-01"]]}]
+
+    monkeypatch.setattr(WindProvider, "_call", call)
+    provider = WindProvider()
+    profile, = provider.fetch("fund_profiles", {"symbol": symbol, "date": "2026-01-11"}).rows
+    assert profile["symbol"] == symbol and profile["category"] == "偏债混合型"
+    assert "invest_type" not in profile
+    tenure, = provider.fetch("fund_managers", {"symbol": symbol, "date": "2026-01-11"}).rows
+    assert (tenure["symbol"], tenure["temporal_status"], tenure["date_role"]) == (symbol, "current", "profile_as_of")
+
+
+def test_wind_reported_current_names_do_not_inherit_an_unpaired_start_date(tmp_path, monkeypatch):
+    from app.custom.pbcio.service import ResearchService
+
+    symbol = "180101.SZ"
+    names = ["Wind代码", "2026年1月11日现任基金经理姓名", "2026年1月11日现任基金经理任职日期"]
+    monkeypatch.setattr(wind.WindProvider, "_call", lambda *_: [{
+        "columns": [{"name": label} for label in names],
+        "rows": [[symbol, "经理甲、经理乙、经理丙", "2024-01-01"]],
+    }])
+    provider = wind.WindProvider()
+    result = provider.fetch("fund_managers", {"symbol": symbol, "date": "2026-01-11"})
+    assert len(result.rows) == 3 and all(row["begin_date"] is None for row in result.rows)
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "example", [{"symbol": symbol, "name": "合成REIT", "market": "CN", "asset_type": "fund"}])
+    service.store.publish("fund_managers", "wind", result.rows)
+    service.fund_managers.refresh()
+    item, = service.catalog(asset_type="fund")["items"]
+    detail = service.observations("fund_managers", symbol, filters={"manager_as_of": "2026-01-11"})
+    assert set(detail["summary"]["current_managers"]) == {"经理甲", "经理乙", "经理丙"}
+    assert item["manager"] == "、".join(detail["summary"]["current_managers"])
+    assert detail["summary"]["current_appointments_without_verified_start"] == 3
+    with pytest.raises(SourceError, match="观察日"):
+        provider.fetch("fund_managers", {"symbol": symbol, "date": "2026-01-12"})
