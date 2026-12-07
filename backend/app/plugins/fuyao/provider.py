@@ -39,10 +39,10 @@ from pathlib import Path
 
 import polars as pl
 import pyarrow.parquet as pq
+from pbcio_host_core.frame import filter_halt_days
 
 from app.data_providers.base import ProviderRequestError
 from app.data_providers.normalizer import DAILY_COLS, normalize_daily
-from app.indicators.pipeline import filter_halt_days
 from app.market_time import cn_today
 from app.plugins.fuyao import client as fuyao_client
 from app.plugins.fuyao.client import (

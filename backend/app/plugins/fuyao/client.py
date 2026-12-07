@@ -16,7 +16,7 @@ from pathlib import Path
 import httpx
 
 # Keep the module imports used by existing TSP plugins and their callers.
-from tivelo_data.legacy.fuyao_history import (  # noqa: F401
+from pbcio_host_core.fuyao_history import (  # noqa: F401
     BASE_URL,
     HISTORICAL_BATCH_LIMIT,
     FuyaoError,

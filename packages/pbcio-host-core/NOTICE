@@ -6,6 +6,12 @@ tree 9975dc6a72a614937ca68e3245e8a77385cda067. The original LICENSE is included.
 Origin by module:
 - provider_base.py: backend/app/data_providers/base.py
 - normalizer.py: backend/app/data_providers/normalizer.py
+- fuyao_history.py: authentication, HTTP envelopes and raw history from
+  backend/app/plugins/fuyao/client.py (blob c928bbe12f167b70c97d53fa4bd2ffe20fbc0945),
+  with explicit response validation, exact numbers and retry information
+- tdx_runtime.py: native library setup and error parsing from
+  backend/app/plugins/tdxquant/client.py (blob 798480de8b378503c05238440b252c1f118e23d9),
+  with private credential files, rate limits and minute timestamps
 - pacing.py: RequestPacer from backend/app/data_providers/minute_stream.py
 - frame.py: halt rules from backend/app/indicators/pipeline.py
 - position_sizing.py: backend/app/backtest/position_sizing.py

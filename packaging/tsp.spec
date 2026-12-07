@@ -217,10 +217,13 @@ hiddenimports += collect_submodules("tivelo_backtest")
 hiddenimports += collect_submodules("tivelo_extensions")
 # Built-in supplier plans use the same source-byte identity in editable, wheel and frozen installs.
 datas += collect_data_files("tivelo_data", include_py_files=True, includes=[
-    "fuyao_daily.py", "tdx_daily.py", "_source_process.py",
+    "fuyao_daily.py", "fuyao_factors.py", "_http_request.py",
+    "tdx_daily.py", "tdx_connection.py", "tdx_factors.py", "_source_process.py",
     "adapters/stock_history.py", "adapters/cn_daily.py", "adapters/cn_observation.py", "adapters/v1.py",
+    "adapters/cn_ex_rights.py", "adapters/cn_factor_observation.py", "adapters/cn_factors.py",
     "legacy/fuyao_history.py", "legacy/tdx_runtime.py", "legacy/frame.py", "legacy/pacing.py",
 ])
+datas += collect_data_files("pbcio_host_core", include_py_files=True, includes=["fuyao_history.py", "tdx_runtime.py"])
 datas += collect_data_files("tivelo_market_cn", includes=["calendar_presets/*.json", "quantity_presets/*.json", "fee_presets/*.json", "price_presets/*.json"])
 datas += collect_data_files("tzdata")
 

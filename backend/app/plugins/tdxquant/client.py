@@ -19,7 +19,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 # Keep the module imports used by the TSP probe, plugins and their callers.
-from tivelo_data.legacy.tdx_runtime import (  # noqa: F401
+from pbcio_host_core.tdx_runtime import (  # noqa: F401
     LIB_DLL_NAME,
     LIB_ENV,
     TdxQuantAuthError,
