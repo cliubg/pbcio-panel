@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api, type ManagedDataSourceItem } from '@/lib/api'
 import type { ResearchJob } from '@/lib/pbcioTypes'
 import { QK } from '@/lib/queryKeys'
+import { getResearchContext } from '@/lib/researchContext'
 import { NativeResearchSourceDetail, SourceDetail } from './SourceDetail'
 
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
@@ -14,6 +15,29 @@ vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => null 
 vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssistant: vi.fn(), sendMessage: vi.fn(), useAssistantStore: () => ({ sending: false }) }))
 
 afterEach(() => vi.restoreAllMocks())
+
+it('gives the assistant the scoped receipt from the original TongdaXin source card', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const plugin = { name: 'tdxquant', display_name: '通达信', datasets: ['depth5'], runtime: 'python',
+    available: true, status: 'ok', description: '', install_hint: '', api_key_masked: 'TDX-fixture-••••' }
+  const nativeProbe = { dataset: 'depth5', status: 'received' as const,
+    rows: 1, testedAt: '2026-12-07T03:56:00Z' }
+  const client = new QueryClient()
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/settings?tab=data-sources&source=tdxquant']}>
+      <QueryClientProvider client={client}><NativeResearchSourceDetail plugin={plugin} nativeProbe={nativeProbe} refresh={vi.fn()} /></QueryClientProvider>
+    </MemoryRouter>))
+    expect(getResearchContext()).toMatchObject({ route: '/settings', dataset: 'sources',
+      filters: { source: 'tdxquant', test_dataset: 'depth5', test_status: 'received', test_sample_rows: 1,
+        tested_at: '2026-12-07T03:56:00Z' } })
+    expect(JSON.stringify(getResearchContext())).not.toContain('TDX-fixture')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
 
 it('uses the original Fuyao card for derivatives research and requires a contract code', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })

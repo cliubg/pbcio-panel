@@ -6,6 +6,23 @@ from app.custom.pbcio import assistant_tools
 from app.custom.pbcio.service import ResearchService
 
 
+def test_assistant_source_status_exposes_readiness_without_credential_fields(tmp_path, monkeypatch):
+    from app.data_providers import custom
+
+    monkeypatch.setattr(custom, 'list_plugins', lambda: [{
+        'name': 'tdxquant', 'display_name': '通达信', 'origin': 'builtin', 'datasets': ['depth5'],
+        'available': True, 'can_test': True, 'api_key_masked': 'local-fixture-key',
+        'status': 'possible native file details',
+    }])
+    service = ResearchService(tmp_path)
+    monkeypatch.setattr(assistant_tools, '_service', lambda _ctx: service)
+    status = assistant_tools.research_status({}, None)
+    assert status['native_sources'] == [{
+        'name': 'tdxquant', 'display_name': '通达信', 'datasets': ['depth5'],
+        'available': True, 'can_test': True,
+    }]
+
+
 def test_futures_basis_requires_its_reference_index_and_publishes_the_matching_input(tmp_path):
     service = ResearchService(tmp_path)
     contract = 'IF2512.CFX'

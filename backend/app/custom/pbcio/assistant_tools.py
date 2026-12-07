@@ -55,6 +55,8 @@ def research_analysis(args: dict, ctx) -> dict:
 
 
 def research_status(args: dict, ctx) -> dict:
+    from app.data_providers import custom
+
     service = _service(ctx)
     configuration = service.sources()
     return {
@@ -62,6 +64,10 @@ def research_status(args: dict, ctx) -> dict:
         "price_reminders": service.reminders(),
         "jobs": service.jobs.list(max(1, min(int(args.get("limit", 10)), 30))),
         "sources": configuration["sources"], "routes": configuration["routes"],
+        "native_sources": [
+            {key: plugin.get(key) for key in ("name", "display_name", "datasets", "available", "can_test")}
+            for plugin in custom.list_plugins() if plugin.get("origin") == "builtin"
+        ],
         "schedules": configuration["schedules"],
         "route_events": read_json(service.store.root / "route_events.json", [])[-20:],
         "selected_job": service.jobs.get(str(args["job_id"])) if args.get("job_id") else None,
@@ -239,7 +245,7 @@ def schemas() -> list[dict[str, Any]]:
         ),
         (
             "research_status",
-            "查询PBCIO数据源、历史覆盖和更新任务状态。使用date_role解释日期。目录record_last_date为档案字段（期货合约为上市日），用updated_at核对目录更新时间。行情时点使用对应行情数据最后观察日。返回脱敏配置。",
+            "查询PBCIO数据源、历史覆盖和更新任务状态。原生来源返回设置页的注册状态，单次试拉以页面的结果和试拉时点为准。使用date_role解释日期。目录record_last_date为档案字段（期货合约为上市日），用updated_at核对目录更新时间。行情时点使用对应行情数据最后观察日。返回脱敏配置。",
             {"limit": {"type": "integer"}, "job_id": string}, [],
         ),
         (

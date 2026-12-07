@@ -6,6 +6,13 @@ import type { NavItem } from '@/lib/listNav'
 
 export const FRONTEND_EXTENSION_API_VERSION = 1 as const
 
+export interface NativeDataSourceProbe {
+  dataset: string
+  status: 'received' | 'empty' | 'failed'
+  rows: number
+  testedAt: string
+}
+
 export interface FrontendSlotContextMap {
   'settings.data-sources.toolbar': {
     refresh: () => void
@@ -14,6 +21,7 @@ export interface FrontendSlotContextMap {
   'settings.data-sources.detail-actions': {
     plugin: PluginDataSourceItem
     refresh: () => void
+    nativeProbe?: NativeDataSourceProbe
   }
   'settings.data-sources.detail': {
     source: ManagedDataSourceItem

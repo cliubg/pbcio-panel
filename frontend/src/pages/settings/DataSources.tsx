@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ExtensionSlot } from '@/extensions/ExtensionSlot'
+import type { NativeDataSourceProbe } from '@/extensions/types'
 import { ExtDataPullPanel } from '@/components/ext-data/ExtDataPullPanel'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -1078,11 +1079,20 @@ function NativeSourcePulls({ plugin, refresh }: { plugin: PluginDataSourceItem; 
   </section>
 }
 
-function NativeSourceTest({ plugin, matrixCaps }: { plugin: PluginDataSourceItem; matrixCaps: CapabilityRoute[] }) {
+function NativeSourceTest({ plugin, matrixCaps, onProbe }: {
+  plugin: PluginDataSourceItem
+  matrixCaps: CapabilityRoute[]
+  onProbe: (probe: NativeDataSourceProbe | undefined) => void
+}) {
   const [dataset, setDataset] = useState(plugin.datasets.includes('minute') ? 'minute' : plugin.datasets[0])
   const [codes, setCodes] = useState('000001.SZ')
   const test = useMutation({
     mutationFn: (sample: { dataset: string; symbols: string[] }) => api.testDataSource(plugin.name, sample.dataset, sample.symbols),
+    onSuccess: (result, sample) => {
+      const rows = plugin.name === 'fuyao' && sample.dataset === 'realtime' ? result.preview?.length ?? 0 : result.rows
+      onProbe({ dataset: sample.dataset, rows, status: result.error ? 'failed' : rows > 0 ? 'received' : 'empty', testedAt: new Date().toISOString() })
+    },
+    onError: (_error, sample) => onProbe({ dataset: sample.dataset, rows: 0, status: 'failed', testedAt: new Date().toISOString() }),
   })
   const marketSnapshot = plugin.name === 'fuyao' && dataset === 'realtime'
   const maxSymbols = dataset === 'depth5' ? 5 : 1
@@ -1102,7 +1112,7 @@ function NativeSourceTest({ plugin, matrixCaps }: { plugin: PluginDataSourceItem
       }}>
         <label className="min-w-[9rem] flex-1 space-y-1">
           <span className="block text-xs font-medium text-foreground">数据类型</span>
-          <select aria-label="试拉数据类型" className={inputCls} value={dataset} disabled={test.isPending} onChange={event => setDataset(event.target.value)}>
+          <select aria-label="试拉数据类型" className={inputCls} value={dataset} disabled={test.isPending} onChange={event => { setDataset(event.target.value); onProbe(undefined) }}>
             {plugin.datasets.map(key => <option value={key} key={key}>
               {matrixCaps.find(cap => cap.id === key)?.label || CAP_LABELS[key]?.name || DATASET_LABEL[key] || key}
             </option>)}
@@ -1137,6 +1147,7 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
   servingSet: Set<string>
 }) {
   const declared = new Set(plugin.datasets)
+  const [nativeProbe, setNativeProbe] = useState<NativeDataSourceProbe>()
   return (
     <section className="rounded-card border border-border bg-surface p-6">
       {/* 介绍 */}
@@ -1168,8 +1179,8 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
       </div>
 
       {plugin.origin !== 'external' && plugin.available && plugin.can_test && plugin.datasets.length > 0 &&
-        <NativeSourceTest plugin={plugin} matrixCaps={matrixCaps} />}
-      <ExtensionSlot name="settings.data-sources.detail-actions" context={{ plugin, refresh }} />
+        <NativeSourceTest plugin={plugin} matrixCaps={matrixCaps} onProbe={setNativeProbe} />}
+      <ExtensionSlot name="settings.data-sources.detail-actions" context={{ plugin, refresh, nativeProbe }} />
       <NativeSourcePulls plugin={plugin} refresh={refresh} />
 
       {/* 主体: 操作 + Key 配置 (左) | 能力适配表 (右), 布局对齐 TickFlow 详情 */}
