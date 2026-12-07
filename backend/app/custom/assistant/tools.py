@@ -1661,8 +1661,13 @@ def build_tool_schemas() -> list[dict[str, Any]]:
     engine_research = _schema(
         GET_ENGINE_RESEARCH,
         "读取引擎研究、快照回测当前选中的任务或触发计划。返回该任务已发布的快照版本、"
-        "原始日 K 与复权因子覆盖、来源、实际日期和可否前复权回测。当前选择由页面提供，无需填写参数。",
-        {}, [],
+        "原始日 K 与复权因子覆盖、来源、实际日期和可否回测。查询价格时，指定当前快照中的证券和日期，"
+        "按页面所选复权方式返回区间内最近 20 个日K观察日，包含原始收盘价、来源和基准日。",
+        {
+            "symbol": {"type": "string", "description": "快照内证券代码，例如 600000.SH"},
+            "start": {"type": "string", "description": "日K起始日期 YYYY-MM-DD"},
+            "end": {"type": "string", "description": "日K结束日期 YYYY-MM-DD"},
+        }, [],
     )
     return [*tool_catalog.build_tool_schemas(), *_local_tool_schemas(), *schemas(), engine_research]
 
@@ -1740,7 +1745,7 @@ def summarize_tool_result(name: str, payload: dict[str, Any]) -> str:
         return "完成"
     if name == GET_ENGINE_RESEARCH:
         if result.get("snapshot_id"):
-            return "已核对快照和覆盖" if result.get("backtest") else "快照已发布，前复权回测条件未齐"
+            return "已核对快照和覆盖" if result.get("backtest") else "快照已发布，日线回测条件未齐"
         if result.get("message"):
             return str(result["message"])
         return "已读取研究任务状态"

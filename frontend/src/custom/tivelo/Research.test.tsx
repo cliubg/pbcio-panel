@@ -614,7 +614,7 @@ test.each([true, false])('archive recovery handles daily replay eligibility %s',
   expect(host.textContent).not.toContain('正在校验并读取快照')
   if (replayable) {
     expect(getSnapshot).toHaveBeenCalledWith('a', 'prices')
-    expect(host.querySelector('a[href="/backtest?snapshotJob=a&snapshotNode=prices"]')?.textContent)
+    expect(host.querySelector('a[href="/backtest?snapshotJob=a&snapshotNode=prices&snapshotVersion=pinned"]')?.textContent)
       .toContain('用此快照回测')
   } else {
     expect(getSnapshot).not.toHaveBeenCalled()

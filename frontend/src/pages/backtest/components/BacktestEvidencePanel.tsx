@@ -69,6 +69,7 @@ export function BacktestEvidencePanel({ evidence }: { evidence?: BacktestEvidenc
             ))}
           </dl>
           <p>程序版本 {evidence.runtime.application} · 记录时间 {new Date(evidence.created_at).toLocaleString('zh-CN')}</p>
+          {evidence.runtime.snapshot_price_anchor_date && <p>复权基准日 {evidence.runtime.snapshot_price_anchor_date}</p>}
           {evidence.execution_timing && (
             <p>信号与成交时间：{evidence.execution_timing.status === 'passed' ? `已核对 ${evidence.execution_timing.compared_values} 项` : evidence.execution_timing.status === 'failed' ? '存在异常' : '暂无可核对的已完成交易记录'}</p>
           )}

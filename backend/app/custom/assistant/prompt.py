@@ -129,7 +129,10 @@ def build_system_prompt(context: dict | None) -> str:
                 "本地日期分区覆盖只描述已归档的分区。按采集时点重建的快照仍缺历史可知时间证据。"
             )
             if selection.get("view") == "snapshot":
-                lines.append("- 当前是固定快照。需要执行回测时按此快照核对数据和区间，保留原有确认流程。")
+                lines.append(
+                    "- 当前是固定快照。回测默认用页面所选的复权方式，用户明确指定时可按要求切换。"
+                    "前复权以快照结束日为锚，后复权以快照起始日为锚。提交前核对数据、区间和复权方式。"
+                )
     context_block = "\n".join(lines) if lines else "- 用户未提供页面上下文。"
     today = cn_today()
     weekday = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")[today.weekday()]

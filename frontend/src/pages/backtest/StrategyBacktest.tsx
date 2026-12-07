@@ -17,7 +17,7 @@ import {
   REGIME_STATE_LABELS,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { PRO_DYNAMIC_PRICE_PROVIDER, type DailySnapshotRef, type DailySnapshotScope } from '@/lib/engineJobTypes'
+import { PRO_DYNAMIC_PRICE_PROVIDER, type DailySnapshotRef, type DailySnapshotScope, type SnapshotPriceBasis } from '@/lib/engineJobTypes'
 import { selectableStrategies, strategyChoiceGroups, strategyOptionLabel } from '@/lib/strategyLibrary'
 import { setUiPref } from '@/lib/uiPrefs'
 import { groupParams, visibleParams } from '@/lib/strategyParams'
@@ -982,7 +982,11 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
   /** 候选方案「载入复测」: 回填保存的回测配置 (消费后由父组件清空) */
   loadCandidate?: ResearchCandidate | null
   onLoadConsumed?: () => void
-  snapshotInput?: DailySnapshotScope & { ref: DailySnapshotRef }
+  snapshotInput?: DailySnapshotScope & {
+    ref: DailySnapshotRef
+    priceBasis: SnapshotPriceBasis
+    onPriceBasisChange: (basis: SnapshotPriceBasis) => void
+  }
 }) {
   const queryClient = useQueryClient()
   const signalNames = useSignalNames()
@@ -992,7 +996,8 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
   const [libraryGroup, setLibraryGroup] = useState('all')
   const [symbols, setSymbols] = useState(snapshotInput?.symbols.join(',') ?? saved?.symbols ?? '')
   const [assetType, setAssetType] = useState<'stock' | 'etf'>(snapshotInput ? 'stock' : saved?.assetType ?? 'stock')
-  const [priceBasis, setPriceBasis] = useState<BacktestPriceBasis>(snapshotInput ? 'qfq' : readPriceBasis(saved?.priceBasis))
+  const [workspacePriceBasis, setWorkspacePriceBasis] = useState<BacktestPriceBasis>(readPriceBasis(saved?.priceBasis))
+  const priceBasis = snapshotInput?.priceBasis ?? workspacePriceBasis
   const dynamicMode = priceBasis === 'dynamic'
   const enginePriceViews = useQuery({
     queryKey: QK.enginePriceViews,
@@ -1075,7 +1080,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
     const cfg = (loadCandidate.config ?? {}) as Record<string, any>
     if (cfg.strategy_id) setSelectedStrategy(String(cfg.strategy_id))
     if (cfg.asset_type === 'stock' || cfg.asset_type === 'etf') setAssetType(cfg.asset_type)
-    setPriceBasis(readPriceBasis(cfg.price_basis))
+    setWorkspacePriceBasis(readPriceBasis(cfg.price_basis))
     if ('symbols' in cfg) {
       setSymbols(Array.isArray(cfg.symbols) ? cfg.symbols.join(',') : String(cfg.symbols ?? ''))
     }
@@ -1821,21 +1826,28 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
     e.currentTarget.releasePointerCapture(e.pointerId)
   }
 
-  const priceSelector = snapshotInput ? null : (
+  const priceSelector = (
     <div className="space-y-1.5">
       <label className="block">
         <span className="mb-1.5 block text-xs font-medium text-secondary">复权方式</span>
         <select
           value={priceBasis}
-          onChange={event => setPriceBasis(readPriceBasis(event.target.value))}
+          onChange={event => {
+            const basis = readPriceBasis(event.target.value)
+            if (!snapshotInput) setWorkspacePriceBasis(basis)
+            else if (basis !== 'dynamic') snapshotInput.onPriceBasisChange(basis)
+          }}
           className={INPUT_CLS}
-          aria-describedby={dynamicMode ? 'strategy-dynamic-price-help' : undefined}
+          aria-describedby={snapshotInput ? 'snapshot-price-help' : dynamicMode ? 'strategy-dynamic-price-help' : undefined}
         >
           <option value="qfq">前复权</option>
           <option value="hfq">后复权</option>
-          {(dynamicAvailable || dynamicMode) && <option value="dynamic">动态复权</option>}
+          {!snapshotInput && (dynamicAvailable || dynamicMode) && <option value="dynamic">动态复权</option>}
         </select>
       </label>
+      {snapshotInput && <p id="snapshot-price-help" className="text-xs leading-5 text-secondary">
+        基准日为快照{priceBasis === 'hfq' ? '起始日 ' + snapshotInput.start : '结束日 ' + snapshotInput.end}。
+      </p>}
       {dynamicMode && <p id="strategy-dynamic-price-help" className="text-xs leading-5 text-secondary">
         按除权日计算策略信号，按原始日 K 撮合。行情与除权因子自动读取。
       </p>}
@@ -1859,7 +1871,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
           <section aria-label="数据快照" className="border-b border-border pb-3">
             <h2 className="text-sm font-semibold">固定日K与复权因子</h2>
             <p className="mt-1 text-xs tabular-nums text-secondary">{snapshotInput.start} 至 {snapshotInput.end}</p>
-            <p className="mt-1 text-xs text-secondary">{snapshotInput.symbols.length} 只股票 · 前复权</p>
+            <p className="mt-1 text-xs text-secondary">{snapshotInput.symbols.length} 只股票</p>
             <details className="mt-1.5 text-xs text-secondary">
               <summary className="cursor-pointer">查看标的</summary>
               <p className="mt-1 break-words font-mono">{snapshotInput.symbols.join('、')}</p>
@@ -3565,7 +3577,9 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
       <TradeKlineModal
         trade={selectedTrade}
         priceBasis={resultPriceBasis}
-        isSnapshotRun={!!snapshotInput}
+        snapshot={snapshotInput ? {
+          ref: snapshotInput.ref, priceBasis: resultPriceBasis === 'hfq' ? 'hfq' : 'qfq',
+        } : undefined}
         assetType={result?.config.asset_type === 'etf' ? 'etf' : result?.config.asset_type === 'stock' ? 'stock' : undefined}
         navItems={tradeNavItems}
         currentKey={activeTradeKey}

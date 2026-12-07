@@ -8,7 +8,7 @@ import type { NavLayout } from './navLayout'
 import type { StockInfoBarLayout } from './stock-info-fields'
 import type { ChartIndicatorDefinition, ChartIndicatorLibrary, IndicatorEvaluation, IndicatorEvaluationRequest, IndicatorImportPreview, IndicatorLibraryResponse, IndicatorPackage } from './custom-chart-indicators'
 import type { EngineCalendarPreset, EngineInputCatalog, EngineJobPlan, EngineJobPreview, EngineJobRecord, EngineJobRequest, EngineResearchReport, EngineScheduleCalendar, EngineScheduleDelivery, EngineScheduleRecord, EngineScheduleRequest, EngineSnapshotSummary, LocalDailySnapshotPlan, LocalDailySnapshotRequest } from './engineJobTypes'
-import type { EnginePriceChoice, EnginePriceVariant } from './engineJobTypes'
+import type { DailySnapshotRef, EnginePriceChoice, EnginePriceVariant, SnapshotPriceBasis } from './engineJobTypes'
 export type { EngineJobPlan, EngineJobRecord, EngineJobRequest, EngineResearchReport } from './engineJobTypes'
 
 const BASE = ''
@@ -342,6 +342,15 @@ export interface KlineDailyResponse {
   rows: KlineRow[]
   source?: string
   quote_freshness?: QuoteFreshness | null
+}
+
+export interface SnapshotDailyBars extends KlineDailyResponse {
+  snapshot_id: string
+  price_basis: SnapshotPriceBasis
+  anchor_date: string
+  start: string
+  end: string
+  row_count: number
 }
 
 export interface KlineDailyLatestResponse {
@@ -1992,7 +2001,14 @@ export interface BacktestEvidence {
   schema_version: number
   run_id: string
   created_at: string
-  runtime: { application: string; python: string; polars: string; numpy: string; code_sha256: string }
+  runtime: {
+    application: string
+    python: string
+    polars: string
+    numpy: string
+    code_sha256: string
+    snapshot_price_anchor_date?: string
+  }
   config: Record<string, unknown>
   config_sha256: string
   strategy: { id: string; backend: string; sha256: string; changed_during_run: boolean }
@@ -3016,6 +3032,13 @@ export const api = {
     `/api/engine-jobs/${encodeURIComponent(id)}/snapshots/${encodeURIComponent(nodeId)}`,
     { quiet: true },
   ),
+  engineJobSnapshotBars: (ref: DailySnapshotRef, symbol: string, range: { start: string; end: string }, basis: SnapshotPriceBasis) =>
+    request<SnapshotDailyBars>(
+      `/api/engine-jobs/${encodeURIComponent(ref.job_id)}/snapshots/${encodeURIComponent(ref.node_id)}/daily-bars?${
+        new URLSearchParams({ snapshot_id: ref.snapshot_id, symbol, ...range, price_basis: basis })
+      }`,
+      { quiet: true },
+    ),
 
   // ===== Auth (访问认证) =====
   authStatus: () =>

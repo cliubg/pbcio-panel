@@ -5,6 +5,8 @@
  * - SSE invalidation 基于 SSE_INVALIDATE_PREFIXES 列表，新增 key 无需改 useQuoteStream。
  */
 
+import type { DailySnapshotRef, SnapshotPriceBasis } from './engineJobTypes'
+
 // ===== Query Key 工厂 =====
 
 /** 日K修正后的直接消费查询; SSE 与数据页共用, 不扩散到分钟和财务数据。 */
@@ -52,6 +54,8 @@ export const QK = {
   engineJobPlan: (id: string) => ['engine-jobs', 'plan', id] as const,
   engineJobReport: (id: string, nodeId: string) => ['engine-jobs', 'report', id, nodeId] as const,
   engineJobSnapshot: (id: string, nodeId: string) => ['engine-jobs', 'snapshot', id, nodeId] as const,
+  engineJobSnapshotBars: (ref: DailySnapshotRef, symbol: string, range: { start: string; end: string }, basis: SnapshotPriceBasis) =>
+    ['engine-jobs', 'snapshot-bars', ref.job_id, ref.node_id, ref.snapshot_id, symbol, range.start, range.end, basis] as const,
   engineSchedules: (limit = 50) => ['engine-jobs', 'schedules', limit] as const,
   engineSchedule: (id: string) => ['engine-jobs', 'schedule', id] as const,
   engineScheduleCalendar: (id: string) => ['engine-jobs', 'schedule-calendar', id] as const,

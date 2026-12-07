@@ -1,3 +1,5 @@
+import type { SnapshotPriceBasis } from '@/lib/engineJobTypes'
+
 /**
  * AI 助手自包含 HTTP 客户端 — NDJSON 流式解析 + 状态/快捷指令查询。
  *
@@ -47,11 +49,12 @@ export interface EngineResearchSelection {
   node_id?: string
   snapshot_id?: string
   schedule_id?: string
+  price_basis?: SnapshotPriceBasis
 }
 
 export type AssistantReference =
   | { kind: 'engine_job'; job_id: string; node_id: string }
-  | { kind: 'snapshot_backtest'; job_id: string; node_id: string; snapshot_id: string }
+  | { kind: 'snapshot_backtest'; job_id: string; node_id: string; snapshot_id: string; price_basis?: SnapshotPriceBasis }
   | { kind: 'backtest_evidence'; run_id: string }
 
 export type AssistantEvent =

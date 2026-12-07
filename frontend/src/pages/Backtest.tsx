@@ -7,6 +7,7 @@ import { RobustnessValidation } from './backtest/RobustnessValidation'
 import { StrategyBacktest } from './backtest/StrategyBacktest'
 import { useQuery } from '@tanstack/react-query'
 import { api, type ResearchCandidate } from '@/lib/api'
+import type { SnapshotPriceBasis } from '@/lib/engineJobTypes'
 import { isEngineDigest, useEngineResearchContext } from '@/lib/engineResearchContext'
 import { QK } from '@/lib/queryKeys'
 
@@ -26,6 +27,14 @@ const MODES: Record<Tab, { title: string; subtitle: string; icon: typeof FlaskCo
 }
 
 function SnapshotBacktest({ jobId, nodeId, version }: { jobId: string; nodeId: string; version: string | null }) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const priceBasis: SnapshotPriceBasis = searchParams.get('snapshotBasis') === 'hfq' ? 'hfq' : 'qfq'
+  const changePriceBasis = (nextBasis: SnapshotPriceBasis) => {
+    const next = new URLSearchParams(searchParams)
+    if (nextBasis === 'hfq') next.set('snapshotBasis', nextBasis)
+    else next.delete('snapshotBasis')
+    setSearchParams(next, { replace: true })
+  }
   const snapshot = useQuery({
     queryKey: QK.engineJobSnapshot(jobId, nodeId),
     queryFn: () => api.engineJobSnapshot(jobId, nodeId),
@@ -40,6 +49,7 @@ function SnapshotBacktest({ jobId, nodeId, version }: { jobId: string; nodeId: s
     job_id: malformedVersion ? undefined : jobId,
     node_id: malformedVersion ? undefined : nodeId,
     snapshot_id: version ?? data?.snapshot_id,
+    price_basis: priceBasis,
   }, wrongVersion || snapshot.error ? undefined : data)
   const jobLink = `/research/engines?${new URLSearchParams({ job: jobId, node: nodeId })}`
   return (
@@ -63,6 +73,8 @@ function SnapshotBacktest({ jobId, nodeId, version }: { jobId: string; nodeId: s
           <StrategyBacktest key={data.snapshot_id} snapshotInput={{
             ...data.backtest,
             ref: { job_id: jobId, node_id: nodeId, snapshot_id: data.snapshot_id },
+            priceBasis,
+            onPriceBasisChange: changePriceBasis,
           }} />
         )}
       </main>

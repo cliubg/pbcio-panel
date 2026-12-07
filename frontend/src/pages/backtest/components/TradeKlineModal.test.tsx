@@ -2,19 +2,26 @@
 import { act, useState, type ComponentProps } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { StrategyBacktestTrade } from '@/lib/api'
+import { api, type StrategyBacktestTrade } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { getResearchContext } from '@/lib/researchContext'
 import type { TradeNavItem } from '../tradeNav'
 import { TradeKlineModal } from './TradeKlineModal'
 
 let panel: Record<string, any>
+let archiveChart: Record<string, any>
 vi.mock('@/components/StockPanel', () => ({ StockPanel: (props: Record<string, any>) => {
   panel = props
   return <div>
     <button onClick={() => props.onSelectDate('2026-10-12')}>选择历史日K</button>
     {props.showIntraday && <button onClick={() => props.onIntradayClose?.()}>收起分时图</button>}
   </div>
+} }))
+vi.mock('@/components/StockDailyKChart', () => ({ StockDailyKChart: (props: Record<string, any>) => {
+  archiveChart = props
+  return <div>归档日K图</div>
 } }))
 vi.mock('framer-motion', () => ({
   AnimatePresence: ({ children }: any) => children,
@@ -35,9 +42,11 @@ beforeEach(() => {
   close = vi.fn()
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
 })
-afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove() })
+afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove(); vi.restoreAllMocks() })
 const render = (props: Partial<ComponentProps<typeof TradeKlineModal>> = {}) => act(async () => {
-  root.render(<QueryClientProvider client={client}><TradeKlineModal trade={first} onClose={close} {...props} /></QueryClientProvider>)
+  root.render(<MemoryRouter><QueryClientProvider client={client}>
+    <TradeKlineModal trade={first} onClose={close} {...props} />
+  </QueryClientProvider></MemoryRouter>)
 })
 async function click(label: string) {
   const button = [...host.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === label)
@@ -73,6 +82,33 @@ it('aligns exchange fills from an HFQ result to the QFQ replay axes', async () =
   await render({ priceBasis: 'hfq' })
   expect(panel.priceLines.map((line: any) => line.value)).toEqual([4.94, 10.23])
   expect(panel.markers[0].label).toContain('9.88')
+})
+
+it('replays a pinned trade from its archived candles and projects fills on that same price axis', async () => {
+  const ref = { job_id: 'a'.repeat(64), node_id: 'prices', snapshot_id: 'b'.repeat(64) }
+  const frozen = vi.spyOn(api, 'engineJobSnapshotBars').mockResolvedValue({
+    snapshot_id: ref.snapshot_id, price_basis: 'hfq', anchor_date: '2026-09-01',
+    symbol: first.symbol, source: 'local_archive', start: first.entry_date, end: first.exit_date, row_count: 2,
+    rows: [
+      { date: first.entry_date, open: 10, high: 10, low: 10, close: 10, raw_close: 10 },
+      { date: first.exit_date, open: 20, high: 20, low: 20, close: 20, raw_close: 10 },
+    ],
+  })
+  const live = vi.spyOn(api, 'klineDaily').mockResolvedValue({ symbol: first.symbol, rows: [] })
+  await render({ priceBasis: 'hfq', snapshot: { ref, priceBasis: 'hfq' } })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+  expect(frozen).toHaveBeenCalledWith(ref, first.symbol, { start: '2026-07-18', end: '2026-11-18' }, 'hfq')
+  expect(live).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('归档日K图')
+  expect(archiveChart.dailyQuery.data.snapshot_id).toBe(ref.snapshot_id)
+  expect(archiveChart.priceLines[1].value).toBeCloseTo(20.46)
+  expect(archiveChart.priceLines[1].label).toBe('卖出价（复权） 20.46')
+  expect(host.textContent).toContain('成交原价（买 / 卖）')
+  expect(host.querySelector('[aria-label="查看卖出日"]')).toBeNull()
+  expect(getResearchContext()).toMatchObject({
+    symbol: first.symbol, start_date: first.entry_date, end_date: first.exit_date,
+    engine_research: { view: 'snapshot', ...ref, price_basis: 'hfq' },
+  })
 })
 
 it('preserves ETF three-decimal fill prices in the summary, markers and price lines', async () => {
@@ -124,7 +160,7 @@ it('resets the selected date when navigating another trade of the same symbol wh
     return <TradeKlineModal trade={current.trade} navItems={items} currentKey={current.key}
       onNavigate={setCurrent} onClose={close} />
   }
-  await act(async () => root.render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>))
+  await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><Harness /></QueryClientProvider></MemoryRouter>))
   await click('选择历史日K')
   await act(async () => host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
   expect(panel.selectedDate).toBe('2026-10-15')

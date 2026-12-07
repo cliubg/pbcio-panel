@@ -1,14 +1,21 @@
 """Read saved engine workbench jobs from the host's own index."""
 
+from datetime import date
+
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from app.services.engine_jobs.artifact_records import read_published_report
-from app.services.engine_jobs.local_snapshot_models import LOCAL_DAILY_JOB, LocalDailyRequest
+from app.services.engine_jobs.local_snapshot_models import (
+    LOCAL_DAILY_JOB,
+    LocalDailyRequest,
+    StockSymbol,
+)
 from app.services.engine_jobs.result_export import DOWNLOAD_CHUNK, prepare_result_zip
-from app.services.engine_jobs.snapshot_query import read_snapshot_summary
+from app.services.engine_jobs.snapshot_query import read_snapshot_daily_bars, read_snapshot_summary
 from app.services.engine_jobs.storage import JobError
+from app.snapshot_refs import DailySnapshotRef, DataDigest, NodeId, SnapshotPriceBasis
 
 PREFIX = "/api/engine-jobs"
 router = APIRouter(prefix=PREFIX, tags=["engine-jobs"])
@@ -134,6 +141,16 @@ def result_zip(request: Request, job_id: str, node_id: str):
 
 def archived_daily_snapshot(request: Request, job_id: str, node_id: str):
     return invoke(lambda: read_snapshot_summary(archive_store(request), job_id, node_id))
+
+@router.get("/{job_id}/snapshots/{node_id}/daily-bars")
+def snapshot_daily_bars(
+    request: Request, job_id: DataDigest, node_id: NodeId, snapshot_id: DataDigest,
+    symbol: StockSymbol, start: date, end: date, price_basis: SnapshotPriceBasis = "qfq",
+):
+    ref = DailySnapshotRef(job_id=job_id, node_id=node_id, snapshot_id=snapshot_id)
+    return invoke(lambda: read_snapshot_daily_bars(
+        archive_store(request), ref, symbol, start, end, price_basis,
+    ))
 
 
 def recovery_router() -> APIRouter:

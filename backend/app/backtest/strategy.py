@@ -1449,6 +1449,10 @@ class StrategyBacktestService:
                 snapshot.validate_config(config)
             except ValueError as e:
                 return _err(str(e))
+            if evidence is not None:
+                evidence.runtime["snapshot_price_anchor_date"] = snapshot.scope.price_anchor_date(
+                    config.price_basis,
+                ).isoformat()
             if not config.symbols:
                 config = replace(config, symbols=sorted(snapshot.scope.symbols.values()))
 

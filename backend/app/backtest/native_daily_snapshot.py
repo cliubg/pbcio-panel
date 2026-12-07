@@ -12,10 +12,12 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 
 import polars as pl
+from pbcio_host_core.market_matrix import LEGACY_PRICE_SCALE
 
 from app.market_time import CN_TZ
 from app.services.engine_jobs.artifact_records import ArtifactReference, read_document
 from app.services.engine_jobs.storage import JobError
+from app.snapshot_refs import SNAPSHOT_PRICE_BASES
 
 _REPOSITORY_DAY = "cn.equity.v1.repository.beijing-date"
 _CUMULATIVE_FACT = "tivelo.cn.v1.ex-factor.cum-f64-dec12"
@@ -40,6 +42,11 @@ class DailySnapshotScope:
     baseline_id: str
     bars: tuple[dict, ...]
     factors: tuple[dict, ...]
+
+    def price_anchor_date(self, price_basis: str) -> date:
+        if price_basis not in SNAPSHOT_PRICE_BASES:
+            raise ValueError("日线快照支持前复权和后复权")
+        return self.start if price_basis == "hfq" else self.end
 
 
 @dataclass(frozen=True)
@@ -289,14 +296,16 @@ def _raw_bars(scope, directory, bindings, start, end, cutoff):
         yield row
 
 
-def read_daily_panel(scope, directory, bindings, start, end, cutoff) -> pl.DataFrame:
+def read_daily_panel(scope, directory, bindings, start, end, cutoff, *, price_basis="qfq") -> pl.DataFrame:
+    anchor_time = _midnight(scope.price_anchor_date(price_basis))
+    if anchor_time > cutoff:
+        raise ValueError("复权锚点晚于快照可知时间")
+    backward = price_basis == "hfq"
+    schema = {**_SCHEMA, LEGACY_PRICE_SCALE: pl.Float64} if backward else _SCHEMA
     rows = list(_raw_bars(scope, directory, bindings, start, end, cutoff))
     if not rows:
-        return pl.DataFrame(schema=_SCHEMA)
+        return pl.DataFrame(schema=schema)
     index = _factor_index(scope, directory, {row["instrument_id"] for row in rows}, cutoff)
-    anchor_time = _midnight(scope.end)
-    if anchor_time > cutoff:
-        raise ValueError("前复权锚点晚于快照可知时间")
     output = []
     with localcontext() as context:
         context.prec = 96
@@ -317,11 +326,15 @@ def read_daily_panel(scope, directory, bindings, start, end, cutoff) -> pl.DataF
             adjusted = {name: round(value * factors[observed] / factors[anchor], 12) for name, value in prices.items()}
             if any(abs(value) >= _DECIMAL_BOUND or (prices[name] and not value) for name, value in adjusted.items()):
                 raise ValueError("快照复权价格超出定点数范围")
-            output.append({
+            row = {
                 "symbol": bindings[instrument], "date": bar["trading_date"],
                 **{name: float(value) for name, value in adjusted.items()},
                 "volume": float(volume / 100),
                 "amount": None if amount is None else float(amount),
                 **{f"raw_{name}": float(value) for name, value in prices.items()},
-            })
-    return pl.DataFrame(output, schema=_SCHEMA).sort("symbol", "date")
+            }
+            if backward:
+                # The matcher needs the archived per-day scale for raw-price fills and lot sizing.
+                row[LEGACY_PRICE_SCALE] = float(factors[observed] / factors[anchor])
+            output.append(row)
+    return pl.DataFrame(output, schema=schema).sort("symbol", "date")

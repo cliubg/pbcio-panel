@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { type KlineRow } from '@/lib/api'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import type { KlineDailyResponse, KlineRow } from '@/lib/api'
 import { klineDailyQueryOptions, klineDateRange } from '@/lib/kline'
 import { storage } from '@/lib/storage'
 import type { ChartMarker, ChartPriceLine, ChartRange, ChartRenderer, DailyMarkerStyle, OHLC, VolumeCompareConfig } from '@/lib/chart-types'
@@ -22,6 +22,7 @@ interface Props {
   height?: number
   className?: string
   dateRange?: { start: string; end: string }
+  dailyQuery?: Pick<UseQueryResult<KlineDailyResponse>, 'data' | 'dataUpdatedAt' | 'isLoading' | 'isError'>
   markers?: ChartMarker[]
   ranges?: ChartRange[]
   priceLines?: ChartPriceLine[]
@@ -135,6 +136,7 @@ export function StockDailyKChart({
   height = 520,
   className,
   dateRange: externalDateRange,
+  dailyQuery,
   markers,
   ranges,
   priceLines,
@@ -165,7 +167,10 @@ export function StockDailyKChart({
   const dateRange = externalDateRange ?? getDefaultRange()
 
   // 查询配置统一来自 klineDailyQueryOptions, 与 StockPanel 信息条/邻近预取共享同一 cache key (只发一次请求)
-  const kline = useQuery({ ...klineDailyQueryOptions(symbol, dateRange, extColumns), enabled: !!symbol })
+  const workspaceKline = useQuery({
+    ...klineDailyQueryOptions(symbol, dateRange, extColumns), enabled: !dailyQuery && !!symbol,
+  })
+  const kline = dailyQuery ?? workspaceKline
 
   const rows = useMemo(() => toOHLC(kline.data?.rows ?? []), [kline.data?.rows])
   const stockInfo = kline.data?.stock_info
@@ -297,6 +302,9 @@ export function StockDailyKChart({
       <div className={alignedLayout ? 'stock-chart-body' : undefined}>
       {kline.isLoading && <div className="stock-chart-full-state text-sm text-muted py-4">加载中…</div>}
       {kline.isError && <div className="text-sm text-danger py-2">日K加载失败</div>}
+      {dailyQuery && kline.data?.rows.length === 0 && !kline.isError && (
+        <p className="py-2 text-sm text-secondary">该区间没有已发布的日K。</p>
+      )}
       {!kline.isLoading && !kline.isError && (kline.data?.rows?.length ?? 0) > 0 && rows.length === 0 && (
         <div className="text-sm text-danger py-2">数据格式异常，请刷新页面</div>
       )}

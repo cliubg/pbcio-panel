@@ -12,7 +12,7 @@ from app.backtest.native_daily_snapshot import (
     read_daily_panel,
 )
 from app.services.engine_jobs.storage import JobError, JobStore
-from app.snapshot_refs import DailySnapshotRef
+from app.snapshot_refs import SNAPSHOT_PRICE_BASES, DailySnapshotRef
 
 
 @dataclass(frozen=True)
@@ -36,8 +36,8 @@ class SnapshotDailySource:
             raise ValueError("回测快照缺失或校验失败，请检查研究任务") from exc
 
     def validate_config(self, config) -> None:
-        if config.asset_type != "stock" or config.price_basis != "qfq":
-            raise ValueError("此快照支持 A 股前复权日线回测")
+        if config.asset_type != "stock" or config.price_basis not in SNAPSHOT_PRICE_BASES:
+            raise ValueError("此快照支持 A 股日线前复权和后复权回测")
         if config.minute_fill or config.exit_fill == "signal_next_minute":
             raise ValueError("日线快照缺少分钟K，请选择日线成交方式")
         if not self.scope.start <= config.start <= config.end <= self.scope.end:
@@ -45,7 +45,7 @@ class SnapshotDailySource:
         if config.symbols and set(config.symbols) - set(self.scope.symbols.values()):
             raise ValueError("回测标的必须在快照范围内")
 
-    def read_panel(self, repo, symbols, start, end, fields) -> pl.DataFrame:
+    def read_panel(self, repo, symbols, start, end, fields, *, price_basis="qfq") -> pl.DataFrame:
         bindings = self.scope.symbols
         if symbols:
             wanted_symbols = set(symbols)
@@ -53,6 +53,7 @@ class SnapshotDailySource:
         try:
             panel = read_daily_panel(
                 self.scope, self.path, bindings, max(start, self.scope.start), min(end, self.scope.end), self.as_of,
+                price_basis=price_basis,
             )
         except (OSError, ArithmeticError, KeyError, TypeError, ValueError, pl.exceptions.PolarsError) as exc:
             raise ValueError("固定日K或复权因子校验失败，请检查研究任务") from exc

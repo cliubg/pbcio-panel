@@ -137,6 +137,8 @@ export interface DailySnapshotRef {
   snapshot_id: string
 }
 
+export type SnapshotPriceBasis = 'qfq' | 'hfq'
+
 export interface DailySnapshotScope {
   symbols: string[]
   start: string

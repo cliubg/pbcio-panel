@@ -29,6 +29,7 @@ export function useEngineResearchContext(
       node_id: isEngineNode(selection.node_id) ? selection.node_id : undefined,
       snapshot_id: isEngineDigest(selection.snapshot_id) ? selection.snapshot_id : undefined,
       schedule_id: isEngineDigest(selection.schedule_id) ? selection.schedule_id : undefined,
+      price_basis: selection.price_basis,
     },
   }, true, priority)
 }

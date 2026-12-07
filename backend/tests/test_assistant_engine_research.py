@@ -82,6 +82,45 @@ async def test_assistant_reads_the_published_snapshot_shown_on_the_page(tmp_path
     stale = await execute_assistant_tool("get_engine_research", {}, ctx)
     assert not stale["ok"] and "重新打开" in stale["error"]
 
+@pytest.mark.asyncio
+async def test_trade_daily_replay_and_assistant_share_the_fixed_price_axis(tmp_path):
+    store = JobStore(tmp_path)
+    job_id = publish_snapshot(store)
+    app = FastAPI()
+    app.state.engine_job_archive = store
+    app.include_router(recovery_router())
+    base = f"/api/engine-jobs/{job_id}/snapshots/prices"
+    with TestClient(app) as client:
+        summary = client.get(base).json()
+        params = {
+            "snapshot_id": summary["snapshot_id"], "symbol": "600000.SH", "price_basis": "hfq",
+            "start": "2025-06-01", "end": "2025-07-28",
+        }
+        response = client.get(base + "/daily-bars", params=params)
+        assert response.status_code == 200, response.text
+        chart = response.json()
+        assert client.get(base + "/daily-bars", params={**params, "snapshot_id": "0" * 64}).status_code >= 400
+        assert client.get(base + "/daily-bars", params={**params, "symbol": "600001.SH"}).status_code >= 400
+
+    assert chart["snapshot_id"] == summary["snapshot_id"]
+    assert chart["price_basis"] == "hfq" and chart["anchor_date"] == "2025-07-01"
+    assert [row["date"] for row in chart["rows"]] == ["2025-07-01", "2025-07-02"]
+    assert [row["close"] for row in chart["rows"]] == [10.0, 10.4]
+    assert [row["raw_close"] for row in chart["rows"]] == [10.0, 5.2]
+    ctx = ToolContext(data_dir=tmp_path)
+    ctx.engine_job_store = store
+    ctx.engine_research = {
+        "view": "snapshot", "job_id": job_id, "node_id": "prices",
+        "snapshot_id": chart["snapshot_id"], "price_basis": "hfq",
+    }
+    same = await execute_assistant_tool("get_engine_research", {
+        "symbol": params["symbol"], "start": params["start"], "end": params["end"],
+    }, ctx)
+    assert same["ok"], same
+    assert same["result"]["daily_bars"]["rows"] == chart["rows"]
+    assert same["result"]["daily_bars"]["price_basis"] == chart["price_basis"]
+    assert same["result"]["daily_bars"]["anchor_date"] == chart["anchor_date"]
+
 
 @pytest.mark.asyncio
 async def test_assistant_incomplete_factors_have_no_replay_action(tmp_path):
@@ -102,7 +141,10 @@ async def test_assistant_incomplete_factors_have_no_replay_action(tmp_path):
 
 
 @pytest.mark.parametrize("approve", [True, False])
-async def test_snapshot_backtest_confirmation_binds_the_worker_to_the_visible_version(tmp_path, monkeypatch, approve):
+@pytest.mark.parametrize("selected_basis", [None, "hfq"])
+async def test_snapshot_backtest_confirmation_binds_the_worker_to_the_visible_version(
+    tmp_path, monkeypatch, approve, selected_basis,
+):
     from app.backtest import worker
     from app.services import heavy_job_limiter
     from app.services.engine_jobs.snapshot_query import read_snapshot_summary
@@ -111,6 +153,8 @@ async def test_snapshot_backtest_confirmation_binds_the_worker_to_the_visible_ve
     job_id = publish_snapshot(store)
     visible = read_snapshot_summary(store, job_id, "prices")
     selection = {"view": "snapshot", "job_id": job_id, "node_id": "prices", "snapshot_id": visible["snapshot_id"]}
+    if selected_basis:
+        selection["price_basis"] = selected_basis
     task_calls = []
     confirmed = False
 
@@ -152,7 +196,7 @@ async def test_snapshot_backtest_confirmation_binds_the_worker_to_the_visible_ve
     preview = next(event["args"] for event in events if event["type"] == "tool_call")
     assert preview["snapshot_id"] == visible["snapshot_id"]
     assert preview["start"] == "2025-07-01" and preview["end"] == "2025-07-02"
-    assert preview["symbols"] == ["600000.SH"] and preview["price_basis"] == "qfq"
+    assert preview["symbols"] == ["600000.SH"] and preview["price_basis"] == (selected_basis or "qfq")
     result = next(event for event in events if event["type"] == "tool_result")
     assert result["ok"] is approve
     if not approve:
@@ -165,3 +209,4 @@ async def test_snapshot_backtest_confirmation_binds_the_worker_to_the_visible_ve
     assert config["snapshot"] == {field: selection[field] for field in ("job_id", "node_id", "snapshot_id")}
     assert config["symbols"] == preview["symbols"]
     assert config["start"] == preview["start"] and config["end"] == preview["end"]
+    assert config["price_basis"] == preview["price_basis"]

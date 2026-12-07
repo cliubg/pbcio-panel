@@ -14,6 +14,7 @@ import polars as pl
 import pyarrow as pa
 from pbcio_host_core.legacy_execution import LegacySimulator
 from pbcio_host_core.legacy_execution import _matrix_entry_score as _matrix_entry_score
+from pbcio_host_core.market_matrix import LEGACY_PRICE_SCALE
 from pbcio_host_core.market_matrix import build_market_matrix as _execution_matrix_builder
 from pbcio_host_core.simulation import (
     MatcherConfig as MatcherConfig,
@@ -365,7 +366,7 @@ class BacktestEngine:
         columns = sorted(feature_plan.base_columns)
         generation = None
         if self.snapshot is not None:
-            df = self.snapshot.read_panel(self.repo, symbols, start, end, columns)
+            df = self.snapshot.read_panel(self.repo, symbols, start, end, columns, price_basis=price_basis)
         else:
             generation = self.data_generation_await(asset_type) if price_basis == "hfq" else None
             df = self.load_panel(
@@ -541,7 +542,9 @@ class BacktestEngine:
                 )
             field_columns = field_columns - ext_wanted
         if self.snapshot is not None:
-            panel = self.snapshot.read_panel(self.repo, symbols, start, end, field_columns)
+            panel = self.snapshot.read_panel(self.repo, symbols, start, end, field_columns, price_basis=price_basis)
+            if price_basis == "hfq":
+                field_columns.add(LEGACY_PRICE_SCALE)
             market = load_market_data_matrix_from_daily_panel(
                 panel, start, end, field_columns=field_columns, instruments=instruments,
                 cancel_event=cancel_event,

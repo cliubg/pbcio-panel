@@ -141,6 +141,7 @@ function referenceLink(reference?: AssistantReference) {
     const query = new URLSearchParams({
       snapshotJob: reference.job_id, snapshotNode: reference.node_id, snapshotVersion: reference.snapshot_id,
     })
+    if (reference.price_basis === 'hfq') query.set('snapshotBasis', reference.price_basis)
     return { href: '/backtest?' + query, label: '用此快照回测', openInBrowser: false }
   }
   if (reference.kind === 'engine_job') {
@@ -295,7 +296,7 @@ function ConfirmCard({ call }: { call: ToolCallRecord }) {
           <dt>区间</dt><dd>{String(call.args.start ?? '')} 至 {String(call.args.end ?? '')}</dd>
           <dt>标的</dt><dd className="break-words">{Array.isArray(call.args.symbols) ? call.args.symbols.join('、') : ''}
             {typeof call.args.symbol_count === 'number' && call.args.symbol_count > 10 ? ' 等 ' + call.args.symbol_count + ' 只' : ''}</dd>
-          <dt>价格</dt><dd>前复权</dd>
+          <dt>复权方式</dt><dd>{call.args.price_basis === 'hfq' ? '后复权（快照起始日）' : '前复权（快照结束日）'}</dd>
           <dt>快照版本</dt><dd className="break-all font-mono">{snapshotId}</dd>
         </dl>
         {!!call.args.params && <details>

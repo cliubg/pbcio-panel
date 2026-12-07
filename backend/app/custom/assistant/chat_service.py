@@ -239,7 +239,8 @@ async def chat_stream(
                     "strategy_id": args.get("strategy_id"),
                     "snapshot_id": pinned.snapshot.snapshot_id,
                     "start": pinned.start.isoformat(), "end": pinned.end.isoformat(),
-                    "symbols": list(pinned.symbols[:10]), "symbol_count": len(pinned.symbols), "price_basis": "qfq",
+                    "symbols": list(pinned.symbols[:10]), "symbol_count": len(pinned.symbols),
+                    "price_basis": pinned.price_basis,
                     **({"params": args["params"]} if args.get("params") else {}),
                 }
         await queue.put({

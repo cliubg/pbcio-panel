@@ -126,6 +126,11 @@ def build_tool_schemas() -> list[dict[str, Any]]:
                         "items": {"type": "string"},
                         "description": "仅在固定快照页使用，选择快照内的部分证券，缺省使用快照全部证券。",
                     },
+                    "price_basis": {
+                        "type": "string",
+                        "enum": ["qfq", "hfq"],
+                        "description": "固定快照回测的复权方式。qfq 为前复权，hfq 为后复权，缺省沿用页面所选方式。",
+                    },
                     "asset_type": {
                         "type": "string",
                         "enum": ["stock", "etf"],
@@ -257,6 +262,7 @@ def run_backtest(
         params=params,
         asset_type=asset_type,
         snapshot=pinned.snapshot if pinned else None,
+        price_basis=pinned.price_basis if pinned else "qfq",
         # 其余成本/撮合口径走默认 (与 api/backtest.py 的 /strategy/run 默认一致)
     )
     # 与其它重回测端点一致: 走共享重任务限流 (容量 2), 防并发迭代/手动回测叠加挤爆内存
@@ -276,7 +282,7 @@ def run_backtest(
     }
     if pinned:
         summary.update(
-            snapshot_id=pinned.snapshot.snapshot_id, price_basis="qfq",
+            snapshot_id=pinned.snapshot.snapshot_id, price_basis=pinned.price_basis,
             symbol_count=len(pinned.symbols), run_id=result.get("run_id"),
         )
         evidence = result.get("evidence")
@@ -314,6 +320,8 @@ async def execute_tool(
         elif name == RUN_BACKTEST:
             if data_dir is None:
                 return {"ok": False, "error": "数据目录未注入"}
+            if pinned is None and args.get("price_basis") not in (None, "qfq"):
+                return {"ok": False, "error": "请打开固定日 K 快照后再由助手指定后复权"}
             strategy_id = str(args.get("strategy_id") or "").strip()
             if not strategy_id:
                 return {"ok": False, "error": "run_backtest 缺少 strategy_id"}

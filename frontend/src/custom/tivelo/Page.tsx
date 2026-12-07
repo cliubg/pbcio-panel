@@ -403,7 +403,9 @@ export function JobDetail({
                     </p>
                   </div>
                   <Link
-                    to={`/backtest?${new URLSearchParams({ snapshotJob: id, snapshotNode: selectedNode })}`}
+                    to={`/backtest?${new URLSearchParams({
+                      snapshotJob: id, snapshotNode: selectedNode, snapshotVersion: snapshot.data.snapshot_id,
+                    })}`}
                     className={cn(buttonClass('primary'), 'shrink-0')}
                   >
                     用此快照回测

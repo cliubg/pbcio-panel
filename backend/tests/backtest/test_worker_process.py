@@ -294,6 +294,9 @@ panel = snapshot.read_panel(None,None,date(2025,7,1),date(2025,7,4),{'close'})
 assert panel['close'].to_list() == [5.0,5.2,5.4,5.6]
 assert panel['raw_close'].to_list() == [10.0,5.2,5.4,5.6]
 assert panel['volume'].to_list() == [1000.0]*4 and panel['amount'].to_list() == [500000.0]*4
+later = snapshot.read_panel(None,None,date(2025,7,2),date(2025,7,4),{'close'},price_basis='hfq')
+assert later['close'].to_list() == [10.4,10.8,11.2]
+assert later['raw_close'].to_list() == [5.2,5.4,5.6]
 fact_file = next(snapshot.path.rglob('*.parquet'))
 original = fact_file.read_bytes()
 try:
@@ -405,6 +408,30 @@ def test_local_research_job_generates_a_replayable_snapshot_and_recovers_lost_ac
             result = response.json()
             assert result["trades"][0]["entry_price"] == 5.0
             assert result["config"]["snapshot"]["snapshot_id"] == snapshot["snapshot_id"]
+
+            # A 2-for-1 split leaves 100,000 of initial capital invested at 10,
+            # worth 104,000 after a sale at the new exchange price of 5.20.
+            pl.DataFrame({
+                "symbol": ["600000.SH"], "trade_date": [days[1]], "ex_factor": [4.0],
+            }).write_parquet(tmp_path / "adj_factor" / "all.parquet")
+            backward = api.post("/api/backtest/strategy/run", json={
+                "strategy_id": "worker_always_entry", "symbols": ["600000.SH"],
+                "start": "2025-07-01", "end": "2025-07-04", "matching": "close_t",
+                "snapshot": result["config"]["snapshot"], "price_basis": "hfq",
+                "overrides": {"basic_filter": {"enabled": False}},
+                "commission_pct": 0, "stamp_tax_pct": 0, "slippage_bps": 0,
+                "initial_capital": 100_000, "max_positions": 1,
+            })
+            assert backward.status_code == 200, backward.text
+            backward_result = backward.json()
+            assert backward_result["trades"], backward_result.get("error")
+            trade = backward_result["trades"][0]
+            assert (trade["entry_price"], trade["exit_price"], trade["shares"]) == (10, 5.2, 10_000)
+            assert trade["entry_value"] == 100_000
+            assert trade["exit_value"] == pytest.approx(104_000)
+            assert backward_result["config"]["price_basis"] == "hfq"
+            assert backward_result["config"]["snapshot"] == result["config"]["snapshot"]
+            assert backward_result["evidence"]["runtime"]["snapshot_price_anchor_date"] == "2025-07-01"
 
             another = api.post(endpoint + "/local-daily", json={**request, "idempotency_key": "local-stale"}).json()
             another_path = endpoint + "/" + another["job_id"]

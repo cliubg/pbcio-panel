@@ -2,12 +2,14 @@
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 DataDigest = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{64}$")]
 NodeId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")]
+SnapshotPriceBasis = Literal["qfq", "hfq"]
+SNAPSHOT_PRICE_BASES = ("qfq", "hfq")
 
 
 class DailySnapshotRef(BaseModel):
@@ -24,3 +26,4 @@ class PinnedBacktestInput:
     symbols: tuple[str, ...]
     start: date
     end: date
+    price_basis: SnapshotPriceBasis = "qfq"

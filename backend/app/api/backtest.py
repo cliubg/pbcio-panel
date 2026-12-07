@@ -23,7 +23,7 @@ from app.market_time import cn_today
 from app.services.backtest import BacktestConfig, BacktestService
 from app.services.daily_health import DailyIntegrityError
 from app.services.workload import admit_request, workload
-from app.snapshot_refs import DailySnapshotRef, DataDigest
+from app.snapshot_refs import SNAPSHOT_PRICE_BASES, DailySnapshotRef, DataDigest
 
 logger = logging.getLogger(__name__)
 
@@ -408,8 +408,8 @@ def _guard_snapshot_request(snapshot, start, end, asset_type, price_basis, minut
         return
     if not start or not end:
         raise HTTPException(400, "快照回测需要明确的开始和结束日期")
-    if asset_type != "stock" or price_basis != "qfq":
-        raise HTTPException(400, "此快照支持 A 股前复权日线回测")
+    if asset_type != "stock" or price_basis not in SNAPSHOT_PRICE_BASES:
+        raise HTTPException(400, "此快照支持 A 股日线前复权和后复权回测")
     if minute_fill or exit_fill == "signal_next_minute":
         raise HTTPException(400, "日线快照缺少分钟K，请选择日线成交方式")
 

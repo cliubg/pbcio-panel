@@ -8,16 +8,19 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { StrategyBacktest } from './StrategyBacktest'
+import { Backtest } from '../Backtest'
 import type { DataStatus, StrategyBacktestResult, StrategyDetail } from '@/lib/api'
 import { startBacktest, useBacktestTask } from '@/lib/backtestTask'
 import { storage } from '@/lib/storage'
 import { QK } from '@/lib/queryKeys'
 import { PRO_DYNAMIC_PRICE_PROVIDER } from '@/lib/engineJobTypes'
+import { getResearchContext } from '@/lib/researchContext'
 
 vi.mock('@/lib/api', () => ({
   api: {
   dataStatus: vi.fn(),
   enginePriceViews: vi.fn(),
+  engineJobSnapshot: vi.fn(),
   dataIntegrity: vi.fn(async () => ({ report: null, blocking_assets: [], data_revisions: {} })),
   screenerStrategies: vi.fn(async () => ({ presets: [] })),
   strategyGet: vi.fn(async () => ({})),
@@ -83,11 +86,13 @@ const readyNoData = {
   daily: null, enriched: null, etf_enriched: null,
 } as unknown as DataStatus
 
-async function renderPage() {
+async function renderPage(path?: string) {
   const errors: unknown[] = []
   const spy = vi.spyOn(console, 'error').mockImplementation((...args) => { errors.push(args) })
   await act(async () => root.render(
-    <MemoryRouter><QueryClientProvider client={client}><StrategyBacktest /></QueryClientProvider></MemoryRouter>,
+    <MemoryRouter initialEntries={path ? [path] : undefined}>
+      <QueryClientProvider client={client}>{path ? <Backtest /> : <StrategyBacktest />}</QueryClientProvider>
+    </MemoryRouter>,
   ))
   await act(async () => { await new Promise(r => setTimeout(r, 80)) })
   spy.mockRestore()
@@ -240,6 +245,38 @@ it('普通回测默认前复权，可直接选择后复权运行', async () => {
   await act(async () => { select.value = 'hfq'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await act(async () => runButton()!.click())
   expect(startBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ price_basis: 'hfq' }))
+})
+
+it('快照回测从同一界面提交后复权并更新助手上下文', async () => {
+  const { api } = await import('@/lib/api')
+  const jobId = 'a'.repeat(64)
+  const snapshotId = 'b'.repeat(64)
+  vi.mocked(api.engineJobSnapshot).mockResolvedValue({
+    snapshot_id: snapshotId, bundle_id: 'c'.repeat(64), path: 'jobs/sample',
+    backtest: { symbols: ['600000.SH'], start: '2025-07-01', end: '2025-07-04' },
+    datasets: [],
+  })
+  vi.mocked(api.screenerStrategies).mockResolvedValue({ presets: libraryStrategies, load_errors: [], legacy_migration: undefined })
+  vi.mocked(api.strategyGet).mockResolvedValue({
+    ...libraryStrategies[0], params: [], params_defaults: {}, basic_filter: {}, scoring: {},
+    scoring_directions: {}, entry_signals: [], exit_signals: [], asset_types: ['stock'], timeframes: ['1d'],
+    execution_backend: 'matrix_native',
+  } as StrategyDetail)
+  storage.strategyBacktestLast.set({ selectedStrategy: 'grouped' } as Parameters<typeof storage.strategyBacktestLast.set>[0])
+  vi.mocked(startBacktest).mockClear()
+  await renderPage(`/backtest?snapshotJob=${jobId}&snapshotNode=prices&snapshotVersion=${snapshotId}`)
+  const select = [...host.querySelectorAll<HTMLSelectElement>('select')]
+    .find(control => control.closest('label')?.textContent?.includes('复权方式'))
+  expect(select).toBeDefined()
+  expect([...select!.options].map(option => option.textContent)).toEqual(['前复权', '后复权'])
+  expect(select!.value).toBe('qfq')
+  await act(async () => { select!.value = 'hfq'; select!.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(host.querySelector('#snapshot-price-help')?.textContent).toContain('2025-07-01')
+  expect(getResearchContext()?.engine_research).toMatchObject({ snapshot_id: snapshotId, price_basis: 'hfq' })
+  await act(async () => runButton()!.click())
+  expect(startBacktest).toHaveBeenCalledWith(expect.objectContaining({
+    price_basis: 'hfq', snapshot: { job_id: jobId, node_id: 'prices', snapshot_id: snapshotId },
+  }))
 })
 
 it('runs authorized dynamic adjustment in the existing strategy form', async () => {
