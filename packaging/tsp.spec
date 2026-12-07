@@ -188,7 +188,7 @@ hiddenimports += [
 
 # ── fastapi / pydantic 元数据 (版本检测用) ───────────────────────────
 # 注意: 任何用 importlib.metadata.version() 读版本的包, 都必须 copy_metadata,
-# 否则 frozen 后报 PackageNotFoundError。tickflow 包内部就是这么读的。
+# 否则 frozen 后报 PackageNotFoundError。
 # 用容错写法: 不存在的包跳过, 避免不同环境 (有无装某依赖) 导致构建失败。
 def _safe_metadata(pkg):
     """收集包元数据, 包不存在时静默跳过。"""
@@ -199,7 +199,6 @@ def _safe_metadata(pkg):
 
 for pkg in (
     "fastapi", "pydantic", "pydantic_settings", "starlette", "anyio",
-    "tickflow",  # tickflow/__version__.py 用 importlib.metadata 读版本
     "uvicorn", "polars", "duckdb", "pyarrow", "httpx", "numpy", "pandas",
     "openai", "platformdirs", "winotify", "plyer", "apscheduler",
     "python-dotenv", "fastexcel", "tdxaidata",
@@ -215,6 +214,7 @@ if WITH_ENGINES:
     engine_lock = json.loads(lock_file.read_text(encoding="utf-8"))
     for pkg in engine_lock["dependencies"]:
         datas += copy_metadata(pkg)
+    datas += _safe_metadata("tickflow")
     for module in ENGINE_MODULES:
         datas += _safe_metadata(module.replace("_", "-"))
         hiddenimports += collect_submodules(module)
@@ -275,7 +275,7 @@ excludes = [
     "mypy",
 ]
 if not WITH_ENGINES:
-    excludes += list(ENGINE_MODULES)
+    excludes += [*ENGINE_MODULES, "tickflow"]
 
 a = Analysis(
     [str(ROOT / "backend" / "app" / "desktop.py")],

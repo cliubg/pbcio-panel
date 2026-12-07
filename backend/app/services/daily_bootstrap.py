@@ -28,11 +28,10 @@ def ensure_history(repo, capset, symbol: str, asset_type: str, start: date, end:
            source, repo.get_enriched_generation_snapshot(asset_type).through(end))
 
     def run():
-        with shared_heavy_job_limiter.slot("normal", timeout=30):
-            frame = _ensure_history(repo, capset, symbol, asset_type, fetch_start, end, source)
-            if not frame.is_empty() and on_updated:
-                on_updated("daily")
-            return frame
+        frame = _ensure_history(repo, capset, symbol, asset_type, fetch_start, end, source)
+        if not frame.is_empty() and on_updated:
+            on_updated("daily")
+        return frame
 
     frame = _work.run(key, run, ttl_s=30)
     if not frame.is_empty():
@@ -47,42 +46,45 @@ def _ensure_history(repo, capset, symbol: str, asset_type: str, start: date, end
         repo.remember_prepared_daily(asset_type, local)
         return local
 
-    frames = list(kline_sync.iter_daily_frames(
-        [symbol], capset, asset_type=asset_type,
-        start_time=datetime.combine(start, time.min, CN_TZ),
-        end_time=datetime.combine(end, time.max, CN_TZ),
-    ))
-    if not frames:
-        return pl.DataFrame()
-    raw = kline_sync._normalize_daily(pl.concat(frames, how="diagonal_relaxed"))
-    if not invalid_daily_rows(raw).is_empty():
-        raise ValueError("日K数据校验失败，原数据保持不变")
-    raw = raw.filter((pl.col("symbol") == symbol) & pl.col("date").is_between(start, end)).sort("date")
-    if raw.is_empty():
-        return raw
-    # 网络请求期间实时行情或其他同步可能已补上该标的，优先复用最新本地结果。
-    current = repo.get_daily_asset(asset_type, symbol, start, end)
-    if not current.is_empty():
-        repo.remember_prepared_daily(asset_type, current)
-        return current
-    factors = pl.DataFrame()
-    if asset_type != "index":
-        factors = kline_sync.fetch_adj_factor_single(symbol, asset_type=asset_type, capset=capset, strict=True)
-    instruments = repo.get_instruments() if asset_type == "stock" else None
-    enriched = compute_enriched(raw, factors=factors, instruments=instruments)
+    with shared_heavy_job_limiter.slot("normal", timeout=30):
+        frames = list(kline_sync.iter_daily_frames(
+            [symbol], capset, asset_type=asset_type,
+            start_time=datetime.combine(start, time.min, CN_TZ),
+            end_time=datetime.combine(end, time.max, CN_TZ),
+        ))
+        if not frames:
+            return pl.DataFrame()
+        raw = kline_sync._normalize_daily(pl.concat(frames, how="diagonal_relaxed"))
+        if not invalid_daily_rows(raw).is_empty():
+            raise ValueError("日K数据校验失败，原数据保持不变")
+        raw = raw.filter((pl.col("symbol") == symbol) & pl.col("date").is_between(start, end)).sort("date")
+        if raw.is_empty():
+            return raw
+        factors = pl.DataFrame()
+        if asset_type != "index":
+            factors = kline_sync.fetch_adj_factor_single(symbol, asset_type=asset_type, capset=capset, strict=True)
+        instruments = repo.get_instruments() if asset_type == "stock" else None
+        enriched = compute_enriched(raw, factors=factors, instruments=instruments)
     if enriched.is_empty():
         return enriched
-    if source != kline_sync.preferences.data_source_stamp():
-        raise WorkBusyError("数据源配置已变化，请重新补齐")
-    repo.append_daily_asset(asset_type, raw)
-    repo.append_enriched_asset(asset_type, enriched)
-    daily_table = {"stock": "kline_daily", "etf": "kline_etf_daily", "index": "kline_index_daily"}[asset_type]
-    enriched_table = {"stock": "kline_enriched", "etf": "kline_etf_enriched", "index": "kline_index_enriched"}[asset_type]
-    enriched_folder = "kline_daily_enriched" if asset_type == "stock" else enriched_table
-    root = repo.store.data_dir
-    repo.refresh_view(daily_table, parquet_glob(root / daily_table))
-    repo.refresh_view(enriched_table, parquet_glob(root / enriched_folder))
-    repo.remember_prepared_daily(asset_type, enriched)
+
+    # 冷读可能触发独占刷新。取数和计算完成后再独占核对、发布，避免嵌套升级普通额度。
+    with shared_heavy_job_limiter.slot("exclusive", timeout=30):
+        current = repo.get_daily_asset(asset_type, symbol, start, end)
+        if not current.is_empty():
+            repo.remember_prepared_daily(asset_type, current)
+            return current
+        if source != kline_sync.preferences.data_source_stamp():
+            raise WorkBusyError("数据源配置已变化，请重新补齐")
+        repo.append_daily_asset(asset_type, raw)
+        repo.append_enriched_asset(asset_type, enriched)
+        daily_table = {"stock": "kline_daily", "etf": "kline_etf_daily", "index": "kline_index_daily"}[asset_type]
+        enriched_table = {"stock": "kline_enriched", "etf": "kline_etf_enriched", "index": "kline_index_enriched"}[asset_type]
+        enriched_folder = "kline_daily_enriched" if asset_type == "stock" else enriched_table
+        root = repo.store.data_dir
+        repo.refresh_view(daily_table, parquet_glob(root / daily_table))
+        repo.refresh_view(enriched_table, parquet_glob(root / enriched_folder))
+        repo.remember_prepared_daily(asset_type, enriched)
     return enriched
 
 

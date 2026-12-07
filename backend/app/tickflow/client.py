@@ -1,38 +1,24 @@
-"""TickFlow SDK 封装(§5)。
+"""TickFlow HTTP 连接与已有的账户路由。
 
 进程内单例;Key 来源(优先级):secrets.json > .env。
 用户改 Key 后需要 `reset_clients()`,然后 `get_client()` 会拿新的。
 
 5 档体系下服务器归属:
-  - none 档(无 key / 无效 key) → TickFlow.free()(free-api 服务器)
-  - free 档(免费有效 key)      → TickFlow.free()(key 被 SDK 忽略,运行时走 free-api)
-  - starter/pro/expert(付费 key) → TickFlow(api_key=key, base_url)
+  - none / free 档的历史查询使用免费端点
+  - starter / pro / expert 档使用已配置的付费端点及 Key
 """
 from __future__ import annotations
 
 import logging
-import os
-
-from tickflow import AsyncTickFlow, TickFlow
 
 from app import secrets_store
 
+from .http_client import FREE_ENDPOINT, PAID_ENDPOINT, AsyncTickFlowHTTPClient, TickFlowHTTPClient
+
 logger = logging.getLogger(__name__)
-
-# SDK 默认超时配置 (见 tickflow/_base_client.py): timeout=30s, max_retries=3。
-# 单次请求最坏 4×30s + 退避 ≈ 127s。日志中标注此值, 便于在卡死时对照耗时。
-
-_sync_client: TickFlow | None = None
-_async_client: AsyncTickFlow | None = None
-_paid_realtime_client: TickFlow | None = None
-
-
-# ===== 服务器归属判定 =====
-
-# free-api 服务器默认节点(SDK 默认值),none/free 档运行时走这里。
-FREE_ENDPOINT = "https://free-api.tickflow.org"
-# 付费端点默认节点(starter+ 运行时走这里,也是端点切换的默认值)。
-PAID_ENDPOINT = "https://api.tickflow.org"
+_sync_client: TickFlowHTTPClient | None = None
+_async_client: AsyncTickFlowHTTPClient | None = None
+_paid_realtime_client: TickFlowHTTPClient | None = None
 
 
 def _should_use_free_server() -> bool:
@@ -49,7 +35,7 @@ def _should_use_free_server() -> bool:
 
 
 def _base_url() -> str | None:
-    """从 secrets.json 读取用户自定义端点,没有则返回 None(用 SDK 默认)。"""
+    """从 secrets.json 读取用户自定义端点。"""
     return secrets_store.load().get("tickflow_base_url") or None
 
 
@@ -58,36 +44,35 @@ def paid_endpoint() -> str:
     return (_base_url() or PAID_ENDPOINT).rstrip("/")
 
 
-def get_client() -> TickFlow:
+def get_client() -> TickFlowHTTPClient:
     """同步客户端。能力探测、盘后管道用。"""
     global _sync_client
     if _sync_client is None:
         key = secrets_store.get_tickflow_key()
         if _should_use_free_server():
-            # none/free 档:走 free-api 服务器(无 key 或免费 key 被 SDK 忽略)
-            _sync_client = TickFlow.free()
-            logger.info("创建同步 SDK 客户端 (free-api, SDK超时=30s×重试3)")
+            _sync_client = TickFlowHTTPClient.free()
+            logger.info("创建同步 TickFlow HTTP 连接 (free-api)")
         else:
-            _sync_client = TickFlow(api_key=key, base_url=_base_url())
-            logger.info("创建同步 SDK 客户端 (付费端点=%s, SDK超时=30s×重试3)", current_endpoint())
+            _sync_client = TickFlowHTTPClient(api_key=key, base_url=paid_endpoint())
+            logger.info("创建同步 TickFlow HTTP 连接 (付费端点)")
     return _sync_client
 
 
-def get_async_client() -> AsyncTickFlow:
+def get_async_client() -> AsyncTickFlowHTTPClient:
     """异步客户端。FastAPI 请求路径上用。"""
     global _async_client
     if _async_client is None:
         key = secrets_store.get_tickflow_key()
         if _should_use_free_server():
-            _async_client = AsyncTickFlow.free()
-            logger.info("创建异步 SDK 客户端 (free-api, SDK超时=30s×重试3)")
+            _async_client = AsyncTickFlowHTTPClient.free()
+            logger.info("创建异步 TickFlow HTTP 连接 (free-api)")
         else:
-            _async_client = AsyncTickFlow(api_key=key, base_url=_base_url())
-            logger.info("创建异步 SDK 客户端 (付费端点=%s, SDK超时=30s×重试3)", current_endpoint())
+            _async_client = AsyncTickFlowHTTPClient(api_key=key, base_url=paid_endpoint())
+            logger.info("创建异步 TickFlow HTTP 连接 (付费端点)")
     return _async_client
 
 
-def get_paid_realtime_client() -> TickFlow | None:
+def get_paid_realtime_client() -> TickFlowHTTPClient | None:
     """实时行情专用付费服务器客户端。
 
     none/free 的历史日K仍走 get_client() 的 free-api；实时行情全部走付费服务器。
@@ -98,8 +83,8 @@ def get_paid_realtime_client() -> TickFlow | None:
     if not key:
         return None
     if _paid_realtime_client is None:
-        _paid_realtime_client = TickFlow(api_key=key, base_url=_base_url())
-        logger.info("创建实时行情 SDK 客户端 (付费端点=%s, SDK超时=30s×重试3)", current_endpoint())
+        _paid_realtime_client = TickFlowHTTPClient(api_key=key, base_url=paid_endpoint())
+        logger.info("创建 TickFlow 实时行情 HTTP 连接 (付费端点)")
     return _paid_realtime_client
 
 

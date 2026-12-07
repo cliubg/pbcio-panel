@@ -12,6 +12,8 @@
 
 源码快速开始和 macOS 工作台候选使用隔离的工作台依赖。macOS 构建会检查冻结程序及其随附资源，并保存检查记录。含独立研究引擎的构建另行保留 Tivelo 各包及原许可。银行工作版本仍须完成其余软件许可、数据权益和全部功能核验。见[构建和验证](./development.md#构建和验证)。
 
+工作台通过 TickFlow 官方 HTTP 接口取数，沿用原数据源卡片、端点和凭据。工作台镜像检查 TickFlow Python SDK 的模块与元数据均未被打包。兼容旧独立引擎的开发环境仍可加载其可选 SDK。数据使用、留存和分享权限按服务权益单独核对。 [TickFlow API 文档](https://docs.tickflow.org/zh-Hans/api-reference/introduction)
+
 主程序和引擎通过 `pbcio-host-core` 共用行情规范化、请求节流、市场时间、仓位策略和日线完整性基础实现。分钟成交判定、截面排名、部分绩效统计及参数优化的网格和打分规则也采用可追溯到原 MIT 版本的实现。组件随附 MIT 文本和逐模块来源说明。其余 Tivelo 组件保留原许可并单独核验。[对应上游源码树和许可](https://github.com/cliubg/pbcio-panel/tree/9975dc6a72a614937ca68e3245e8a77385cda067)
 
 主程序提供普通回测、报告留档和旧过滤数据版本回读。市场过滤所需的交易日历以公开休市公告及本地标准日线记录为依据。已发布且包含原始 A 股日 K 和完整累计复权因子的快照，可以由主程序直接读回并运行前后复权回测。独立引擎任务仍需核对相应组件的许可。[回测证据](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/backtest-evidence.md)
@@ -21,6 +23,8 @@
 ## 数据权益
 
 公开页面可访问、API Key 可用和有权在银行工作中使用，是不同条件。按供应商及数据集核对用途、调用额度、历史留存、衍生使用和分享或再分发范围。使用免费来源时也核对其条款。
+
+TickFlow 服务协议允许在合法合规范围内将所获数据用于商业用途，并要求对外转售取得授权。接口调用遵循所在账号的权限和频率。银行内部留存期限与共享范围按所在机构规则及实际数据权益核对。 [TickFlow 服务协议](https://tickflow.org/legal/terms/)
 
 Tushare 的个人服务协议及 FRED 的通用服务条款均有限定个人非商业用途的规定。其连接和取数回执不能作为机构使用依据；如已有机构合同，核对它覆盖的数据和用途。部分政府原始数据可直接从发布方读取。见 [Tushare 服务协议](https://tushare.pro/document/1?doc_id=405)、[FRED 条款](https://fred.stlouisfed.org/legal/terms/)、[美联储数据使用说明](https://www.federalreserve.gov/disclaimer.htm)及 [EIA 数据复用说明](https://www.eia.gov/about/copyrights_reuse.php)。
 

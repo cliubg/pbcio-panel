@@ -25,8 +25,8 @@ dependencies = [
     "numba>=0.65.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "fastexcel>=0.10",            # Polars 读取 xlsx/xls
     "pypinyin>=0.50",             # 股票名拼音首字母搜索 (同花顺式 payh → 平安银行)
-    # TickFlow 官方 SDK
-    "tickflow[all]>=0.1.23",
+    # TickFlow 实时报价的旧表格调用仍使用 pandas 数据框。
+    "pandas>=1.5.0",
     # TdxQuant 内置数据源插件的原生 TCP 客户端 (wheel 自带跨平台库, 无需系统依赖)
     "tdxaidata==1.3.6",
     # Scheduling

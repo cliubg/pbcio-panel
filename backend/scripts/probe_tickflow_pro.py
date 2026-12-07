@@ -143,7 +143,7 @@ def run_live(
     from app.tickflow.rate_limits import SAFETY_RPM_FACTOR, apply_safety_rpm
 
     if client is not None:
-        # Test/injection path: do not import app.tickflow.client (pulls tickflow SDK).
+        # Keep the injected transport isolated from saved connection settings.
         base = endpoint or "https://api.tickflow.org"
         tf = client
     else:
@@ -158,12 +158,11 @@ def run_live(
         if not key:
             raise SystemExit("missing TICKFLOW_API_KEY")
 
-        from tickflow import TickFlow
-
         from app.tickflow.client import PAID_ENDPOINT, _base_url
+        from app.tickflow.http_client import TickFlowHTTPClient
 
         base = endpoint or (_base_url() or PAID_ENDPOINT)
-        tf = TickFlow(api_key=key, base_url=base)
+        tf = TickFlowHTTPClient(api_key=key, base_url=base)
 
     samples: dict[str, object] = {}
     errors: list[str] = []

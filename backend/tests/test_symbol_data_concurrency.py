@@ -104,3 +104,21 @@ def test_list_and_detail_share_daily_preparation_and_notify_every_window(tmp_pat
         assert second.result(3).height == 1
     assert len(calls) == 1
     assert all("daily" in sub.pop()["data_updated"] for sub in subscribers)
+
+
+def test_cold_stock_chart_can_refresh_archive_and_publish_daily_history(tmp_path, monkeypatch):
+    repo = KlineRepository(DataStore(tmp_path))
+    day = date(2026, 11, 5)
+    symbol = "600000.SH"
+    raw = pl.DataFrame({
+        "symbol": [symbol], "date": [day], "open": [10.0], "high": [11.0], "low": [9.0],
+        "close": [10.5], "volume": [100.0], "amount": [1000.0],
+    })
+    repo.append_daily_asset("stock", raw)
+    monkeypatch.setattr(kline_sync, "iter_daily_frames", lambda *a, **kw: iter([raw]))
+    monkeypatch.setattr(kline_sync, "fetch_adj_factor_single", lambda *a, **kw: pl.DataFrame())
+
+    result = daily_bootstrap.ensure_history(repo, CapabilitySet(), symbol, "stock", day, day)
+
+    assert result["close"].to_list() == [10.5]
+    assert repo.get_daily_asset("stock", symbol, day, day)["close"].to_list() == [10.5]

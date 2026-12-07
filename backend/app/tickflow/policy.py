@@ -71,7 +71,7 @@ def _is_transient(e: Exception) -> bool:
     """是否为"可重试的瞬时错误"——网络抖动 / 限流 / 服务端 5xx。
 
     与权限/参数错误(403/401/400/404)区分:后者重试也无用,不重试。
-    用类名匹配而非 import SDK 异常,避免探测期对 SDK 内部耦合。
+    直连接口的错误保留 HTTP 状态和传输分类，兼容原有异常类型。
     """
     cls = e.__class__.__name__
     if cls in {
@@ -85,7 +85,7 @@ def _is_transient(e: Exception) -> bool:
     status = getattr(e, "status_code", None)
     if isinstance(status, int) and (status == 429 or status >= 500):
         return True
-    return False
+    return getattr(e, "retryable", False) is True
 
 
 def _call_with_retry(fn, attempts: int = 3, backoff: float = 0.6) -> None:
@@ -103,9 +103,12 @@ def _call_with_retry(fn, attempts: int = 3, backoff: float = 0.6) -> None:
             # 权限/参数类错误:重试无意义,立即抛出交给 try_call 归类
             if not _is_transient(e):
                 raise
+            vendor_delay = getattr(e, "retry_after", None)
+            if vendor_delay is not None and vendor_delay > 5:
+                raise
             # 瞬时错误:最后一轮不再 sleep
             if i < attempts - 1:
-                time.sleep(backoff * (i + 1))
+                time.sleep(max(backoff * (i + 1), vendor_delay or 0))
     # 重试耗尽,抛出最后一次异常
     assert last_exc is not None
     raise last_exc
@@ -123,14 +126,14 @@ def _probe_real(
 
     返回 (capset, probe_log)。
     """
-    from tickflow import TickFlow
     from .client import paid_endpoint
+    from .http_client import TickFlowHTTPClient
 
     api_key = key if key is not None else secrets_store.get_tickflow_key()
     probe_base = endpoint or paid_endpoint()
     options = {"timeout": 6.0, "max_retries": 0} if draft else {}
     logger.info("开始 TickFlow 能力探测")
-    with TickFlow(api_key=api_key, base_url=probe_base, **options) as tf:
+    with TickFlowHTTPClient(api_key=api_key, base_url=probe_base, **options) as tf:
         return _probe_service(tf, tiers, api_key, draft=draft)
 
 
@@ -206,7 +209,7 @@ def _probe_service(tf, tiers: dict, key: str, *, draft: bool) -> tuple[Capabilit
         if Cap.KLINE_DAILY_BY_SYMBOL not in available:
             return CapabilitySet(available), log, transient_failed
 
-    # 全部用 keyword-only 形式调用,符合 SDK 真实签名
+    # 单标的 GET 与批量 POST 对应不同的数据权限。
     # quote.by_symbol
     try_call(Cap.QUOTE_BY_SYMBOL,
              lambda: tf.quotes.get(symbols=[_PROBE_SYMBOL], as_dataframe=False),
@@ -267,7 +270,7 @@ def _probe_service(tf, tiers: dict, key: str, *, draft: bool) -> tuple[Capabilit
              lambda: tf.depth.get(_PROBE_SYMBOL),
              defaults(Cap.DEPTH5))
 
-    # depth5.batch — 批量查(SDK 0.1.23+ 提供 depth.batch,对应官方 /v1/depth/batch 端点)
+    # depth5.batch — 批量查官方 /v1/depth/batch 端点。
     try_call(Cap.DEPTH5_BATCH,
              lambda: tf.depth.batch([_PROBE_SYMBOL]),
              defaults(Cap.DEPTH5_BATCH))

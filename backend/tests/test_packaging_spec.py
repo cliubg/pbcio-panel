@@ -87,20 +87,31 @@ def test_workbench_packaging_does_not_build_or_include_research_engines(monkeypa
     assert marker["profile"] == "workbench"
     assert not any(name.startswith("tivelo_") for name in plan["hiddenimports"])
     assert not any("tivelo-" in str(item) for item in plan["datas"])
+    assert ("tickflow", "metadata") not in plan["datas"]
+    assert "tickflow" in plan["excludes"]
     assert {"tivelo_contracts", "tivelo_data", "tivelo_market_cn", "tivelo_backtest", "tivelo_extensions"} <= set(plan["excludes"])
     assert (str(REPO_ROOT / "LICENSE"), "licenses/tsp") in plan["datas"]
 
 
-@pytest.mark.parametrize("location", ["python_archive", "bundled_wheel"])
+@pytest.mark.parametrize("location", ["python_archive", "bundled_wheel", "tickflow_module", "tickflow_metadata"])
 def test_workbench_audit_rejects_a_mixed_component_even_with_the_correct_marker(monkeypatch, tmp_path, location):
     bundle = tmp_path / "TSP.app"
     resources = bundle / "Contents" / "Resources"
     marker = resources / "app" / "pbcio-build.json"
     marker.parent.mkdir(parents=True)
     marker.write_text('{"product":"PBCIO","profile":"workbench"}', encoding="utf-8")
-    entries = ["app.desktop"]
+    entries = ["app.desktop", "app.tickflow.http_client"]
+    message = "含独立引擎文件"
     if location == "python_archive":
         entries.append("tivelo_data.adapters.cn_daily")
+    elif location == "tickflow_module":
+        entries.append("tickflow._sync")
+        message = "含 TickFlow SDK 文件"
+    elif location == "tickflow_metadata":
+        metadata = resources / "tickflow-0.1.25.dist-info" / "METADATA"
+        metadata.parent.mkdir()
+        metadata.write_bytes(b"fixture")
+        message = "含 TickFlow SDK 文件"
     else:
         wheel = resources / "tivelo-release" / "tivelo_backtest-0.1.0a1-py3-none-any.whl"
         wheel.parent.mkdir()
@@ -117,7 +128,7 @@ def test_workbench_audit_rejects_a_mixed_component_even_with_the_correct_marker(
     readers.CArchiveReader = Reader
     monkeypatch.setitem(sys.modules, "PyInstaller.archive.readers", readers)
     audit = runpy.run_path(str(REPO_ROOT / "scripts" / "audit_pbcio_workbench_bundle.py"))["audit"]
-    with pytest.raises(ValueError, match="含独立引擎文件"):
+    with pytest.raises(ValueError, match=message):
         audit(bundle)
 
 
