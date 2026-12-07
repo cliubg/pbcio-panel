@@ -137,7 +137,7 @@ def test_pbcio_sources_are_registered_in_the_host_catalog(tmp_path):
     assert set(cards['wind']['datasets']) == {'daily', 'fund_profiles', 'fund_managers', 'fund_nav'}
     assert cards['cffex']['datasets'] == ['futures_daily']
     assert cards['cffex']['enabled'] is False
-    assert cards['csrc_eid']['datasets'] == ['fund_nav']
+    assert cards['csrc_eid']['datasets'] == ['fund_nav', 'fund_money_yield']
     assert cards['csrc_eid']['enabled'] is False
     assert cards['csrc_eid']['terms_url'].startswith('https://www.csrc.gov.cn/')
     assert cards['fuyao']['native_plugin'] == 'fuyao'
