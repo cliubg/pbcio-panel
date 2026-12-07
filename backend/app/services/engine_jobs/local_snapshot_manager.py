@@ -18,7 +18,7 @@ from app.services.heavy_job_limiter import (
     shared_heavy_job_limiter,
 )
 from app.services.mining_process_lock import MiningProcessLock, MiningProcessLockError
-from app.tickflow.local_daily import LocalDailyRevisionError
+from app.tickflow.local_daily import LocalDailyAwaitingCoverage, LocalDailyRevisionError
 from app.tickflow.repository import DataStore, KlineRepository, daily_dirname
 
 from .artifact_records import ArtifactReference, read_document
@@ -61,7 +61,7 @@ class LocalDailySnapshotManager:
             self.thread = threading.Thread(target=self._loop, name="pbcio-local-daily", daemon=True)
             self.thread.start()
 
-    def submit(self, request: LocalDailyRequest):
+    def submit(self, request: LocalDailyRequest, *, require_verified=False):
         if self.stopping.is_set():
             raise JobError("UNAVAILABLE", "本地日线快照服务正在退出")
         existing = self.store.find_request(request.idempotency_key, local_daily=True)
@@ -71,7 +71,13 @@ class LocalDailySnapshotManager:
             return self.store.get(existing.plan_id)
         if request.end >= cn_today():
             raise ValueError("只可生成已经结束的交易日快照")
-        revision = self.repo.local_daily_snapshot_revision(request.start, request.end)
+        if require_verified:
+            inputs = self.repo.read_local_daily_snapshot(
+                list(request.symbols), request.start, request.end, require_verified=True,
+            )
+            revision = inputs.revision
+        else:
+            revision = self.repo.local_daily_snapshot_revision(request.start, request.end)
         state = self.store.create(LocalDailyPlan(request=request, source_revision=revision))
         self.wake.set()
         return state
@@ -126,8 +132,11 @@ class LocalDailySnapshotManager:
                 return False
             days = self._closed_days(cn_today() if today is None else today)
             for state in schedules:
-                delivery = self.schedules.pending(state)
-                if delivery is None:
+                delivery = self.schedules.latest_delivery(state)
+                if delivery and delivery["status"] == "submitted":
+                    if not self._settle_delivery(state, delivery):
+                        continue
+                if not delivery or delivery["status"] != "pending":
                     next_day = self._next_published_day(days, state["last_cutoff"])
                     if next_day is None:
                         continue
@@ -135,6 +144,31 @@ class LocalDailySnapshotManager:
                 if self._submit_delivery(state, delivery):
                     return True
             return False
+
+    def _settle_delivery(self, state, delivery):
+        job = self.store.get(delivery["job_id"])
+        status = job["status"]
+        if status in {"succeeded", "cancelled"}:
+            return True
+        if status not in {"failed", "interrupted"}:
+            return False
+        stage = job["nodes"][LOCAL_DAILY_STAGE]
+        attempts = stage["attempts"]
+        error = (attempts[-1].get("error") if attempts else None) or {}
+        if error.get("code") == "DATA_CONFLICT" and len(delivery.get("previous_job_ids", ())) < 2:
+            self.schedules.requeue(state, delivery)
+            return True
+        if status == "interrupted":
+            try:
+                self.retry(job["job_id"])
+                return False
+            except JobError as exc:
+                error = {"code": exc.code, "message": str(exc)}
+        self.schedules.failed(state, delivery, JobError(
+            error.get("code", "SNAPSHOT_FAILED"),
+            error.get("message", "日线快照未能发布，请查看任务记录"),
+        ))
+        return False
 
     def _submit_delivery(self, state, delivery):
         end = date.fromisoformat(delivery["trading_date"])
@@ -144,9 +178,9 @@ class LocalDailySnapshotManager:
             idempotency_key=delivery["request_key"], symbols=request["symbols"], start=start, end=end,
         )
         try:
-            if self.store.find_request(local_request.idempotency_key, local_daily=True) is None:
-                self.repo.local_daily_snapshot_revision(end, end)
-            job = self.submit(local_request)
+            job = self.submit(local_request, require_verified=True)
+        except LocalDailyAwaitingCoverage as exc:
+            self.schedules.waiting(state, delivery, "WAITING_FACTOR_COVERAGE", str(exc))
         except (OSError, ValueError):
             self.schedules.waiting(state, delivery)
         except JobError as exc:

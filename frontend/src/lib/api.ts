@@ -5589,6 +5589,14 @@ export interface PipelineJob {
     daily_days?: number
     adj_factor_symbols?: number
     adj_coverage?: { start: string | null; through: string | null; confirmed_symbols: number; requested_symbols: number } | null
+    adj_followup?: {
+      status: 'waiting' | 'complete' | 'retry_limit'
+      target_date: string
+      remaining_symbols: number
+      pending_indicator_symbols: number
+      attempt: number
+      next_retry_at: string | null
+    }
     /** 独立除权因子同步: 本轮写入/合并的因子行数 */
     adj_written?: number
     enriched_days?: number

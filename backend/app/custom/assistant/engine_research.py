@@ -140,7 +140,7 @@ def _schedule_values(ctx, selection):
         value["schedule_key"] = request.get("schedule_key")
         if item.get("kind") == "local_daily":
             symbols = request["symbols"]
-            value.update(trigger="本地已结束交易日日K归档", window_days=request["window_days"],
+            value.update(trigger="本地已结束交易日的日线归档和复权区间核验", window_days=request["window_days"],
                          symbol_count=len(symbols), symbols=symbols[:20])
         return value
 
@@ -153,7 +153,8 @@ def _schedule_values(ctx, selection):
     return {
         "view": "schedules", "schedule": summary(schedule),
         "deliveries": [
-            _fields(item, ("delivery_id", "due_at", "status", "trading_date", "job_id", "error")) for item in deliveries
+            _fields(item, ("delivery_id", "due_at", "status", "trading_date", "job_id", "previous_job_ids", "error"))
+            for item in deliveries
         ],
     }
 

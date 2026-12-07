@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -22,12 +22,18 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import settings
+from app.data_providers.base import ProviderRequestError
 from app.indicators.pipeline import filter_halt_days, run_pipeline
-from app.market_time import cn_now, cn_today
+from app.market_time import CN_TZ, cn_now, cn_today
 from app.parquet import parquet_glob
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
-from app.tickflow.adjustment_coverage import adjustment_coverage_summary
+from app.services.adjustment_followup import AdjustmentFollowup, due_adjustment_followup
+from app.tickflow.adjustment_coverage import (
+    acknowledge_adjustment_rebuild,
+    adjustment_coverage_summary,
+    pending_adjustment_rebuild,
+)
 from app.tickflow.capabilities import Cap, CapabilitySet
 from app.tickflow.local_daily import archived_daily_symbols
 from app.tickflow.pools import get_pool
@@ -419,6 +425,7 @@ def run_now(
     #     (这两类分支不拉历史日K, 除权不能用日K范围, 只能兜底最近几日)
     written_adj = 0
     adj_coverage = None
+    adjustment_path = repo.store.data_dir / "adj_factor" / "all.parquet"
     affected_symbols: list[str] = []
     adj_provider = _prefs.get_adj_factor_provider()
     can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
@@ -446,7 +453,7 @@ def run_now(
             on_chunk_done=_adj_chunk_progress,
         )
         adj_coverage = adjustment_coverage_summary(
-            repo.store.data_dir / "adj_factor" / "all.parquet", adj_symbols, adj_start.date(), adj_end.date(),
+            adjustment_path, adj_symbols, adj_start.date(), adj_end.date(),
         )
         if affected_symbols:
             _refresh_single_view(repo, "adj_factor")
@@ -470,6 +477,8 @@ def run_now(
     #     - 无新日期 + 有新除权因子 → 增量: 只重算受影响个股的全部日期
     #     - 无新日期 + 无变化 → 跳过
     enriched_dir = repo.store.data_dir / "kline_daily_enriched"
+    pending_rebuild = pending_adjustment_rebuild(adjustment_path)
+    symbols_to_recompute = sorted(set(affected_symbols).union(pending_rebuild.symbols if pending_rebuild else ()))
     enriched_exists = enriched_dir.exists() and any(enriched_dir.glob("date=*"))
     daily_dir = repo.store.data_dir / "kline_daily"
     daily_days = len(list(daily_dir.glob("date=*"))) if daily_dir.exists() else 0
@@ -524,7 +533,6 @@ def run_now(
         logger.info("compute_enriched: full rebuild done, %d days", new_enriched_days)
     elif forward_incremental:
         # 往后新增日期: 增量补新区块 + 受影响个股全日期重算
-        symbols_to_recompute = list(set(affected_symbols)) if affected_symbols else []
         emit("compute_enriched", 65,
              f"增量计算 enriched (新日期 + {len(symbols_to_recompute)} 只个股重算)…"
              if symbols_to_recompute else "增量计算 enriched (新日期)…")
@@ -538,17 +546,18 @@ def run_now(
         new_enriched_days = len(list(enriched_dir.glob("date=*")))
         emit("compute_enriched", 88, f"enriched 完成,覆盖 {new_enriched_days} 天")
         logger.info("compute_enriched: forward incremental done, %d days", new_enriched_days)
-    elif affected_symbols:
+    elif symbols_to_recompute:
         # 无新日期,仅除权因子变更 → 只重算受影响个股的全部日期
-        emit("compute_enriched", 65, f"增量计算 enriched ({len(affected_symbols)} 只个股)…")
-        logger.info("compute_enriched: adj_factor incremental, %d symbols", len(affected_symbols))
-        written_enriched = run_pipeline(symbols=affected_symbols, on_batch_done=_enriched_batch_progress)
-        emit("compute_enriched", 88, f"enriched 完成,{len(affected_symbols)} 只个股")
+        emit("compute_enriched", 65, f"增量计算 enriched ({len(symbols_to_recompute)} 只个股)…")
+        logger.info("compute_enriched: adj_factor incremental, %d symbols", len(symbols_to_recompute))
+        written_enriched = run_pipeline(symbols=symbols_to_recompute, on_batch_done=_enriched_batch_progress)
+        emit("compute_enriched", 88, f"enriched 完成,{len(symbols_to_recompute)} 只个股")
     else:
         written_enriched = 0
         logger.info("compute_enriched: skip (no new daily, no adj_factor changes)")
     _refresh_single_view(repo, "kline_enriched")
     _invalidate("enriched")
+    acknowledge_adjustment_rebuild(adjustment_path, pending_rebuild)
 
     # Step 2.1: 数据充足性可见化 (#303) — 空库首跑/仅当日实时覆写 1 天的库,
     # 均线/动量/量比等指标暖机不足, 管道各 stage 都"成功"但策略会静默全 0。
@@ -879,6 +888,8 @@ def run_adj_factor_sync(
     repo: KlineRepository,
     capset: CapabilitySet,
     on_progress: ProgressCb | None = None,
+    *,
+    followup: AdjustmentFollowup | None = None,
 ) -> dict:
     """独立同步除权因子(数据页单独按钮)。
 
@@ -891,8 +902,6 @@ def run_adj_factor_sync(
     局部重算(全部日期) → kline_enriched 视图刷新 → 两表缓存失效。
     enriched 尚未构建时跳过重算 (全量计算是盘后管道的职责)。
     """
-    from datetime import datetime
-
     emit = on_progress or _noop
     adj_provider = _prefs.get_adj_factor_provider()
     if not (capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"):
@@ -905,9 +914,14 @@ def run_adj_factor_sync(
         }
 
     emit("resolve_universe", 5, "解析股票目录和已归档的日线…")
-    store_min = repo.earliest_daily_date()
-    end = cn_now()
-    universe = _adjustment_symbols(repo, _resolve_universe(capset, repo), store_min, end.date())
+    if followup:
+        store_min = followup.start
+        end = datetime.combine(followup.end, time.max, tzinfo=CN_TZ)
+        universe = list(followup.symbols)
+    else:
+        store_min = repo.earliest_daily_date()
+        end = cn_now()
+        universe = _adjustment_symbols(repo, _resolve_universe(capset, repo), store_min, end.date())
     emit("resolve_universe", 10, f"标的池规模:{len(universe)} 只")
 
     def _adj_chunk_progress(cur: int, tot: int) -> None:
@@ -925,11 +939,15 @@ def run_adj_factor_sync(
         len(universe), window_label,
     )
     emit("sync_adj", 10, f"获取除权因子 [{window_label}, {len(universe)} 只]…")
-    written_adj, affected = kline_sync.sync_adj_factor(
-        universe, repo, capset,
-        start_time=start, end_time=end,
-        on_chunk_done=_adj_chunk_progress,
-    )
+    if followup and not followup.fetch_symbols:
+        written_adj, affected = 0, []
+    else:
+        requested = list(followup.fetch_symbols) if followup else universe
+        kwargs = {"expected_provider": followup.provider} if followup else {}
+        written_adj, affected = kline_sync.sync_adj_factor(
+            requested, repo, capset, start_time=start, end_time=end,
+            on_chunk_done=_adj_chunk_progress, **kwargs,
+        )
     affected = sorted(set(affected))
     _refresh_single_view(repo, "adj_factor")
     emit("sync_adj", 65,
@@ -937,30 +955,35 @@ def run_adj_factor_sync(
     _invalidate("adj_factor")
 
     # enriched 局部重算: 与管道「无新日期 + 有新除权因子」分支同语义 (只重算受影响个股)
+    adjustment_path = repo.store.data_dir / "adj_factor" / "all.parquet"
+    pending_rebuild = pending_adjustment_rebuild(adjustment_path)
+    symbols_to_recompute = sorted(set(affected).union(pending_rebuild.symbols if pending_rebuild else ()))
     enriched_dir = repo.store.data_dir / "kline_daily_enriched"
     enriched_exists = enriched_dir.exists() and any(enriched_dir.glob("date=*"))
     written_enriched = 0
-    if affected and enriched_exists:
+    if symbols_to_recompute and enriched_exists:
         def _enriched_batch_progress(cur: int, tot: int) -> None:
             emit("compute_enriched", 65 + int(30 * cur / tot),
                  f"计算指标 批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
 
-        emit("compute_enriched", 65, f"增量计算 enriched ({len(affected)} 只个股)…")
-        logger.info("compute_enriched: adj_factor incremental (standalone), %d symbols", len(affected))
-        written_enriched = run_pipeline(symbols=affected, on_batch_done=_enriched_batch_progress)
+        emit("compute_enriched", 65, f"增量计算 enriched ({len(symbols_to_recompute)} 只个股)…")
+        logger.info("compute_enriched: adj_factor incremental (standalone), %d symbols", len(symbols_to_recompute))
+        written_enriched = run_pipeline(symbols=symbols_to_recompute, on_batch_done=_enriched_batch_progress)
         _refresh_single_view(repo, "kline_enriched")
-        emit("compute_enriched", 95, f"enriched 完成,{len(affected)} 只个股")
+        emit("compute_enriched", 95, f"enriched 完成,{len(symbols_to_recompute)} 只个股")
         _invalidate("enriched")
-    elif affected:
+        acknowledge_adjustment_rebuild(adjustment_path, pending_rebuild)
+    elif symbols_to_recompute:
         logger.info("standalone adj sync: enriched 未构建, 跳过局部重算 (交由盘后管道全量计算)")
 
-    emit("done", 100, "完成")
+    if followup is None:
+        emit("done", 100, "完成")
     return {
         "universe_size": len(universe),
         "adj_written": written_adj,
         "adj_factor_symbols": len(affected),
         "adj_coverage": adjustment_coverage_summary(
-            repo.store.data_dir / "adj_factor" / "all.parquet", universe, store_min, end.date(),
+            adjustment_path, universe, store_min, end.date(),
         ),
         "enriched_days": written_enriched,
         "skipped_stages": [],
@@ -1066,6 +1089,7 @@ def _run_tracked(fn, job_label: str) -> bool:
         try_acquire_run_slot,
     )
 
+    job_store.reap_stale()
     job_id, is_new = job_store.create()
     if not is_new:
         logger.info("scheduled %s 跳过: 已有活跃任务在运行 (job_id=%s)", job_label, job_id)
@@ -1109,6 +1133,60 @@ def _scheduled_pipeline_task(pipeline_fn) -> None:
         logger.exception(
             "scheduled lab enqueue failed; daily pipeline remains succeeded"
         )
+
+
+def _scheduled_adjustment_followup(repo: KlineRepository, capset: CapabilitySet) -> None:
+    try:
+        followup = due_adjustment_followup(repo.store.data_dir, cn_now())
+    except (OSError, ValueError, KeyError, pl.exceptions.PolarsError):
+        logger.exception("未能核对盘后除权复核状态")
+        return
+    if followup is None:
+        return
+
+    def run(on_progress=None):
+        emit = on_progress or _noop
+        followup.reserve()
+        app_state = _get_app_state()
+        capset_live = getattr(app_state, "capabilities", None) or capset
+        qs = getattr(app_state, "quote_service", None)
+        emit("sync_adj", 5, f"复核 {followup.end} 除权数据，尝试第 {followup.attempt} 次")
+        try:
+            if qs:
+                with qs.paused():
+                    result = run_adj_factor_sync(repo, capset_live, on_progress=emit, followup=followup)
+            else:
+                result = run_adj_factor_sync(repo, capset_live, on_progress=emit, followup=followup)
+        except ProviderRequestError as exc:
+            logger.warning("盘后除权复核未取得数据: %s", exc)
+            result = {}
+            emit("sync_adj", 90, "复权来源本次未返回有效数据")
+        finally:
+            repo.refresh_cache()
+
+        status = followup.result(repo.store.data_dir / "adj_factor" / "all.parquet")
+        result["adj_followup"] = status
+        if status["status"] != "complete":
+            remaining = status["remaining_symbols"]
+            message = f"仍有 {remaining} 只股票等待复权区间核验" if remaining else (
+                f"仍有 {status['pending_indicator_symbols']} 只股票等待指标重算"
+            )
+            if status["next_retry_at"]:
+                message += f"，下次复核 {followup.next_retry:%m-%d %H:%M}"
+            else:
+                message += "，自动复核次数已用完"
+                logger.warning("盘后除权复核 %s：%s", followup.end, message)
+                if qs:
+                    qs.push_alerts([{
+                        "source": "market", "type": "adjustment_followup", "severity": "warn",
+                        "message": f"{followup.end} 盘后除权复核，{message}",
+                    }])
+        else:
+            message = f"{followup.end} 除权区间已核实"
+        emit("done", 100, message)
+        return result
+
+    _run_tracked(run, "adjustment_followup")
 
 
 # ================================================================
@@ -1405,6 +1483,17 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
                             timezone="Asia/Shanghai"),
         id="daily_pipeline",
         misfire_grace_time=3600,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_adjustment_followup,
+        trigger=IntervalTrigger(minutes=15, timezone=CN_TZ),
+        args=(repo, capset),
+        id="adjustment_followup",
+        next_run_time=cn_now() + timedelta(seconds=20),
+        misfire_grace_time=120,
+        coalesce=True,
+        max_instances=1,
         replace_existing=True,
     )
 

@@ -1707,13 +1707,14 @@ class KlineRepository:
         return local_daily_snapshot_revision(self.store.data_dir / daily_dirname("stock"), start, end)
 
     def read_local_daily_snapshot(
-        self, symbols: list[str], start: date, end: date, *, expected_revision: str | None = None,
+        self, symbols: list[str], start: date, end: date, *,
+        expected_revision: str | None = None, require_verified: bool = False,
     ):
         from app.tickflow.local_daily import read_local_daily_snapshot
 
         return read_local_daily_snapshot(
             self.store.data_dir / daily_dirname("stock"), symbols, start, end,
-            expected_revision=expected_revision,
+            expected_revision=expected_revision, require_verified=require_verified,
         )
 
     def get_index_daily(

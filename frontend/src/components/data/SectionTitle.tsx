@@ -44,6 +44,9 @@ export function HistoryRow({ job, onClick }: { job: any; onClick: () => void }) 
           if (r.adj_factor_symbols != null && r.daily_days == null) parts.push(`除权变更 ${r.adj_factor_symbols}只`)
           const coverage = job.result.adj_coverage
           if (coverage?.through) parts.push(`已核至 ${coverage.through} · ${coverage.confirmed_symbols}/${coverage.requested_symbols}只`)
+          const followup = job.result.adj_followup
+          if (followup) parts.push(followup.status === 'complete' ? '盘后复核完成'
+            : followup.status === 'waiting' ? '等待下次复核' : '已达复核次数上限')
           if (r.enriched_days != null) parts.push(`enriched ${r.enriched_days}行`)
           if (r.minute_rows != null) parts.push(`分钟K ${r.minute_rows}行`)
           if (r.earliest_after && r.earliest_before) {

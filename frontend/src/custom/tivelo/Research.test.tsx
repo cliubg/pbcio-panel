@@ -238,7 +238,7 @@ test('saves and enables a local daily plan through the existing schedules view w
   expect(create).toHaveBeenCalledWith({ schedule_key: '盘后快照', symbols: ['600000.SH'], window_days: 180 })
   await click('启用计划')
   expect(enable).toHaveBeenCalledWith(identity, true)
-  expect(host.textContent).toContain('本地日K归档后')
+  expect(host.textContent).toContain('日K归档且复权区间核验后')
   expect(host.textContent).toContain('180 个自然日')
 })
 

@@ -10,7 +10,10 @@ from datetime import date, datetime
 from types import SimpleNamespace
 
 import polars as pl
+import pytest
 
+from app.data_providers import custom
+from app.data_providers.adjustment import AdjustmentBatch, AdjustmentWindow
 from app.jobs import daily_pipeline
 from app.services import kline_sync
 
@@ -116,6 +119,39 @@ def test_detail_backfill_does_not_recompute_enriched(monkeypatch, tmp_path):
     assert invalidated == ["adj_factor"], "enriched 未动则不失效"
     assert result["adj_factor_symbols"] == 0
     assert result["enriched_days"] == 0
+
+
+def test_factor_recompute_survives_interruption_after_archive_commit(monkeypatch, tmp_path):
+    repo = _repo(tmp_path, earliest_daily=date(2025, 7, 1))
+    (tmp_path / "kline_daily_enriched" / "date=2025-07-02").mkdir(parents=True)
+    symbol = "600519.SH"
+    stock = frozenset({symbol})
+    first, last = date(2025, 7, 1), date(2025, 7, 2)
+    frame = pl.DataFrame({"symbol": [symbol], "trade_date": [last], "ex_factor": [1.2]})
+    provider = SimpleNamespace(get_adj_factor_batch=lambda *_args, **_kw: AdjustmentBatch(
+        frame, AdjustmentWindow(first, last, last, stock, stock),
+    ))
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda *_args: True)
+    monkeypatch.setattr(custom, "get_provider", lambda _name: provider)
+    monkeypatch.setattr(daily_pipeline._prefs, "get_adj_factor_provider", lambda: "fuyao")
+    monkeypatch.setattr(daily_pipeline, "_resolve_universe", lambda *_args: [symbol])
+    monkeypatch.setattr(daily_pipeline, "_refresh_single_view", lambda *_args: None)
+    monkeypatch.setattr(daily_pipeline, "_invalidate", lambda *_args: None)
+    attempts = []
+
+    def recompute(*, symbols, **_kw):
+        attempts.append(symbols)
+        if len(attempts) == 1:
+            raise RuntimeError("指标重算中断")
+        return 1
+
+    monkeypatch.setattr(daily_pipeline, "run_pipeline", recompute)
+    with pytest.raises(RuntimeError, match="指标重算中断"):
+        daily_pipeline.run_adj_factor_sync(repo, _capset(False))
+    assert pl.read_parquet(tmp_path / "adj_factor" / "all.parquet")["ex_factor"].to_list() == [1.2]
+    assert daily_pipeline.run_adj_factor_sync(_repo(tmp_path, first), _capset(False))["adj_written"] == 0
+    assert daily_pipeline.run_adj_factor_sync(_repo(tmp_path, first), _capset(False))["enriched_days"] == 0
+    assert attempts == [[symbol], [symbol]]
 
 
 def test_skips_recompute_when_enriched_not_built(monkeypatch, tmp_path):

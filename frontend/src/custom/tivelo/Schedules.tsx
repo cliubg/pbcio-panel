@@ -73,7 +73,7 @@ function ScheduleDetail({ id, onJob }: { id: string, onJob: (id: string) => void
         : publication ? `计划已暂停（${record.last_error.code}）。修复数据流或任务输入后，重新启用会从上次确认位置继续。` : `计划已暂停（${record.last_error.code}），请核对输入或日历。`} />)}
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
       {record.kind === 'local_daily' ? <>
-        <dt className="text-secondary">触发方式</dt><dd>本地日K归档后</dd>
+        <dt className="text-secondary">触发方式</dt><dd>日K归档且复权区间核验后</dd>
         <dt className="text-secondary">标的</dt><dd className="break-words">{record.request.symbols.join('、')}</dd>
         <dt className="text-secondary">快照窗口</dt><dd>{record.request.window_days} 个自然日</dd>
         <dt className="text-secondary">已提交到</dt><dd>{record.last_cutoff || '—'}</dd>

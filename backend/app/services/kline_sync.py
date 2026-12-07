@@ -44,6 +44,7 @@ from app.services.shared_work import SharedWork, WorkBusyError
 from app.tickflow.adjustment_coverage import (
     adjustment_coverage_metadata,
     archived_adjustment_metadata,
+    record_adjustment_changes,
 )
 from app.tickflow.capabilities import Cap, CapabilitySet
 from app.tickflow.client import get_client
@@ -658,7 +659,8 @@ def _align_adj_factor_frame(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def _merge_adj_factor_store(
-    out: Path, new_data: pl.DataFrame, *, provider: str = "", window: AdjustmentWindow | None = None,
+    out: Path, new_data: pl.DataFrame, *,
+    provider: str = "", window: AdjustmentWindow | None = None, track_rebuild: bool = False,
 ) -> tuple[int, list[str]]:
     """合并写入 adj_factor 的 all.parquet, 返回 (新增行数, 因子发生变化的 symbol 列表)。
 
@@ -695,9 +697,11 @@ def _merge_adj_factor_store(
         )
         previous = archived_adjustment_metadata(out)
         metadata = adjustment_coverage_metadata(previous, changes.select(keys), provider, window)
+        affected_symbols = sorted(set(affected["symbol"].to_list()))
+        record_adjustment_changes(out, previous, metadata, affected_symbols if track_rebuild else [])
         if metadata != previous or not merged.equals(existing) or not out.is_file():
             _atomic_write_parquet(merged, out, metadata=metadata or None)
-    return added, sorted(set(affected["symbol"].to_list()))
+    return added, affected_symbols
 
 
 def sync_adj_factor(symbols: list[str], repo: KlineRepository,
@@ -705,7 +709,7 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
                     start_time: datetime | None = None,
                     end_time: datetime | None = None,
                     on_chunk_done: Callable[[int, int], None] | None = None,
-                    asset_type: str = "stock") -> tuple[int, list[str]]:
+                    asset_type: str = "stock", *, expected_provider: str | None = None) -> tuple[int, list[str]]:
     """同步除权因子(Starter+)。SDK 接口:`tf.klines.ex_factors(symbols=...)`。
 
     支持增量: 传 start_time/end_time 只拉取该时间范围内的新除权事件。
@@ -717,6 +721,8 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
         return 0, []
 
     provider_name = preferences.get_adj_factor_provider()
+    if expected_provider and provider_name != expected_provider:
+        raise ProviderRequestError("复权因子来源已切换，下一轮将按当前来源重新核对")
     if provider_name != "tickflow":
         from app.data_providers import custom as custom_sources
         if custom_sources.provider_has_dataset(provider_name, "adj_factor"):
@@ -727,12 +733,16 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
             if asset_type == "stock" and callable(fetch_batch):
                 batch = fetch_batch(symbols, **kwargs)
                 new_data, window = batch.events, batch.window
+                if expected_provider and preferences.get_adj_factor_provider() != expected_provider:
+                    raise ProviderRequestError("取数期间复权因子来源已切换")
                 if window is not None:
                     logger.info(
                         "%s 除权覆盖 %s ~ %s：%d/%d 只，来源批次 %s",
                         provider_name, window.start, window.end, len(window.covered_symbols), len(symbols), window.release,
                     )
             else:
+                if expected_provider:
+                    raise ProviderRequestError("当前来源暂时无法提供除权区间证明")
                 new_data = provider.get_adj_factors(symbols, **kwargs)
             if new_data.is_empty() and window is None:
                 # 扶摇等自定义源对 ETF 直接空返回, 与「该 ETF 无除权」无法区分;
@@ -747,11 +757,14 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
             else:
                 factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
                 added, affected = _merge_adj_factor_store(
-                    repo.store.data_dir / factor_dir / "all.parquet", new_data, provider=provider_name, window=window,
+                    repo.store.data_dir / factor_dir / "all.parquet", new_data,
+                    provider=provider_name, window=window, track_rebuild=asset_type == "stock",
                 )
                 return added, affected
         # 自定义源未配置 adj_factor → 回退 TickFlow
 
+    if expected_provider:
+        raise ProviderRequestError("当前来源暂时无法提供复权因子")
     if not capset.has(Cap.ADJ_FACTOR):
         _log_cap_unavailable("adj_factor", "除权因子同步")
         return 0, []
@@ -807,7 +820,9 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
     new_data = pl.concat(all_dfs, how="diagonal_relaxed") if len(all_dfs) > 1 else all_dfs[0]
 
     factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
-    added, affected = _merge_adj_factor_store(repo.store.data_dir / factor_dir / "all.parquet", new_data)
+    added, affected = _merge_adj_factor_store(
+        repo.store.data_dir / factor_dir / "all.parquet", new_data, track_rebuild=asset_type == "stock",
+    )
     logger.info("adj_factor merged: +%d new rows, %d changed symbols, %d fetched / %d symbols",
                 added, len(affected), new_data.height, len(symbols))
     return added, affected

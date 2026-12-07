@@ -111,14 +111,13 @@ class LocalDailySchedules:
             ).fetchall()
         return [json.loads(row[0]) for row in rows]
 
-    def pending(self, state):
+    def latest_delivery(self, state):
         identity = state["last_delivery_id"]
         if identity is None:
             return None
         with self.jobs.connection() as db:
             row = db.execute("SELECT state FROM local_daily_deliveries WHERE id=?", (identity,)).fetchone()
-        delivery = json.loads(row[0]) if row is not None else None
-        return delivery if delivery and delivery["status"] == "pending" else None
+        return json.loads(row[0]) if row is not None else None
 
     def reserve(self, state, trading_date: date):
         schedule_id = state["schedule_id"]
@@ -171,6 +170,14 @@ class LocalDailySchedules:
         delivery.update(status="failed", error={"code": error.code, "message": str(error)})
         state.update(enabled=False, last_error=delivery["error"])
         self._update_delivery(state, delivery)
+
+    def requeue(self, state, delivery):
+        previous = [*delivery.get("previous_job_ids", ()), delivery["job_id"]]
+        delivery.update(
+            status="pending", job_id=None, plan_id=None, previous_job_ids=previous,
+            request_key=f"local-schedule.{delivery['delivery_id']}.{len(previous)}",
+        )
+        self.waiting(state, delivery, "DATA_CONFLICT", "归档版本已更新，正在重新核验同一交易日")
 
     def submitted(self, state, delivery, job):
         delivery.update(status="submitted", job_id=job["job_id"], plan_id=job["plan_id"], error=None)

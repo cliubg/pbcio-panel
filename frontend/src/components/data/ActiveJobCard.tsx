@@ -1,6 +1,6 @@
 import { useRef, useMemo, useEffect, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
-import { Loader2, CheckCircle2, XCircle } from 'lucide-react'
+import { Clock, Loader2, CheckCircle2, XCircle } from 'lucide-react'
 import { formatDuration, formatLogTime } from '@/lib/format'
 import { Pill } from './StatCard'
 import type { PipelineJob } from '@/lib/api'
@@ -66,7 +66,13 @@ export function ActiveJobCard({ job }: { job: PipelineJob }) {
     succeeded: { icon: CheckCircle2, color: 'text-bear',     label: '完成',   spinning: false, border: 'border-bear/30',   bg: 'bg-bear/5' },
     failed:    { icon: XCircle,     color: 'text-danger',   label: '失败',   spinning: false, border: 'border-danger/40', bg: 'bg-danger/5' },
   } as const
-  const meta = statusMap[job.status]
+  const followup = job.result?.adj_followup
+  const awaiting = followup?.status === 'waiting'
+  const exhausted = followup?.status === 'retry_limit'
+  const meta = awaiting || exhausted
+    ? { icon: Clock, label: awaiting ? '等待下次复核' : '已达复核次数上限', color: 'text-warning',
+        spinning: false, border: 'border-warning/35', bg: 'bg-warning/5' }
+    : statusMap[job.status]
   const Icon = meta.icon
   const isDone = job.status === 'succeeded' || job.status === 'failed'
   const stageLabel = isDone ? meta.label : (STAGE_LABELS[job.stage] ?? job.stage)
@@ -130,6 +136,17 @@ export function ActiveJobCard({ job }: { job: PipelineJob }) {
             <span>至</span>
             <time className="whitespace-nowrap" dateTime={coverage.through}>{coverage.through}</time>
           </>,
+        })
+        if (followup) pills.push({
+          label: `盘后复核 · ${followup.target_date}`,
+          value: followup.status === 'complete' ? '已核实' : followup.remaining_symbols
+            ? `${followup.remaining_symbols} 只待核`
+            : `${followup.pending_indicator_symbols} 只待重算`,
+          detail: followup.next_retry_at && <time dateTime={followup.next_retry_at}>
+            下次约 {new Date(followup.next_retry_at).toLocaleString('zh-CN', {
+              month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai',
+            })}
+          </time>,
         })
         if (job.result.enriched_days != null) pills.push({ label: 'enriched', value: cell(null, `${job.result.enriched_days} 行`) })
         if (job.result.remaining_gaps != null) pills.push({ label: '剩余缺口', value: `${job.result.remaining_gaps} 条` })

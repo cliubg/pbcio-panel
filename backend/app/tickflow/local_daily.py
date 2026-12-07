@@ -21,6 +21,10 @@ class LocalDailyRevisionError(ValueError):
     """The requested local archive was replaced after snapshot admission."""
 
 
+class LocalDailyAwaitingCoverage(ValueError):
+    """The scheduled range has yet to acquire verified adjustment coverage."""
+
+
 @dataclass(frozen=True)
 class LocalDailySnapshotInputs:
     bars: pl.DataFrame
@@ -77,6 +81,17 @@ def archived_daily_symbols(table: Path, start: date, end: date) -> set[str]:
     return set(rows["symbol"])
 
 
+def recent_archived_daily_scope(
+    table: Path, start: date, end: date,
+) -> tuple[date, date, tuple[str, ...]] | None:
+    partitions = _daily_partitions(table, start, end, required=False)
+    if not partitions:
+        return None
+    latest = max(partitions)
+    symbols = archived_daily_symbols(table, latest, latest)
+    return (min(partitions), latest, tuple(sorted(symbols))) if symbols else None
+
+
 def _factor_archive(root: Path) -> _InputFile:
     directory = root / "adj_factor"
     if directory.is_symlink():
@@ -126,7 +141,8 @@ def read_backtest_raw_prices(table: Path, symbols, start: date, end: date) -> pl
 
 
 def read_local_daily_snapshot(
-    table: Path, symbols: list[str], start: date, end: date, *, expected_revision: str | None = None,
+    table: Path, symbols: list[str], start: date, end: date, *,
+    expected_revision: str | None = None, require_verified: bool = False,
 ) -> LocalDailySnapshotInputs:
     if not symbols:
         raise ValueError("请选择至少一只股票")
@@ -137,8 +153,15 @@ def read_local_daily_snapshot(
         if expected_revision is not None and revision != expected_revision:
             raise LocalDailyRevisionError("日 K 或除权因子在检查后已更新，请重新生成快照")
 
+        covered = complete_adjustment_windows(factor_file.path, symbols, start, end)
+        if require_verified and len(covered) != len(set(symbols)):
+            raise LocalDailyAwaitingCoverage(
+                f"等待复权区间核验。{start} 至 {end} 已核 {len(covered)}/{len(set(symbols))} 只股票。"
+            )
         observed_at = datetime.now(UTC)
         rows = _read_raw(partitions, symbols, _BAR_SCHEMA, nullable_columns=True)
+        if require_verified and (rows["symbol"].n_unique() != len(set(symbols)) or end not in rows["date"]):
+            raise ValueError("等待所选股票的本地日 K 完成归档")
         event_query = (
             pl.scan_parquet(factor_file.path, glob=False)
             .filter(pl.col("symbol").is_in(symbols))
@@ -146,7 +169,6 @@ def read_local_daily_snapshot(
             .filter(pl.col("trade_date").is_null() | (pl.col("trade_date") <= end))
         )
         archived_events = guarded_collect(event_query)
-        covered = complete_adjustment_windows(factor_file.path, symbols, start, end)
         if revision != local_daily_snapshot_revision(table, start, end):
             raise LocalDailyRevisionError("生成快照时原始日 K 或除权因子已更新，请重新生成")
     except (OSError, pl.exceptions.PolarsError) as exc:

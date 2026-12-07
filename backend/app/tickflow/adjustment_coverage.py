@@ -5,12 +5,21 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 import polars as pl
 
 from app.data_providers.adjustment import AdjustmentWindow
+from app.services.fs_utils import atomic_write_text
 
 _KEY = "pbcio.adjustment.coverage.v1"
+_REBUILD_KEY = "pbcio.adjustment.enriched_rebuild.v1"
+
+
+@dataclass(frozen=True)
+class AdjustmentRebuild:
+    generation: str
+    symbols: tuple[str, ...]
 
 
 @dataclass(frozen=True, order=True)
@@ -21,8 +30,44 @@ class _Range:
 
 
 def archived_adjustment_metadata(path: Path) -> dict[str, str]:
-    value = pl.read_parquet_metadata(path).get(_KEY) if path.is_file() else None
-    return {_KEY: value} if value is not None else {}
+    source = pl.read_parquet_metadata(path) if path.is_file() else {}
+    return {key: source[key] for key in (_KEY, _REBUILD_KEY) if key in source}
+
+
+def _applied_path(path: Path) -> Path:
+    return path.with_name("enriched-revision")
+
+
+def _pending_rebuild(path: Path, metadata: dict[str, str]) -> AdjustmentRebuild | None:
+    if _REBUILD_KEY not in metadata:
+        return None
+    generation, symbols = json.loads(metadata[_REBUILD_KEY])
+    try:
+        if _applied_path(path).read_text(encoding="utf-8") == generation:
+            return None
+    except FileNotFoundError:
+        pass
+    return AdjustmentRebuild(generation, tuple(symbols))
+
+
+def pending_adjustment_rebuild(path: Path) -> AdjustmentRebuild | None:
+    return _pending_rebuild(path, archived_adjustment_metadata(path))
+
+
+def record_adjustment_changes(
+    path: Path, previous: dict[str, str], metadata: dict[str, str], affected: list[str],
+) -> None:
+    if affected:
+        pending = _pending_rebuild(path, previous)
+        carried = pending.symbols if pending else ()
+        metadata[_REBUILD_KEY] = json.dumps([uuid4().hex, sorted(set(affected).union(carried))], separators=(",", ":"))
+    elif _REBUILD_KEY in previous:
+        metadata[_REBUILD_KEY] = previous[_REBUILD_KEY]
+
+
+def acknowledge_adjustment_rebuild(path: Path, pending: AdjustmentRebuild | None) -> None:
+    if pending is not None:
+        atomic_write_text(_applied_path(path), pending.generation, durable=True)
 
 
 def _load(metadata: dict[str, str]) -> dict[str, list[_Range]]:

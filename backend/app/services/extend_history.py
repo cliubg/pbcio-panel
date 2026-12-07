@@ -23,6 +23,10 @@ from datetime import date, datetime, timedelta
 from app.parquet import parquet_glob
 from app.services import kline_sync
 from app.services.pipeline_jobs import job_store
+from app.tickflow.adjustment_coverage import (
+    acknowledge_adjustment_rebuild,
+    pending_adjustment_rebuild,
+)
 from app.tickflow.capabilities import Cap, CapabilitySet
 from app.tickflow.repository import KlineRepository
 
@@ -187,6 +191,8 @@ def run_extend_history(
     logger.info("extend_history: full enriched rebuild start")
 
     from app.indicators.pipeline import run_pipeline
+    adjustment_path = repo.store.data_dir / "adj_factor" / "all.parquet"
+    pending_rebuild = pending_adjustment_rebuild(adjustment_path)
     written_enriched = run_pipeline()
 
     enriched_dir = repo.store.data_dir / "kline_daily_enriched"
@@ -202,6 +208,7 @@ def run_extend_history(
     _refresh_single_view(repo, "kline_enriched")
     _refresh_single_view(repo, "adj_factor")
     _invalidate(None)
+    acknowledge_adjustment_rebuild(adjustment_path, pending_rebuild)
 
     # 7. 统计结果
     daily_dir = repo.store.data_dir / "kline_daily"

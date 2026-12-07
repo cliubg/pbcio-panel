@@ -39,22 +39,22 @@ def local_workbench(tmp_path, monkeypatch):
         data.close()
 
 
-def publish(repo, *days):
+def publish(repo, *days, price=10.0):
     repo.append_daily(pl.DataFrame({
         "symbol": ["600000.SH"] * len(days),
         "date": list(days),
-        **{column: [10.0] * len(days) for column in ("open", "high", "low", "close")},
+        **{column: [price] * len(days) for column in ("open", "high", "low", "close")},
         "volume": [1000.0] * len(days),
         "amount": [500000.0] * len(days),
     }))
 
 
-def factors(repo):
+def factors(repo, end=date(2025, 7, 3)):
     root = repo.store.data_dir / "adj_factor"
     events = pl.DataFrame({
         "symbol": ["600000.SH"], "trade_date": [date(2025, 6, 30)], "ex_factor": [2.0],
     })
-    start, end = date(2025, 6, 28), date(2025, 7, 3)
+    start = date(2025, 6, 28)
     universe = frozenset({"600000.SH"})
     _merge_adj_factor_store(
         root / "all.parquet", events, provider="fixture",
@@ -111,12 +111,47 @@ def test_free_host_local_schedule_waits_then_captures_and_catches_up(local_workb
     assert not manager.run_scheduled(today=date(2025, 7, 4))
     assert api.post(uri + "/enabled", json={"enabled": True}).status_code == 200
     assert manager.run_scheduled(today=date(2025, 7, 4))
+    assert manager.run_once()
     assert manager.run_scheduled(today=date(2025, 7, 4))
+    assert manager.run_once()
     assert not manager.run_scheduled(today=date(2025, 7, 4))
     assert [item["trading_date"] for item in api.get(uri + "/deliveries").json()["items"]] == [
         "2025-07-03", "2025-07-02", "2025-07-01",
     ]
     assert len(jobs.list(local_daily=True)) == 3
+
+
+def test_local_schedule_waits_for_verified_factors_across_restart(local_workbench):
+    app, api, jobs, repo = local_workbench
+    manager = app.state.local_daily_snapshot_manager
+    end, today = date(2025, 7, 1), date(2025, 7, 2)
+    publish(repo, end)
+    factors(repo, end=date(2025, 6, 30))
+    uri = start(api)
+
+    assert not manager.run_scheduled(today=today)
+    waiting = api.get(uri + "/deliveries").json()["items"][0]
+    assert waiting["status"] == "pending"
+    assert waiting["error"]["code"] == "WAITING_FACTOR_COVERAGE"
+    assert api.get(uri).json()["last_cutoff"] is None
+    assert jobs.list() == []
+
+    assert manager.shutdown()
+    manager = LocalDailySnapshotManager(jobs, repo, autostart=False)
+    app.state.local_daily_snapshot_manager = manager
+    assert not manager.run_scheduled(today=today)
+    assert api.get(uri + "/deliveries").json()["items"] == [waiting]
+
+    factors(repo, end=end)
+    assert manager.run_scheduled(today=today)
+    assert manager.run_once()
+    delivery = api.get(uri + "/deliveries").json()["items"][0]
+    assert delivery["delivery_id"] == waiting["delivery_id"]
+    assert delivery["status"] == "submitted" and delivery["error"] is None
+    snapshot = api.get(f"/api/engine-jobs/{delivery['job_id']}/snapshots/prices").json()
+    assert snapshot["backtest"]["end"] == "2025-07-01"
+    assert not manager.run_scheduled(today=today)
+    assert len(jobs.list()) == 1
 
 
 def test_local_schedule_recovers_the_job_when_delivery_commit_was_interrupted(local_workbench, monkeypatch):
@@ -139,6 +174,34 @@ def test_local_schedule_recovers_the_job_when_delivery_commit_was_interrupted(lo
     assert manager.run_scheduled(today=date(2025, 7, 2))
     assert api.get(uri + "/deliveries").json()["items"][0]["job_id"] == existing
     assert len(jobs.list()) == 1
+
+
+def test_local_schedule_replaces_stale_input_without_skipping_the_trading_day(local_workbench):
+    app, api, jobs, repo = local_workbench
+    manager = app.state.local_daily_snapshot_manager
+    first, second, today = (date(2025, 7, day) for day in (1, 2, 3))
+    publish(repo, first)
+    factors(repo)
+    uri = start(api)
+    assert manager.run_scheduled(today=second)
+    previous = api.get(uri + "/deliveries").json()["items"][0]
+    publish(repo, first, second, price=11.0)
+    assert not manager.run_scheduled(today=today)
+    assert manager.run_once()
+    prior_job = jobs.get(previous["job_id"])
+    assert prior_job["status"] == "failed"
+    assert prior_job["nodes"]["prices.snapshot"]["attempts"][-1]["error"]["code"] == "DATA_CONFLICT"
+
+    assert manager.run_scheduled(today=today)
+    retried = api.get(uri + "/deliveries").json()["items"][0]
+    assert retried["delivery_id"] == previous["delivery_id"]
+    assert retried["job_id"] != previous["job_id"]
+    assert retried["previous_job_ids"] == [previous["job_id"]]
+    assert manager.run_once()
+    assert jobs.get(retried["job_id"])["status"] == "succeeded"
+    assert manager.run_scheduled(today=today)
+    following = api.get(uri + "/deliveries").json()["items"][0]
+    assert following["trading_date"] == second.isoformat()
 
 
 def test_host_listing_preserves_archived_engine_schedule_without_making_it_runnable(local_workbench):
