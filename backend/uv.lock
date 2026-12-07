@@ -1049,19 +1049,18 @@ name = "pbcio-host-core"
 version = "0.1.0"
 source = { editable = "../packages/pbcio-host-core" }
 dependencies = [
-    { name = "httpx" },
     { name = "numpy" },
     { name = "polars" },
-    { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "httpx", marker = "extra == 'http'", specifier = ">=0.27,<1" },
     { name = "numpy", specifier = ">=1.24,<3" },
     { name = "polars", specifier = ">=1.44,<1.45" },
-    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "pyyaml", marker = "extra == 'yaml'", specifier = ">=6,<7" },
 ]
+provides-extras = ["http", "yaml"]
 
 [[package]]
 name = "pefile"

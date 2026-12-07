@@ -263,7 +263,8 @@ def main() -> None:
                     (
                         "import importlib.util,json,platform,importlib.metadata as m; "
                         f"import {name}; "
-                        f"assert all(importlib.util.find_spec(n) is None for n in {sorted(supported[name])!r}); "
+                        f"unexpected = [n for n in {sorted(supported[name])!r} if importlib.util.find_spec(n)]; "
+                        "assert not unexpected, f'unexpected modules in independent installation: {unexpected}'; "
                         f"assert 'site-packages' in {name}.__file__, 'must test the installed wheel'; "
                         "print(json.dumps({'python':platform.python_version(),'os':platform.system(),"
                         "'architecture':platform.machine(),'dependencies':{d.metadata['Name']:d.version "
