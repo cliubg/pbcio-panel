@@ -14,6 +14,7 @@
 """
 import json
 import hashlib
+import os
 import subprocess
 import sys
 from importlib.util import find_spec
@@ -28,6 +29,13 @@ from PyInstaller.utils.hooks import (
 )
 
 _IS_MACOS = sys.platform == "darwin"
+BUILD_PROFILE = os.environ.get("PBCIO_BUILD_PROFILE", "engine-inclusive")
+if BUILD_PROFILE not in {"workbench", "engine-inclusive"}:
+    raise ValueError(f"未知 PBCIO 构建类型：{BUILD_PROFILE}")
+WITH_ENGINES = BUILD_PROFILE == "engine-inclusive"
+ENGINE_MODULES = (
+    "tivelo_contracts", "tivelo_data", "tivelo_market_cn", "tivelo_backtest", "tivelo_extensions",
+)
 
 block_cipher = None
 
@@ -48,6 +56,7 @@ datas = []
 if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
     source_id = hashlib.sha256()
     source_id.update(pbcio_version_file.read_bytes())
+    source_id.update(BUILD_PROFILE.encode("utf-8"))
     for source_file in sorted((ROOT / "backend" / "app").rglob("*.py")):
         source_id.update(source_file.relative_to(ROOT).as_posix().encode())
         source_id.update(source_file.read_bytes())
@@ -57,6 +66,8 @@ if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
             source_id.update(source_file.read_bytes())
     runtime_files = [ROOT / "backend" / "uv.lock", ROOT / "packaging" / "tsp.spec"]
     for package in sorted((ROOT / "packages").iterdir()):
+        if not WITH_ENGINES and package.name != "pbcio-host-core":
+            continue
         if not (package / "src").is_dir():
             continue
         runtime_files.append(package / "pyproject.toml")
@@ -73,8 +84,10 @@ if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
     pbcio_marker.write_text(json.dumps({
         "product": "PBCIO", "product_version": pbcio_version_file.read_text().strip(),
         "upstream_version": "0.4.3", "commit": commit, "build_id": source_id.hexdigest(),
+        "profile": BUILD_PROFILE,
     }), encoding="utf-8")
     datas.append((str(pbcio_marker), "app"))
+    datas.append((str(ROOT / "LICENSE"), "licenses/tsp"))
     host_core = ROOT / "packages" / "pbcio-host-core"
     if host_core.is_dir():
         for filename in ("LICENSE", "NOTICE"):
@@ -190,43 +203,42 @@ for pkg in (
     "uvicorn", "polars", "duckdb", "pyarrow", "httpx", "numpy", "pandas",
     "openai", "platformdirs", "winotify", "plyer", "apscheduler",
     "python-dotenv", "fastexcel", "tdxaidata",
-    "tivelo-contracts", "tivelo-data", "tivelo-market-cn", "tivelo-backtest", "tivelo-extensions", "tzdata",
+    "pbcio-host-core", "tzdata",
 ):
     datas += _safe_metadata(pkg)
 
-# A frozen host cannot recover dependency metadata from the build machine.
-# Build the exact public wheels and include the entire active engine closure.
-release_dir = Path(CONF["workpath"]) / "tivelo-release"
-subprocess.run([sys.executable, str(ROOT / "packaging/build_tivelo_bundle.py"), str(release_dir)], check=True)
-lock_file = release_dir / "compatibility-lock.json"
-engine_lock = json.loads(lock_file.read_text(encoding="utf-8"))
-for pkg in engine_lock["dependencies"]:
-    datas += copy_metadata(pkg)
-datas += [(str(lock_file), "tivelo-release")]
-datas += [(str(release_dir / wheel["filename"]), "tivelo-release") for wheel in engine_lock["wheels"]]
-datas += [(str(ROOT / "packaging/tivelo-conformance.json"), "tivelo-release")]
-schema = Path(find_spec("tivelo_contracts").origin).parent / "wire" / "contracts-v2.schema.json"
-if not schema.is_file():  # Editable development builds keep the schema beside pyproject.toml.
-    schema = ROOT / "packages/tivelo-contracts/schemas/contracts-v2.schema.json"
-datas += [(str(schema), "tivelo_contracts/wire")]
-
-hiddenimports += collect_submodules("tivelo_contracts")
-hiddenimports += collect_submodules("tivelo_data")
-hiddenimports += collect_submodules("tivelo_market_cn")
-hiddenimports += collect_submodules("tivelo_backtest")
-hiddenimports += collect_submodules("tivelo_extensions")
-# Built-in supplier plans use the same source-byte identity in editable, wheel and frozen installs.
-datas += collect_data_files("tivelo_data", include_py_files=True, includes=[
-    "fuyao_daily.py", "fuyao_factors.py", "_http_request.py",
-    "tdx_daily.py", "tdx_connection.py", "tdx_factors.py", "_source_process.py",
-    "adapters/stock_history.py", "adapters/cn_daily.py", "adapters/cn_observation.py", "adapters/v1.py",
-    "adapters/cn_ex_rights.py", "adapters/cn_factor_observation.py", "adapters/cn_factors.py",
-    "legacy/fuyao_history.py", "legacy/tdx_runtime.py", "legacy/frame.py", "legacy/pacing.py",
-])
+if WITH_ENGINES:
+    # A frozen host cannot recover dependency metadata from the build machine.
+    release_dir = Path(CONF["workpath"]) / "tivelo-release"
+    subprocess.run([sys.executable, str(ROOT / "packaging/build_tivelo_bundle.py"), str(release_dir)], check=True)
+    lock_file = release_dir / "compatibility-lock.json"
+    engine_lock = json.loads(lock_file.read_text(encoding="utf-8"))
+    for pkg in engine_lock["dependencies"]:
+        datas += copy_metadata(pkg)
+    for module in ENGINE_MODULES:
+        datas += _safe_metadata(module.replace("_", "-"))
+        hiddenimports += collect_submodules(module)
+    datas += [(str(lock_file), "tivelo-release")]
+    datas += [(str(release_dir / wheel["filename"]), "tivelo-release") for wheel in engine_lock["wheels"]]
+    datas += [(str(ROOT / "packaging/tivelo-conformance.json"), "tivelo-release")]
+    schema = Path(find_spec("tivelo_contracts").origin).parent / "wire" / "contracts-v2.schema.json"
+    if not schema.is_file():  # Editable development builds keep the schema beside pyproject.toml.
+        schema = ROOT / "packages/tivelo-contracts/schemas/contracts-v2.schema.json"
+    datas += [(str(schema), "tivelo_contracts/wire")]
+    # Supplier plans use the same source-byte identity in editable, wheel and frozen installs.
+    datas += collect_data_files("tivelo_data", include_py_files=True, includes=[
+        "fuyao_daily.py", "fuyao_factors.py", "_http_request.py",
+        "tdx_daily.py", "tdx_connection.py", "tdx_factors.py", "_source_process.py",
+        "adapters/stock_history.py", "adapters/cn_daily.py", "adapters/cn_observation.py", "adapters/v1.py",
+        "adapters/cn_ex_rights.py", "adapters/cn_factor_observation.py", "adapters/cn_factors.py",
+        "legacy/fuyao_history.py", "legacy/tdx_runtime.py", "legacy/frame.py", "legacy/pacing.py",
+    ])
+    datas += collect_data_files("tivelo_market_cn", includes=[
+        "calendar_presets/*.json", "quantity_presets/*.json", "fee_presets/*.json", "price_presets/*.json",
+    ])
 datas += collect_data_files("pbcio_host_core", include_py_files=True, includes=[
     "fuyao_history.py", "tdx_runtime.py", "custom_http/transport.py",
 ])
-datas += collect_data_files("tivelo_market_cn", includes=["calendar_presets/*.json", "quantity_presets/*.json", "fee_presets/*.json", "price_presets/*.json"])
 datas += collect_data_files("tzdata")
 
 # ── 随包资源 (只读, 放进 _MEIPASS) ────────────────────────────────────
@@ -262,6 +274,8 @@ excludes = [
     "ruff",
     "mypy",
 ]
+if not WITH_ENGINES:
+    excludes += list(ENGINE_MODULES)
 
 a = Analysis(
     [str(ROOT / "backend" / "app" / "desktop.py")],
@@ -281,8 +295,9 @@ a = Analysis(
 
 # Installer bookkeeping can contain absolute paths to the release machine.
 a.datas = [entry for entry in a.datas if not (
-    ".dist-info/" in entry[0].replace("\\", "/") and
-    Path(entry[0]).name in {"direct_url.json", "uv_build.json", "uv_cache.json"}
+    "__pycache__" in Path(entry[0]).parts or Path(entry[0]).suffix == ".pyc" or
+    (".dist-info/" in entry[0].replace("\\", "/") and
+     Path(entry[0]).name in {"direct_url.json", "uv_build.json", "uv_cache.json"})
 )]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)

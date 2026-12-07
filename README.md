@@ -25,13 +25,15 @@ cd pbcio-panel/frontend
 pnpm install --frozen-lockfile
 pnpm build
 cd ../backend
-uv sync --frozen
+uv sync --frozen --no-default-groups
 DATA_DIR="$HOME/pbcio-data" uv run --no-sync python -m uvicorn app.main:app --host 127.0.0.1 --port 3018
 ```
 
 Git 克隆遇到网络错误时，可[下载开发分支源码 ZIP](https://codeload.github.com/cliubg/pbcio-panel/zip/refs/heads/custom/quant-workbench)。解压后进入 `frontend`，继续构建和启动步骤。
 
 打开 [本机工作台](http://127.0.0.1:3018)，从「设置 → 数据源」打开来源卡片，保存配置并测试连接。同步一段历史后，在对应研究页查看结果。适用于 Windows 的命令、端口占用和现有数据说明见[安装与首次运行](docs/guide/quick-start.md)。银行工作使用请先核对[许可与数据权益](docs/guide/licenses.md)。
+
+在 macOS 上可按[构建工作台候选](docs/guide/development.md#构建和验证)生成安装镜像和构建检验记录。
 
 ## 文档
 

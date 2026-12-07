@@ -10,7 +10,7 @@
 | Tivelo Data、Contracts、Extensions、Market CN、Backtest | 各包下的 `LICENSE`、`LICENSE-MIT` 和 `NOTICE`。已有 MIT 授权持续适用于其所涵盖的材料。另有采用 [PolyForm Noncommercial 许可](https://spdx.org/licenses/PolyForm-Noncommercial-1.0.0.html) 的实现。 |
 | 其他依赖和独立资源 | 各锁定版本、发行物及随附的版权和许可声明。VitePress 文档工具与软件发行依赖分开核对。 |
 
-当前候选软件包含 Tivelo 组件，尚未完成按文件来源及依赖核查，不应视为已获银行工作使用许可。保留原声明，并按对应权利处理授权覆盖、实现替代或发行范围。请以实际版本的随附许可和权利方确认范围为准。
+源码快速开始和 macOS 工作台候选使用隔离的工作台依赖。macOS 构建会检查冻结程序及其随附资源，并保存检查记录。含独立研究引擎的构建另行保留 Tivelo 各包及原许可。银行工作版本仍须完成其余软件许可、数据权益和全部功能核验。见[构建和验证](./development.md#构建和验证)。
 
 主程序和引擎通过 `pbcio-host-core` 共用行情规范化、请求节流、市场时间、仓位策略和日线完整性基础实现。分钟成交判定、截面排名、部分绩效统计及参数优化的网格和打分规则也采用可追溯到原 MIT 版本的实现。组件随附 MIT 文本和逐模块来源说明。其余 Tivelo 组件保留原许可并单独核验。[对应上游源码树和许可](https://github.com/cliubg/pbcio-panel/tree/9975dc6a72a614937ca68e3245e8a77385cda067)
 

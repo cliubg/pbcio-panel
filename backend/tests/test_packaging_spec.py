@@ -9,9 +9,16 @@ app/extensions/loader.py 用 importlib.import_module + pkgutil.iter_modules 在
     保 pkgutil.iter_modules 可枚举(与 fuyao 插件同一处理方式)。
 """
 
+import json
 import re
+import runpy
+import subprocess
+import sys
 from pathlib import Path
+from types import ModuleType
 from xml.etree import ElementTree
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPEC_TEXT = (REPO_ROOT / "packaging" / "tsp.spec").read_text(encoding="utf-8")
@@ -43,6 +50,75 @@ def test_spec_declares_builtin_plugin_tdx():
     assert "app.plugins.tdxquant.client" in SPEC_CODE
     assert "app.plugins.tdxquant.probe" in SPEC_CODE
     assert '"plugins" / "tdxquant" / "plugin.yaml"' in SPEC_CODE  # 源路径必须指向现存目录
+
+
+def test_workbench_packaging_does_not_build_or_include_research_engines(monkeypatch, tmp_path):
+    class StopAtAnalysis(Exception):
+        pass
+
+    def analyze(*args, **kwargs):
+        plan.update(kwargs)
+        raise StopAtAnalysis
+
+    def execute(argv, **kwargs):
+        if argv[0] == "git":
+            return subprocess.CompletedProcess(argv, 0, stdout="test-commit")
+        pytest.fail("工作台包不应构建 Tivelo 引擎轮子")
+
+    config = ModuleType("PyInstaller.config")
+    config.CONF = {"workpath": str(tmp_path)}
+    hooks = ModuleType("PyInstaller.utils.hooks")
+    hooks.collect_all = lambda _name: ([], [], [])
+    hooks.collect_data_files = lambda *_args, **_kwargs: []
+    hooks.collect_submodules = lambda name: [name]
+    hooks.copy_metadata = lambda name: [(name, "metadata")]
+    monkeypatch.setitem(sys.modules, "PyInstaller", ModuleType("PyInstaller"))
+    monkeypatch.setitem(sys.modules, "PyInstaller.config", config)
+    monkeypatch.setitem(sys.modules, "PyInstaller.utils", ModuleType("PyInstaller.utils"))
+    monkeypatch.setitem(sys.modules, "PyInstaller.utils.hooks", hooks)
+    monkeypatch.setenv("PBCIO_BUILD_PROFILE", "workbench")
+    monkeypatch.setattr(subprocess, "run", execute)
+    plan = {}
+
+    with pytest.raises(StopAtAnalysis):
+        runpy.run_path(str(REPO_ROOT / "packaging" / "tsp.spec"),
+                       init_globals={"SPECPATH": str(REPO_ROOT / "packaging"), "Analysis": analyze})
+    marker = json.loads((tmp_path / "pbcio-build.json").read_text(encoding="utf-8"))
+    assert marker["profile"] == "workbench"
+    assert not any(name.startswith("tivelo_") for name in plan["hiddenimports"])
+    assert not any("tivelo-" in str(item) for item in plan["datas"])
+    assert {"tivelo_contracts", "tivelo_data", "tivelo_market_cn", "tivelo_backtest", "tivelo_extensions"} <= set(plan["excludes"])
+    assert (str(REPO_ROOT / "LICENSE"), "licenses/tsp") in plan["datas"]
+
+
+@pytest.mark.parametrize("location", ["python_archive", "bundled_wheel"])
+def test_workbench_audit_rejects_a_mixed_component_even_with_the_correct_marker(monkeypatch, tmp_path, location):
+    bundle = tmp_path / "TSP.app"
+    resources = bundle / "Contents" / "Resources"
+    marker = resources / "app" / "pbcio-build.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_text('{"product":"PBCIO","profile":"workbench"}', encoding="utf-8")
+    entries = ["app.desktop"]
+    if location == "python_archive":
+        entries.append("tivelo_data.adapters.cn_daily")
+    else:
+        wheel = resources / "tivelo-release" / "tivelo_backtest-0.1.0a1-py3-none-any.whl"
+        wheel.parent.mkdir()
+        wheel.write_bytes(b"fixture")
+
+    class Reader:
+        def __init__(self, _filename):
+            self.toc = {"PYZ.pyz": None}
+
+        def open_embedded_archive(self, _filename):
+            return type("PythonArchive", (), {"toc": dict.fromkeys(entries)})()
+
+    readers = ModuleType("PyInstaller.archive.readers")
+    readers.CArchiveReader = Reader
+    monkeypatch.setitem(sys.modules, "PyInstaller.archive.readers", readers)
+    audit = runpy.run_path(str(REPO_ROOT / "scripts" / "audit_pbcio_workbench_bundle.py"))["audit"]
+    with pytest.raises(ValueError, match="含独立引擎文件"):
+        audit(bundle)
 
 
 def test_installer_launches_desktop_only_once():

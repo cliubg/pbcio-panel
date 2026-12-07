@@ -26,10 +26,10 @@ cd frontend
 pnpm install --frozen-lockfile
 pnpm build
 cd ../backend
-uv sync --frozen
+uv sync --frozen --no-default-groups
 ```
 
-后端会托管刚构建的界面，浏览器只需访问一个地址。上述命令不包含模型服务或数据供应商的密钥。
+后端托管刚构建的界面，浏览器只需访问一个地址。这里从锁文件安装工作台依赖，密钥在启动后按来源配置。macOS 候选镜像可按[构建和验证](./development.md#构建和验证)从同一源码生成。
 
 ## 3. 指定独立数据目录并启动
 

@@ -18,6 +18,8 @@ export function SettingsAboutPanel() {
   const { data: versionData } = useVersion()
   const isPBCIO = pbcioAvailable(getNavigationEntries())
   const runtime = useQuery({ queryKey: ['pbcio', 'runtime'], queryFn: api.pbcioRuntime, enabled: isPBCIO, retry: false })
+  const profile = runtime.data?.profile === 'workbench' ? '工作台候选构建'
+    : runtime.data?.profile === 'engine-inclusive' ? '含独立研究引擎的构建' : null
   const [licenseOpen, setLicenseOpen] = useState(false)
   const [qrZoom, setQrZoom] = useState<{ src: string; alt: string; caption: string } | null>(null)
 
@@ -50,7 +52,7 @@ export function SettingsAboutPanel() {
           <a className="text-xs text-accent underline" href={window.location.origin} target="_blank" rel="noreferrer">在浏览器打开同一系统 ↗</a>
           <a className="text-xs text-accent underline" href={PBCIO_REPOSITORY_URL} target="_blank" rel="noreferrer">PBCIO 项目仓库 ↗</a>
         </div>
-        <p className="text-xs text-muted break-all">构建 {runtime.data?.build_id?.slice(0, 16) || '—'} · 后台 {runtime.data?.pid || '—'}</p>
+        <p className="text-xs text-muted break-all">{profile && `${profile} · `}构建 {runtime.data?.build_id?.slice(0, 16) || '—'} · 后台 {runtime.data?.pid || '—'}</p>
       </section>}
       {/* ===== 版权 ===== */}
       <section className="rounded-card border border-border bg-surface p-5">

@@ -19,7 +19,7 @@ vi.mock('@/components/OssLicenseDialog', () => ({ OssLicenseDialog: () => null, 
 
 it('shows the installed PBCIO build when extension registration IDs differ from page paths', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-  vi.spyOn(api, 'pbcioRuntime').mockResolvedValue({ product_version: '0.1.0-rc.7', upstream_version: '0.4.3', build_id: '1234567890abcdefremaining', pid: 1234, data_root_id: 'isolated-test-root' })
+  vi.spyOn(api, 'pbcioRuntime').mockResolvedValue({ product_version: '0.1.0-rc.7', upstream_version: '0.4.3', build_id: '1234567890abcdefremaining', pid: 1234, data_root_id: 'isolated-test-root', profile: 'workbench' })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
@@ -32,6 +32,7 @@ it('shows the installed PBCIO build when extension registration IDs differ from 
     expect([...host.querySelectorAll('a')].find(link => link.textContent === 'TSP 上游仓库')?.getAttribute('href')).toBe('https://github.com/shy3130/tick-stock-panel')
     expect([...host.querySelectorAll('a')].find(link => link.textContent === 'PBCIO 发布记录')?.getAttribute('href')).toBe('https://github.com/cliubg/pbcio-panel/releases')
     expect(host.textContent).toContain('构建 1234567890abcdef · 后台 1234')
+    expect(host.textContent).toContain('工作台候选构建')
     expect([...host.querySelectorAll('a')].find(link => link.textContent === '在浏览器打开同一系统 ↗')?.getAttribute('href')).toBe(window.location.origin)
   } finally {
     await act(async () => root.unmount())

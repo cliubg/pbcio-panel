@@ -6,11 +6,6 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
     "pbcio-host-core>=0.1,<0.2",
-    "tivelo-extensions>=0.1.0a1,<0.2",
-    "tivelo-contracts[signatures]>=0.1.0a1,<0.2",
-    "tivelo-data[cn-fuyao,cn-tdxquant,cn-tickflow]>=0.1.0a1,<0.2",
-    "tivelo-market-cn>=0.1.0a1,<0.2",
-    "tivelo-backtest>=0.1.0a1,<0.2",
     "keyring>=25,<27; sys_platform == 'darwin' or sys_platform == 'win32'",
     # Web
     "fastapi>=0.115",
@@ -60,15 +55,23 @@ legacy-cpu = [
     "polars[rtcompat]>=1.44,<1.45",
 ]
 
-# 兼容旧部署脚本，回测引擎已包含在基础依赖中。
-backtest = []
+# 独立研究引擎和兼容旧部署脚本的安装入口。
+backtest = [
+    "tivelo-extensions>=0.1.0a1,<0.2",
+    "tivelo-contracts[signatures]>=0.1.0a1,<0.2",
+    "tivelo-data[cn-fuyao,cn-tdxquant,cn-tickflow]>=0.1.0a1,<0.2",
+    "tivelo-market-cn>=0.1.0a1,<0.2",
+    "tivelo-backtest>=0.1.0a1,<0.2",
+]
 
 # 桌面客户端依赖: pywebview 桌面窗口。打包用 (PyInstaller), 生产/Docker 不需要。
 # 启用:`uv sync --extra desktop`
 desktop = [
     "pywebview>=5.0",
-    "tivelo-extensions[linux-desktop]>=0.1.0a1,<0.2; sys_platform == 'linux'",
+    "keyring>=25,<27; sys_platform == 'linux'",
 ]
+
+packager = ["pyinstaller==6.22.3"]
 
 dev = [
     "pytest>=8.0",
@@ -80,6 +83,14 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[dependency-groups]
+legacy-engine = ["tickflow-stock-panel-backend[backtest]"]
+
+[tool.uv]
+# Keep the original developer environment available. The verified workbench
+# path selects --no-default-groups and uses only the host dependencies.
+default-groups = ["legacy-engine"]
 
 [tool.uv.sources]
 pbcio-host-core = { path = "../packages/pbcio-host-core", editable = true }
