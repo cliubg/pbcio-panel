@@ -71,10 +71,12 @@ def _load(p: Path) -> dict:
     return copy.deepcopy(_cache)
 
 
-def save(updates: dict, *, data_dir: Path | None = None) -> dict:
+def save(updates: dict, *, data_dir: Path | None = None, remove: tuple[str, ...] = ()) -> dict:
     """合并写入(不会清掉未提及的字段)。返回新内容。"""
     with _lock:
         current = load() if data_dir is None else load(data_dir=data_dir)
+        for key in remove:
+            current.pop(key, None)
         current.update({k: v for k, v in updates.items() if v is not None})
         p = _path() if data_dir is None else _path(data_dir)
         atomic_write_text(

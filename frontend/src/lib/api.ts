@@ -2157,8 +2157,7 @@ export interface SettingsState {
 /** 保存 TickFlow Key 的响应(先探后存) */
 export interface SaveTickflowKeyResult {
   ok: boolean
-  /** ok=false 且 key 无效时的原因标识,前端据此提示「Key 无效」 */
-  reason?: 'invalid'
+  reason?: 'invalid' | 'unavailable' | 'changed'
   error?: string
   mode?: 'none' | 'free' | 'api_key'
   tier_label?: string

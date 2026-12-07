@@ -74,7 +74,6 @@ export function TickFlowKeySection({ right }: { right?: React.ReactNode }) {
         setSaved(true)
         setTimeout(() => setSaved(false), 2000)
       }
-      // ok=false 由 save.data 在下方渲染提示(reason=invalid),无需额外处理
     },
   })
 
@@ -207,11 +206,9 @@ export function TickFlowKeySection({ right }: { right?: React.ReactNode }) {
       )}
       {/* 无效 key —— 先探后存:探测失败(key 无效/乱填)时不存储,提示用户 */}
       {save.data && !save.data.ok && (
-        <div className="mt-3 text-xs text-danger flex items-center gap-1.5">
+        <div role="alert" className="mt-3 text-xs text-danger flex items-center gap-1.5">
           <AlertCircle className="h-3 w-3 shrink-0" />
-          {save.data.reason === 'invalid'
-            ? 'Key 无效或已过期,请检查后重试(未保存该 Key)'
-            : save.data.error ?? '保存失败'}
+          {save.data.error ?? '保存失败'}
         </div>
       )}
       {save.data?.ok && (

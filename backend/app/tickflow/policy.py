@@ -9,8 +9,10 @@ Tier Label 算法见 §5.3:基线档 + 补丁能力。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,14 +20,16 @@ from typing import Any
 
 import yaml
 
-from app.config import settings
 from app import secrets_store
+from app.config import settings
+from app.services.fs_utils import atomic_write_text
 
 from .capabilities import Cap, CapabilityLimits, CapabilitySet
 
 logger = logging.getLogger(__name__)
 
 _CAPSET_CACHE_FILE = "capabilities.json"
+configuration_lock = threading.RLock()
 
 # 缓存 schema 版本。capabilities 模型有结构性变更时 bump(如新增/拆分 Cap),
 # 旧缓存(无此字段或版本更低)会被判定过期,触发重新探测。
@@ -107,7 +111,9 @@ def _call_with_retry(fn, attempts: int = 3, backoff: float = 0.6) -> None:
     raise last_exc
 
 
-def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
+def _probe_real(
+    tiers: dict, *, key: str | None = None, endpoint: str | None = None, draft: bool = False,
+) -> tuple[CapabilitySet, list[str], set[Cap]]:
     """逐 capability 试探。需要 API key。
 
     **关键**:探测始终在付费端点(api.tickflow.org)上进行,用 key 鉴权验证有效性。
@@ -118,14 +124,17 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
     返回 (capset, probe_log)。
     """
     from tickflow import TickFlow
-    from .client import _base_url, PAID_ENDPOINT
+    from .client import paid_endpoint
 
-    key = secrets_store.get_tickflow_key()
-    # 探测专用客户端:强制走付费端点验证 key。
-    # base_url 用用户自定义端点(若已配置测速切换),否则默认 api.tickflow.org。
-    probe_base = _base_url() or PAID_ENDPOINT
-    logger.info("开始能力探测 (付费端点=%s, SDK默认超时=30s×重试3)", probe_base)
-    tf = TickFlow(api_key=key, base_url=probe_base)
+    api_key = key if key is not None else secrets_store.get_tickflow_key()
+    probe_base = endpoint or paid_endpoint()
+    options = {"timeout": 6.0, "max_retries": 0} if draft else {}
+    logger.info("开始 TickFlow 能力探测")
+    with TickFlow(api_key=api_key, base_url=probe_base, **options) as tf:
+        return _probe_service(tf, tiers, api_key, draft=draft)
+
+
+def _probe_service(tf, tiers: dict, key: str, *, draft: bool) -> tuple[CapabilitySet, list[str], set[Cap]]:
     available: dict[Cap, CapabilityLimits] = {}
     log: list[str] = []
     # 重试耗尽仍失败的瞬时错误(非明确无权限)对应的 cap。供上层判定: 若「分水岭」
@@ -137,7 +146,7 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
         _t0 = time.perf_counter()
         logger.info("能力探测开始: %s", cap.value)
         try:
-            _call_with_retry(fn)
+            _call_with_retry(fn, attempts=2 if draft else 3)
             available[cap] = CapabilityLimits(
                 rpm=default_limits.get("rpm"),
                 batch=default_limits.get("batch"),
@@ -148,7 +157,8 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
             logger.info("能力探测完成: %s ✓ (%.2fs)", cap.value, _elapsed)
         except Exception as e:  # noqa: BLE001
             _elapsed = time.perf_counter() - _t0
-            msg = str(e).lower()
+            detail = str(e).replace(key, "[redacted]") if key else str(e)
+            msg = detail.lower()
             cls = e.__class__.__name__
             # PermissionError 类名 / HTTP 403 / 中英文权限关键词都算"明确无权限"
             is_perm_denied = (
@@ -166,12 +176,12 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
                 # (如 401/"authentication failed"/"key expired")会被误当瞬时, 让降级
                 # 保护(保留旧付费档)反而掩盖真实的 Key 失效, 永不回落到 free-api。
                 transient_failed.add(cap)
-                log.append(f"? {cap} (瞬时: {cls}: {e})")
-                logger.warning("能力探测瞬时失败: %s ? %s: %s (%.2fs)", cap.value, cls, e, _elapsed)
+                log.append(f"? {cap} (瞬时: {cls}: {detail})")
+                logger.warning("能力探测瞬时失败: %s ? %s: %s (%.2fs)", cap.value, cls, detail, _elapsed)
             else:
                 # 非权限关键词、也非瞬时 → 视为该能力确实不可用(不保留、不重试保护)
-                log.append(f"✗ {cap}({cls}: {e})")
-                logger.info("能力探测完成: %s ✗ %s: %s (%.2fs)", cap.value, cls, e, _elapsed)
+                log.append(f"✗ {cap}({cls}: {detail})")
+                logger.info("能力探测完成: %s ✗ %s: %s (%.2fs)", cap.value, cls, detail, _elapsed)
 
     # 用各档默认上限作为占位(无 X-RateLimit-* 头时)
     # 取所有档的并集,逐 cap 试探
@@ -182,6 +192,19 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
 
     def defaults(cap: Cap) -> dict[str, Any]:
         return all_caps_defaults.get(str(cap), {})
+
+    def probe_daily():
+        try_call(
+            Cap.KLINE_DAILY_BY_SYMBOL,
+            lambda: tf.klines.get(_PROBE_SYMBOL, period="1d", count=1, as_dataframe=False),
+            defaults(Cap.KLINE_DAILY_BY_SYMBOL),
+        )
+
+    # A candidate that cannot fetch one daily bar should not spend the remaining quota.
+    if draft:
+        probe_daily()
+        if Cap.KLINE_DAILY_BY_SYMBOL not in available:
+            return CapabilitySet(available), log, transient_failed
 
     # 全部用 keyword-only 形式调用,符合 SDK 真实签名
     # quote.by_symbol
@@ -206,9 +229,8 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
     try_call(Cap.QUOTE_POOL, _probe_pool, defaults(Cap.QUOTE_POOL))
 
     # kline.daily.by_symbol — Free 也有
-    try_call(Cap.KLINE_DAILY_BY_SYMBOL,
-             lambda: tf.klines.get(_PROBE_SYMBOL, period="1d", count=1, as_dataframe=False),
-             defaults(Cap.KLINE_DAILY_BY_SYMBOL))
+    if not draft:
+        probe_daily()
 
     # kline.daily.batch
     try_call(Cap.KLINE_DAILY_BATCH,
@@ -278,21 +300,73 @@ def _load_cached_capset(cache_path: Path) -> CapabilitySet | None:
     此时尚未 _persist 本次探测结果, 缓存文件仍是上一次的值。schema 不匹配则返回 None
     (旧结构不可靠, 不作为保留依据)。
     """
+    cached = _read_cache(cache_path)
+    if cached.get("schema_version") != _CACHE_SCHEMA_VERSION:
+        return None
     try:
-        if not cache_path.exists():
-            return None
-        with cache_path.open(encoding="utf-8") as f:
-            cached = json.load(f)
-        if cached.get("schema_version") != _CACHE_SCHEMA_VERSION:
-            return None
         return _capset_from_json(cached)
-    except Exception:  # noqa: BLE001
+    except (AttributeError, TypeError, ValueError):
         return None
 
 
 def cached_tickflow_capabilities() -> CapabilitySet | None:
     """Read vendor capability limits for an offline plan without triggering a probe."""
     return _load_cached_capset(settings.data_dir / _CAPSET_CACHE_FILE)
+
+
+class TickflowKeyCheckError(Exception):
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def replace_tickflow_key(key: str) -> CapabilitySet:
+    """Validate a draft against the vendor before touching the active account."""
+    from .client import paid_endpoint, reset_clients
+
+    with configuration_lock:
+        previous_key = secrets_store.get_tickflow_key()
+        endpoint = paid_endpoint()
+    tiers = _load_tiers_yaml()
+    try:
+        capset, log, transient = _probe_real(tiers, key=key, endpoint=endpoint, draft=True)
+    except Exception as exc:  # noqa: BLE001 — SDK transports may raise different error types.
+        logger.warning("无法验证 TickFlow Key: %s", type(exc).__name__)
+        raise TickflowKeyCheckError("unavailable", "暂时无法验证新 Key，请稍后重试。") from None
+    classification = _classify_tier(capset, tiers)
+    if Cap.KLINE_DAILY_BY_SYMBOL in transient or (classification.is_free and Cap.ADJ_FACTOR in transient):
+        raise TickflowKeyCheckError("unavailable", "暂时无法确认新 Key 的权限，请稍后重试。")
+    if classification.is_invalid:
+        raise TickflowKeyCheckError("invalid", "新 Key 无效或已过期，请核对后重试。")
+    if classification.is_free:
+        capset = _tier_to_capset(tiers["free"])
+        label, missing, extras = "Free", [], []
+    else:
+        label, missing, extras = _compute_label_and_missing(capset, tiers)
+        capset = _override_limits_with_detected_tier(capset, label, tiers)
+
+    with configuration_lock:
+        if (secrets_store.get_tickflow_key(), paid_endpoint()) != (previous_key, endpoint):
+            raise TickflowKeyCheckError("changed", "连接设置刚有更新，请刷新后再试。")
+        cache_path = settings.data_dir / _CAPSET_CACHE_FILE
+        previous = cache_path.read_text(encoding="utf-8") if cache_path.is_file() else None
+        # The new cache is keyed to the draft. If the process stops before the
+        # secret is committed, startup ignores that cache and probes the saved key.
+        _persist(capset, label, log=log, missing=missing, extras=extras, key=key)
+        try:
+            if classification.is_free:
+                secrets_store.save({"tickflow_api_key": key}, remove=("tickflow_base_url",))
+            else:
+                secrets_store.save({"tickflow_api_key": key, "tickflow_base_url": endpoint})
+        except OSError:
+            if previous is None:
+                cache_path.unlink(missing_ok=True)
+            else:
+                atomic_write_text(cache_path, previous, mode=0o600)
+            raise
+        reset_clients()
+        _augment_custom_sources(capset)
+        return capset
 
 
 def detect_capabilities(force: bool = False) -> CapabilitySet:
@@ -352,67 +426,72 @@ def _augment_custom_sources(capset: CapabilitySet) -> None:
 def _detect_tickflow_caps(force: bool = False) -> CapabilitySet:
     """探测 TickFlow API Key 的能力集 (不含自定义数据源补能力)。"""
     cache_path = settings.data_dir / _CAPSET_CACHE_FILE
-    if not force and cache_path.exists():
-        with cache_path.open(encoding="utf-8") as f:
-            cached = json.load(f)
-        # schema 版本校验:旧缓存或缺版本号 → 过期,丢弃后重新探测
-        if cached.get("schema_version") == _CACHE_SCHEMA_VERSION:
-            return _capset_from_json(cached)
-        logger.info("capabilities 缓存 schema 版本过期(缓存=%s, 当前=%d), 重新探测",
-                    cached.get("schema_version"), _CACHE_SCHEMA_VERSION)
+    if not force and (cached := _load_cached_capset(cache_path)) is not None:
+        return cached
+
+    from .client import paid_endpoint
 
     tiers = _load_tiers_yaml()
-    if settings.use_free_mode:
-        # 无 key —— 归 none 档(走 free-api 服务器,仅历史日K)
-        capset = _tier_to_capset(tiers["none"])
-        _persist(capset, "None", log=["无 API Key(无档 · free-api 服务器)"], missing=[], extras=[])
-        return capset
+    with configuration_lock:
+        key = secrets_store.get_tickflow_key()
+        endpoint = paid_endpoint()
+        if not key:
+            # 无 key —— 归 none 档(走 free-api 服务器,仅历史日K)
+            capset = _tier_to_capset(tiers["none"])
+            _persist(capset, "None", log=["无 API Key(无档 · free-api 服务器)"], missing=[], extras=[])
+            return capset
 
     # 有 API key — 真实探测
     try:
         _probe_t0 = time.perf_counter()
-        capset, probe_log, transient_failed = _probe_real(tiers)
+        capset, probe_log, transient_failed = _probe_real(tiers, key=key, endpoint=endpoint)
         logger.info("能力探测全部完成, 总耗时 %.2fs", time.perf_counter() - _probe_t0)
-        # 判定档位:无效 key → none,免费 key → free,付费 → starter/pro/expert
-        classified = _classify_tier(capset, tiers)
+        with configuration_lock:
+            if (secrets_store.get_tickflow_key(), paid_endpoint()) != (key, endpoint):
+                return _load_cached_capset(cache_path) or _tier_to_capset(tiers["none"])
+            # 判定档位:无效 key → none,免费 key → free,付费 → starter/pro/expert
+            classified = _classify_tier(capset, tiers)
 
-        # 瞬时探测失败不得触发降级: 分水岭 cap(单只日K / 复权因子)本次是瞬时失败
-        # (非明确无权限), 且此前缓存过付费档(有复权因子)时, 保留旧缓存档位、不持久化
-        # 降级。否则一次网络抖动就把付费用户误降为 free/none, 直到强制重探才恢复。
-        prev_capset = _load_cached_capset(cache_path)
-        prev_was_paid = prev_capset is not None and Cap.ADJ_FACTOR in prev_capset.all()
-        transient_downgrade = (
-            (classified.is_invalid and Cap.KLINE_DAILY_BY_SYMBOL in transient_failed)
-            or (classified.is_free and Cap.ADJ_FACTOR in transient_failed)
-        )
-        if prev_was_paid and transient_downgrade:
-            logger.warning(
-                "能力探测分水岭瞬时失败(非无权限): %s; 保留上次缓存档位, 不降级",
-                sorted(str(c) for c in transient_failed),
+            # 瞬时探测失败不得触发降级: 分水岭 cap(单只日K / 复权因子)本次是瞬时失败
+            # (非明确无权限), 且此前缓存过付费档(有复权因子)时, 保留旧缓存档位、不持久化
+            # 降级。否则一次网络抖动就把付费用户误降为 free/none, 直到强制重探才恢复。
+            prev_capset = _load_cached_capset(cache_path)
+            prev_was_paid = prev_capset is not None and Cap.ADJ_FACTOR in prev_capset.all()
+            transient_downgrade = (
+                (classified.is_invalid and Cap.KLINE_DAILY_BY_SYMBOL in transient_failed)
+                or (classified.is_free and Cap.ADJ_FACTOR in transient_failed)
             )
-            return prev_capset
+            if prev_was_paid and transient_downgrade:
+                logger.warning(
+                    "能力探测分水岭瞬时失败(非无权限): %s; 保留上次缓存档位, 不降级",
+                    sorted(str(c) for c in transient_failed),
+                )
+                return prev_capset
 
-        if classified.is_invalid:
-            # 无效 key(连单只日K都拿不到):归 none 档,标记要求清除 key
+            if classified.is_invalid:
+                # 记录当前 Key 探测结果，便于设置页排查。
+                capset = _tier_to_capset(tiers["none"])
+                probe_log.append("⚠ Key 无效(单只日K也无法获取),判定为无档")
+                _persist(capset, "None", log=probe_log, missing=[], extras=[], invalid_key=True)
+                return capset
+            if classified.is_free:
+                # 免费有效 key:按 free 档能力持久化(日K free-api + 按标的实时)。
+                capset = _tier_to_capset(tiers["free"])
+                _persist(capset, "Free", log=probe_log + ["✓ 免费有效 key(运行时走 free-api 服务器)"], missing=[], extras=[])
+                return capset
+            # 付费档(starter+) — 探测出的能力即为真实可用
+            label, missing, extras = _compute_label_and_missing(capset, tiers)
+            capset = _override_limits_with_detected_tier(capset, label, tiers)
+            _persist(capset, label, log=probe_log, missing=missing, extras=extras)
+            return capset
+    except Exception as error:  # noqa: BLE001 — an SDK failure must not stop the app.
+        logger.warning("能力探测失败: %s", type(error).__name__)
+        with configuration_lock:
+            if (secrets_store.get_tickflow_key(), paid_endpoint()) != (key, endpoint):
+                return _load_cached_capset(cache_path) or _tier_to_capset(tiers["none"])
             capset = _tier_to_capset(tiers["none"])
-            probe_log.append("⚠ Key 无效(单只日K也无法获取),判定为无档")
-            _persist(capset, "None", log=probe_log, missing=[], extras=[], invalid_key=True)
+            _persist(capset, "None(探测失败)", log=["能力探测失败"], missing=[], extras=[])
             return capset
-        if classified.is_free:
-            # 免费有效 key:按 free 档能力持久化(日K free-api + 按标的实时)。
-            capset = _tier_to_capset(tiers["free"])
-            _persist(capset, "Free", log=probe_log + ["✓ 免费有效 key(运行时走 free-api 服务器)"], missing=[], extras=[])
-            return capset
-        # 付费档(starter+) — 探测出的能力即为真实可用
-        label, missing, extras = _compute_label_and_missing(capset, tiers)
-        capset = _override_limits_with_detected_tier(capset, label, tiers)
-        _persist(capset, label, log=probe_log, missing=missing, extras=extras)
-        return capset
-    except Exception as e:
-        logger.exception("detect_capabilities failed; using none baseline: %s", e)
-        capset = _tier_to_capset(tiers["none"])
-        _persist(capset, "None(探测失败)", log=[f"探测失败:{e}"], missing=[], extras=[])
-        return capset
 
 
 # ===== Tier 代表性 capability(signature caps)=====
@@ -585,6 +664,7 @@ def _persist(
     missing: list[str] | None = None,
     extras: list[str] | None = None,
     invalid_key: bool = False,
+    key: str | None = None,
 ) -> None:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     cache_path = settings.data_dir / _CAPSET_CACHE_FILE
@@ -596,9 +676,29 @@ def _persist(
         "missing_caps": missing or [],   # 本档应有但未探测到
         "extras_caps": extras or [],     # 超出本档的额外能力
         "invalid_key": invalid_key,      # 探测出的 key 无效(连单只日K都拿不到)
+        "key_digest": _key_digest(secrets_store.get_tickflow_key() if key is None else key),
     }
-    with cache_path.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    with configuration_lock:
+        atomic_write_text(cache_path, json.dumps(payload, ensure_ascii=False, indent=2), mode=0o600)
+
+
+def _key_digest(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _read_cache(cache_path: Path | None = None) -> dict:
+    path = cache_path or settings.data_dir / _CAPSET_CACHE_FILE
+    with configuration_lock:
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(cached, dict):
+            return {}
+        digest = cached.get("key_digest")
+        if digest is not None and digest != _key_digest(secrets_store.get_tickflow_key()):
+            return {}
+        return cached
 
 
 def _capset_from_json(data: dict[str, Any]) -> CapabilitySet:
@@ -617,48 +717,25 @@ def _capset_from_json(data: dict[str, Any]) -> CapabilitySet:
 
 
 def tier_label() -> str:
-    cache_path = settings.data_dir / _CAPSET_CACHE_FILE
-    if cache_path.exists():
-        with cache_path.open(encoding="utf-8") as f:
-            return json.load(f).get("label", "Unknown")
-    return "Unknown"
+    return _read_cache().get("label", "Unknown")
 
 
 def probe_log() -> list[str]:
-    cache_path = settings.data_dir / _CAPSET_CACHE_FILE
-    if cache_path.exists():
-        with cache_path.open(encoding="utf-8") as f:
-            return json.load(f).get("probe_log", [])
-    return []
+    return _read_cache().get("probe_log", [])
 
 
 def missing_caps() -> list[str]:
     """本档应有但未探测到的 capability — 通常意味着探测有 bug 或权限边界。"""
-    cache_path = settings.data_dir / _CAPSET_CACHE_FILE
-    if cache_path.exists():
-        with cache_path.open(encoding="utf-8") as f:
-            return json.load(f).get("missing_caps", [])
-    return []
+    return _read_cache().get("missing_caps", [])
 
 
 def extras_caps() -> list[str]:
-    cache_path = settings.data_dir / _CAPSET_CACHE_FILE
-    if cache_path.exists():
-        with cache_path.open(encoding="utf-8") as f:
-            return json.load(f).get("extras_caps", [])
-    return []
+    return _read_cache().get("extras_caps", [])
 
 
 def is_invalid_key() -> bool:
-    """最近一次探测是否判定 key 无效(连单只日K都拿不到)。
-
-    settings 层据此清除已存的 key,避免乱填的 key 被持久化。
-    """
-    cache_path = settings.data_dir / _CAPSET_CACHE_FILE
-    if cache_path.exists():
-        with cache_path.open(encoding="utf-8") as f:
-            return bool(json.load(f).get("invalid_key", False))
-    return False
+    """Whether the latest probe rejected the currently saved key."""
+    return bool(_read_cache().get("invalid_key", False))
 
 
 def base_tier_name() -> str:
