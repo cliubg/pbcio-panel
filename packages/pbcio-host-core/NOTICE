@@ -11,6 +11,10 @@ Origin by module:
 - position_sizing.py: backend/app/backtest/position_sizing.py
 - simulation.py: matching types, fees, signal identity, sizing, minute fill rules,
   cross-sectional ranks and statistics from backend/app/backtest/engine.py
+- legacy_execution.py: matching and accounting methods from
+  backend/app/backtest/engine.py (blob 269ace41af01a8aab381f5a7c122d6edb191c5ea),
+  with PBCIO adaptations for prepared inputs, raw-price conversion, cent precision,
+  and final-curve reconciliation
 - numba_runtime.py: backend/app/backtest/numba_runtime.py, unchanged from the MIT tree
 - matrix_ops.py: shift, cache keys, division and rolling reduction from backend/app/backtest/matrix.py
 - optimizer.py: parameter grids and objective scoring from backend/app/backtest/optimizer.py,

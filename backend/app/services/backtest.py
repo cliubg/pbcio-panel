@@ -1,4 +1,4 @@
-"""旧信号回测 API 的行情和结果适配。成交由 Tivelo 回测引擎执行。"""
+"""旧信号回测 API 的行情和结果适配，复用工作台的撮合模块。"""
 from __future__ import annotations
 
 import logging
@@ -10,8 +10,8 @@ from typing import Literal
 
 import numpy as np
 import polars as pl
-from tivelo_backtest.legacy.simulator import (
-    LegacySimulator,
+from pbcio_host_core.legacy_execution import LegacySimulator
+from pbcio_host_core.simulation import (
     MatcherConfig,
     SimulationOptions,
     TradeRecord,
@@ -191,7 +191,7 @@ class BacktestService:
             asset_type=config.asset_type,
         )
         options = SimulationOptions(include_monte_carlo=False, include_per_symbol_stats=False)
-        simulator = LegacySimulator()
+        simulator = LegacySimulator(matrix_builder=build_market_matrix)
         delay = int(config.matching == "open_t+1")
         days = panel["date"].unique().sort().cast(pl.String).to_list()
         day_indices = {day: index for index, day in enumerate(days)}
@@ -217,7 +217,7 @@ class BacktestService:
                         total_return = float(values[-1] / matcher.initial_capital - 1)
                 per_symbol.append({"symbol": bars["symbol"][0], "total_return": total_return})
         except Exception as exc:
-            logger.exception("Tivelo signal backtest failed")
+            logger.exception("Signal backtest execution failed")
             result.stats = {"error": str(exc)}
             return result
 

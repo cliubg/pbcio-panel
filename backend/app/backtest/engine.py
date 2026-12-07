@@ -1,4 +1,4 @@
-"""回测引擎的共享数据加载及 Tivelo 撮合与统计适配。"""
+"""回测引擎的数据加载、撮合与统计适配。"""
 from __future__ import annotations
 
 import hashlib
@@ -12,18 +12,27 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 import pyarrow as pa
+from pbcio_host_core.legacy_execution import LegacySimulator
+from pbcio_host_core.legacy_execution import _matrix_entry_score as _matrix_entry_score
 from pbcio_host_core.simulation import (
     MatcherConfig as MatcherConfig,
-    TradeRecord as TradeRecord,
+)
+from pbcio_host_core.simulation import (
     SimResult as SimResult,
+)
+from pbcio_host_core.simulation import (
     SimulationOptions as SimulationOptions,
-    _resolve_signal_id as _resolve_signal_id,
+)
+from pbcio_host_core.simulation import (
+    TradeRecord as TradeRecord,
+)
+from pbcio_host_core.simulation import (
     _apply_position_policy as _apply_position_policy,
 )
-from tivelo_backtest.legacy.simulator import LegacySimulator
-from tivelo_backtest.legacy.simulator import (
-    _matrix_entry_score as _matrix_entry_score,
+from pbcio_host_core.simulation import (
+    _resolve_signal_id as _resolve_signal_id,
 )
+from tivelo_backtest.research.matrix import build_market_matrix as _execution_matrix_builder
 
 from app.backtest.matrix import (
     MarketDataMatrix,
@@ -779,6 +788,7 @@ class BacktestEngine:
     def _execution(self) -> LegacySimulator:
         # The host owns minute I/O and evidence; the simulator sees only arrays.
         return LegacySimulator(
+            matrix_builder=_execution_matrix_builder,
             minute_loader=lambda symbols, dates, asset_type: self._load_minute_for_fills(
                 self.repo,
                 symbols,

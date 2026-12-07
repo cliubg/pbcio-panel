@@ -1,16 +1,18 @@
-"""The host must consume the independent implementation, not a copied matcher."""
+"""Both callers must consume the same shared execution implementation."""
 
+import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
 
 import polars as pl
+from app.backtest import engine, matrix
+from app.backtest import position_sizing as host_position_sizing
+from app.backtest.evidence import runtime_version
+from pbcio_host_core import legacy_execution
 from tivelo_backtest.legacy import position_sizing
 from tivelo_backtest.legacy.simulator import LegacySimulator, MatcherConfig, SimulationOptions
 from tivelo_backtest.research.matrix import MarketMatrix, build_market_matrix
-
-from app.backtest import engine, matrix
-from app.backtest import position_sizing as host_position_sizing
 
 
 def test_shared_types_and_position_contract_have_one_identity():
@@ -18,6 +20,14 @@ def test_shared_types_and_position_contract_have_one_identity():
     assert engine.SimulationOptions is SimulationOptions
     assert matrix.MarketMatrix is MarketMatrix
     assert host_position_sizing is position_sizing
+    assert engine.LegacySimulator is legacy_execution.LegacySimulator
+    assert LegacySimulator.simulate_market_matrix is legacy_execution.LegacySimulator.simulate_market_matrix
+
+
+def test_replay_records_the_shared_matcher_fingerprint():
+    files = runtime_version()["code_files"]
+    path = Path(legacy_execution.__file__)
+    assert files["pbcio_host_core/legacy_execution.py"] == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def test_host_delegates_execution_and_replays_fixed_numeric_baseline(monkeypatch):
@@ -34,13 +44,13 @@ def test_host_delegates_execution_and_replays_fixed_numeric_baseline(monkeypatch
         exit_delay_bars=1,
     )
     calls = []
-    original = LegacySimulator.simulate_market_matrix
+    original = legacy_execution.LegacySimulator.simulate_market_matrix
 
     def execute(self, *args, **kwargs):
         calls.append(args[0])
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(LegacySimulator, "simulate_market_matrix", execute)
+    monkeypatch.setattr(legacy_execution.LegacySimulator, "simulate_market_matrix", execute)
     result = engine.BacktestEngine(None).simulate_market_matrix(
         prepared,
         MatcherConfig(**fixture["config"]),
