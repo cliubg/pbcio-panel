@@ -16,6 +16,7 @@ from .choice import ChoiceProvider
 from .csi import CsiProvider
 from .eastmoney import EastmoneyProvider
 from .eia import EiaSpotProvider
+from .fuyao_futures import FuyaoFuturesProvider
 from .hsi import HsiProvider
 from .ifind import IfindProvider
 from .ifind_http import IfindHttpProvider
@@ -62,6 +63,7 @@ def probe_request(name: str, config: dict | None = None) -> dict[str, Any]:
         'tickflow_free': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
         'ifind': ('capabilities', {}),
         'wind': ('daily', {'symbol': '000300.SH', 'asset_type': 'index', 'market': 'CN', **window}),
+        'fuyao': ('daily', {'symbol': '000300.SH', 'asset_type': 'index', 'market': 'CN', **window}),
         'csi': ('index_constituents', {'symbol': '000300.SH'}),
         'sina': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
     }
@@ -80,6 +82,7 @@ _PROVIDERS: dict[str, type[ResearchProvider]] = {
         ChinamoneyProvider, ChoiceProvider, EastmoneyProvider, ShenwanProvider, HsiProvider,
         TickflowFreeProvider,
         IfindProvider,
+        FuyaoFuturesProvider,
         WindProvider,
         CsiProvider,
         SinaProvider,
@@ -206,6 +209,10 @@ def provider_specs() -> list[dict[str, Any]]:
                 _field("credential_file", "已有 Wind API 凭据文件"),
             ],
         ),
+        "fuyao": (
+            "Fuyao 股指期货", "共用现有 Fuyao Key。提供 IF、IH、IC、IM 实际合约日线与四个现货基准。",
+            [],
+        ),
         "eastmoney": (
             "东方财富公募公开数据", "真实细分类、披露规模及公开十大股票持仓，与 Tushare 档案按六位代码关联",
             [],
@@ -250,6 +257,7 @@ def provider_specs() -> list[dict[str, Any]]:
     return [{
         "name": name, "display_name": details[0],
         "description": details[1], "datasets": list(_PROVIDERS[name].datasets),
+        **({"native_plugin": "fuyao", "native_key_env": "FUYAO_API_KEY"} if name == "fuyao" else {}),
         "config_fields": [
             *details[2], _field("timeout", "请求超时（秒）", default=20),
             _field("retries", "请求重试次数", default=1),

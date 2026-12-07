@@ -31,6 +31,7 @@ SOURCE_TERMS = {
     'sec': ('按 SEC 的访问说明填写应用名和项目联系邮箱。该字段随取数请求发送给 SEC。接口拒绝访问时，可在任务中查看失败环节。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
     'wind': ('使用已有的 Wind API 配置与数据权益。资料、净值和日线分别核对权限。', 'https://aifinmarket.wind.com.cn/'),
     'ifind': ('按已开通的账户权限选择 HTTP API 或 MCP。两种连接各自测试。', 'https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/deploy.html'),
+    'fuyao': ('股指期货使用实际合约并与对应现货指数同日核对。', 'https://fuyao.aicubes.cn/docs/api-reference/futures-prices/'),
 }
 SOURCE_SERIES = {
     'fed_h10': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}],
@@ -54,6 +55,8 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['daily'] = '美股日线'
             elif name in {'hsi', 'shenwan'}:
                 labels['daily'] = '指数日线'
+            elif name == 'fuyao':
+                labels['daily'] = '现货基准指数日线'
             terms = SOURCE_TERMS.get(name)
             series = SOURCE_SERIES.get(name)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),

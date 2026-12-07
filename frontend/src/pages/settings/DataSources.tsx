@@ -600,7 +600,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   const builtin: DataSourceItem[] = sources.data?.builtin ?? []
   const pluginList: PluginDataSourceItem[] = sources.data?.plugins ?? []
   const customList: DataSourceItem[] = sources.data?.custom ?? []
-  const managedList = sources.data?.managed ?? []
+  const managedList = (sources.data?.managed ?? []).filter(source => !source.native_plugin)
   const managedMap = new Map(managedList.map(item => [item.name, item]))
   const errors = sources.data?.errors ?? []
   const activeName = prefs.data?.daily_data_provider || 'tickflow'

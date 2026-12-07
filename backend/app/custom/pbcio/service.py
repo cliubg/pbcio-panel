@@ -40,6 +40,16 @@ from .store import ResearchStore, is_directory_dataset, now_iso, read_json, writ
 
 _FUTURES_BENCHMARKS = {"IF": "000300.SH", "IH": "000016.SH", "IC": "000905.SH", "IM": "000852.SH"}
 _ACTUAL_FUTURES_CONTRACT = re.compile(r"(IF|IH|IC|IM)\d{4}\.CFX")
+_CONTRACT_DATE_CONFLICT = "合约日期在不同来源之间存在冲突，核对后再计算基差。"
+
+
+def _contract_dates(definitions: list[dict]) -> tuple[str, str, bool]:
+    listings = {row.get("list_date") or row.get("date") for row in definitions} - {None, ""}
+    expiries = {row.get("last_trade_date") for row in definitions} - {None, ""}
+    conflict = len(listings) > 1 or len(expiries) > 1
+    listing = next(iter(listings)) if len(listings) == 1 else ""
+    expiry = next(iter(expiries)) if len(expiries) == 1 else ""
+    return listing, expiry, conflict
 
 
 def _basis_inputs(future: dict, spot: dict, expiry: date) -> dict:
@@ -178,10 +188,13 @@ class ResearchService:
 
     def configure_source(self, name: str, values: dict, enabled: bool | None) -> dict:
         from app.data_providers.pbcio import configured_datasets
+        from app.services.source_credentials import secret_fields
 
         specs = {spec["name"]: spec for spec in self.source_specs()}
         if name not in specs:
             raise ValueError("未注册的数据源")
+        if specs[name].get("native_plugin") and (values.keys() & secret_fields(specs[name])):
+            raise ValueError("请在原数据源卡片管理连接凭据")
         with self._lock:
             config = self.config()
             previous = config["sources"].get(name, {})
@@ -934,21 +947,36 @@ class ResearchService:
         spot_symbol = _FUTURES_BENCHMARKS[product]
         spot_rows = self.observations("daily", spot_symbol, end=as_of, limit=1)["rows"]
         spot = spot_rows[-1] if spot_rows else {}
-        contracts = [row for row in self.observations("futures_contracts", "", end=as_of, limit=100000)["rows"]
-                     if _ACTUAL_FUTURES_CONTRACT.fullmatch(row["symbol"]) and row["symbol"].startswith(product)
-                     and str(row.get("list_date") or row.get("date") or "") <= as_of
-                     and str(row.get("last_trade_date") or "") >= as_of]
+        definitions: dict[str, list[dict]] = {}
+        for row in self.store.rows("futures_contracts", limit=100000):
+            symbol = row["symbol"]
+            if _ACTUAL_FUTURES_CONTRACT.fullmatch(symbol) and symbol.startswith(product):
+                definitions.setdefault(symbol, []).append(row)
+        contracts = []
+        for symbol, rows in definitions.items():
+            eligible = [row["last_trade_date"] for row in rows
+                        if str(row.get("list_date") or row.get("date") or "") <= as_of
+                        <= str(row.get("last_trade_date") or "")]
+            if eligible:
+                contracts.append((min(eligible), symbol))
         output = []
-        for contract in sorted(contracts, key=lambda row: row["last_trade_date"])[:4]:
-            expiry = date.fromisoformat(contract["last_trade_date"])
-            quotes = self.observations("futures_daily", contract["symbol"], end=as_of, limit=1)["rows"]
+        for _, symbol in sorted(contracts)[:4]:
+            rows = definitions[symbol]
+            listing, last_trade_date, conflict = _contract_dates(rows)
+            label = {"symbol": symbol, "name": next((row["name"] for row in rows if row.get("name")), None),
+                     "spot_symbol": spot_symbol}
+            if conflict:
+                output.append({**label, "status": _CONTRACT_DATE_CONFLICT})
+                continue
+            expiry = date.fromisoformat(last_trade_date)
+            quotes = self.observations("futures_daily", symbol, start=listing, end=as_of, limit=1)["rows"]
             future = quotes[-1] if quotes else {}
             values = _basis_inputs(future, spot, expiry)
             output.append({
-                "symbol": contract["symbol"], "name": contract.get("name"), "expiry_date": expiry.isoformat(),
+                **label, "expiry_date": expiry.isoformat(),
                 "date": future.get("date"), "future_close": future.get("close"), "settlement": future.get("settle"),
                 "future_source": future.get("source"), "volume": future.get("volume"), "open_interest": future.get("oi"),
-                "spot_symbol": spot_symbol, "spot_date": spot.get("date"), "spot_close": spot.get("close"),
+                "spot_date": spot.get("date"), "spot_close": spot.get("close"),
                 "spot_source": spot.get("source"), **values,
                 "status": "同日收盘已核算" if values else "缺少口径一致的同日收盘",
             })
@@ -970,15 +998,15 @@ class ResearchService:
         manifest = self.store.manifest()
         result = {"generation": manifest["generation"], "contract": contract, "spot_symbol": spot, "rows": []}
         with self.store.read_snapshot(manifest):
-            definitions = self.observations("futures_contracts", contract, limit=10)["rows"]
-            definition = definitions[-1] if definitions else {}
-            official_expiry = definition.get("last_trade_date")
+            definitions = self.store.rows("futures_contracts", symbol=contract)
+            first_trade, official_expiry, conflict = _contract_dates(definitions)
+            if conflict:
+                return {**result, "reason": _CONTRACT_DATE_CONFLICT}
             if not official_expiry:
                 return {**result, "reason": "缺少该合约的最后交易日，请先同步股指期货合约档案。"}
             if official_expiry != expiry_date:
                 raise ValueError("所填到期日与真实合约的最后交易日不一致")
             expiry = date.fromisoformat(official_expiry)
-            first_trade = str(definition.get("list_date") or definition.get("date") or "")
             future = self.observations("futures_daily", contract, start=max(start, first_trade), end=end)["rows"]
             spots = {row["date"]: row for row in self.observations("daily", spot, start=start, end=end)["rows"]}
 

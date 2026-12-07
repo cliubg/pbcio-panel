@@ -11,6 +11,7 @@ const Sources = lazy(() => import('./Data').then(module => ({ default: module.So
 const Coverage = lazy(() => import('./Data').then(module => ({ default: module.Coverage })))
 const Tasks = lazy(() => import('./Data').then(module => ({ default: module.Tasks })))
 const SourceDetail = lazy(() => import('./SourceDetail').then(module => ({ default: module.SourceDetail })))
+const NativeResearchSourceDetail = lazy(() => import('./SourceDetail').then(module => ({ default: module.NativeResearchSourceDetail })))
 
 const extension: FrontendExtension = {
   id: 'pbcio.research',
@@ -42,6 +43,9 @@ const extension: FrontendExtension = {
   slots: [{
     name: 'settings.data-sources.detail', id: 'research-source-details', order: 30,
     component: SourceDetail,
+  }, {
+    name: 'settings.data-sources.detail-actions', id: 'native-research-source-details', order: 30,
+    component: NativeResearchSourceDetail,
   }],
 }
 

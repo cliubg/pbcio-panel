@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, type ManagedDataSourceItem } from '@/lib/api'
+import { api, type ManagedDataSourceItem, type PluginDataSourceItem } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchJob } from '@/lib/pbcioTypes'
 import { Button, inputClass, initialDates, Notice, Records, actionError, usePageContext } from './ui'
@@ -46,11 +46,18 @@ function SourceReceipts({ source }: { source: ManagedDataSourceItem }) {
   </section>
 }
 
-export function SourceDetail({ source, refresh }: { source: ManagedDataSourceItem; refresh: () => void }) {
+export function NativeResearchSourceDetail({ plugin, refresh }: { plugin: PluginDataSourceItem; refresh: () => void }) {
+  const result = useQuery({ queryKey: QK.dataSources, queryFn: api.dataSources, enabled: plugin.name === 'fuyao' })
+  const source = result.data?.managed?.find(item => item.native_plugin === plugin.name)
+  return source ? <SourceDetail source={source} refresh={refresh} nativeAvailable={plugin.available} /> : null
+}
+
+export function SourceDetail({ source, refresh, nativeAvailable }: { source: ManagedDataSourceItem; refresh: () => void; nativeAvailable?: boolean }) {
   const qc = useQueryClient()
   const [params, setParams] = useSearchParams()
   const [config, setConfig] = useState<Record<string, unknown>>(() => ({ ...Object.fromEntries(source.config_fields.map(field => [field.name, field.default ?? ''])), ...source.config }))
   const [enabled, setEnabled] = useState(source.enabled)
+  const embedded = nativeAvailable !== undefined
   useEffect(() => setEnabled(source.enabled), [source.enabled])
   const showUsage = params.get('source_view') === 'routing' || params.get('use_source') === '1'
   const setShowUsage = (open: boolean) => {
@@ -88,24 +95,24 @@ export function SourceDetail({ source, refresh }: { source: ManagedDataSourceIte
       onChange={event => setConfig(previous => ({ ...previous, [field.name]: typeof field.default === 'boolean' ? event.target.checked : event.target.value }))} />
     {field.secret && source.credential_storage?.[field.name] && <span className="text-xs text-secondary">{STORAGE[source.credential_storage[field.name]]}</span>}
   </label>
-  return <section className="space-y-5 rounded-card border border-border bg-surface p-5" aria-label={source.display_name + '设置'}>
+  return <section className={embedded ? 'mt-5 space-y-5 border-t border-border pt-4' : 'space-y-5 rounded-card border border-border bg-surface p-5'} aria-label={source.display_name + '设置'}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1"><h2 className="text-sm font-medium">{source.display_name}</h2><p className="mt-2 text-sm text-secondary">{source.description}</p></div>
       <div className="flex items-center gap-2">
         <span className="text-xs text-secondary" aria-live="polite">{enabled ? '已启用' : '已停用'}</span>
-        <Button disabled={toggleSource.isPending || save.isPending} onClick={() => toggleSource.mutate(!enabled)}>{enabled ? '停用' : '启用'}</Button>
+        <Button disabled={toggleSource.isPending || save.isPending || (!enabled && nativeAvailable === false)} onClick={() => toggleSource.mutate(!enabled)}>{(enabled ? '停用' : '启用') + (embedded ? '研究同步' : '')}</Button>
       </div>
     </div>
     {toggleSource.isSuccess && !enabled && <p className="text-xs text-secondary">该来源的自动更新已暂停，已同步的历史可以继续查询。</p>}
     {source.usage_note && <p className="text-xs leading-relaxed text-secondary">{source.usage_note}
       {source.terms_url && <a className="ml-2 text-accent underline" href={source.terms_url} target="_blank" rel="noreferrer">查看官方使用说明</a>}
     </p>}
-    <section className="space-y-3"><h3 className="text-sm font-medium">连接设置</h3>
+    <section className="space-y-3">{!embedded && <><h3 className="text-sm font-medium">连接设置</h3>
       <div className="pbcio-form-grid">{fields.filter(field => PRIMARY.has(field.name)).map(renderField)}</div>
       {useIfindHttp && <p className="text-xs text-secondary">HTTP 目前支持日线。保存后会暂停这张卡片上需要 MCP 的更新计划。</p>}
       {!fields.some(field => PRIMARY.has(field.name)) && <p className="text-sm text-secondary">该来源不需要密钥。</p>}
-      <details className="rounded-btn border border-border/60 p-3"><summary className="cursor-pointer text-sm text-secondary">高级设置</summary><div className="mt-3 pbcio-form-grid">{fields.filter(field => !PRIMARY.has(field.name)).map(renderField)}</div></details>
-      <div className="flex flex-wrap items-center gap-3"><Button onClick={() => save.mutate()} disabled={save.isPending || toggleSource.isPending}>保存配置</Button><Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending}>测试连接</Button><Button onClick={() => setShowUsage(true)} disabled={!enabled}>套用</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
+      <details className="rounded-btn border border-border/60 p-3"><summary className="cursor-pointer text-sm text-secondary">高级设置</summary><div className="mt-3 pbcio-form-grid">{fields.filter(field => !PRIMARY.has(field.name)).map(renderField)}</div></details></>}
+      <div className="flex flex-wrap items-center gap-3">{!embedded && <Button onClick={() => save.mutate()} disabled={save.isPending || toggleSource.isPending}>保存配置</Button>}<Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending || nativeAvailable === false}>{embedded ? '测试研究数据' : '测试连接'}</Button><Button onClick={() => setShowUsage(true)} disabled={!enabled || nativeAvailable === false}>套用</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
       <Notice error={save.error ?? test.error ?? toggleSource.error} />
       {connection && <p role="status" className={'text-sm ' + (connection.status === 'failed' ? 'text-danger' : 'text-secondary')}>
         {String(connection.message || '')}
@@ -116,8 +123,8 @@ export function SourceDetail({ source, refresh }: { source: ManagedDataSourceIte
       </p>}
       <p className="text-xs text-secondary">测试连接只检查接口，不会写入行情或研究数据。</p>
     </section>
-    <SourceSyncControls source={{ ...source, enabled }} refresh={update} />
-    {showUsage && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label="套用数据源" className="max-h-[85vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-card border border-border bg-base p-5"><div className="flex items-center justify-between"><h2 className="font-medium">套用 {source.display_name}</h2><Button onClick={() => setShowUsage(false)}>关闭</Button></div><SourceRouting fixedSource={source.source_name} datasets={source.datasets} labels={source.dataset_labels} /></section></div>}
+    <SourceSyncControls source={{ ...source, enabled: enabled && nativeAvailable !== false }} refresh={update} />
+    {showUsage && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label="套用数据源" className="max-h-[85vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-card border border-border bg-base p-5"><div className="flex items-center justify-between"><h2 className="font-medium">套用 {source.display_name}</h2><Button onClick={() => setShowUsage(false)}>关闭</Button></div><SourceRouting fixedSource={source.source_name} datasets={source.datasets} labels={source.dataset_labels} marketScope={!embedded} /></section></div>}
     <SourceReceipts source={source} />
   </section>
 }
@@ -138,6 +145,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const plan = syncPlans.find(item => item.id === operation)
   const base = plan ? requestOf(plan) : { source: source.source_name, dataset: operation, params: {} }
   const choices = source.dataset_choices?.[base.dataset] ?? []
+  const requiresSymbol = Boolean(source.native_plugin)
   const requestedSymbol = search.get('symbol') || String(base.params.symbol || '')
   const [symbol, setSymbol] = useState(choices.length && !choices.some(choice => choice.symbol === requestedSymbol) ? choices[0].symbol : requestedSymbol)
   const [history, setHistory] = useState(false)
@@ -184,11 +192,11 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
           setHistory(false)
         }}>{syncPlans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || item.name || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{datasets.filter(dataset => !syncPlans.some(item => requestOf(item).dataset === dataset)).map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
         {choices.length ? <label className="flex min-w-0 flex-col gap-1 text-sm">选择指标<select aria-label="选择指标" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)}>{choices.map(choice => <option key={choice.symbol} value={choice.symbol}>{choice.label}</option>)}</select></label>
-          : !source.dataset_choices && <label className="flex min-w-0 flex-col gap-1 text-sm">指定股票、基金或指标代码（可选）<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder="留空使用默认范围" /></label>}
+          : !source.dataset_choices && <label className="flex min-w-0 flex-col gap-1 text-sm">{requiresSymbol ? '合约或基准指数代码' : '指定股票、基金或指标代码（可选）'}<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder={requiresSymbol ? '例如 IF2612.CFX 或 000300.SH' : '留空使用默认范围'} /></label>}
       </div>
       <p className="text-xs text-secondary">同步范围：{scope}。</p>
       {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => setHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
-      <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset}>立即同步</Button>
+      <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim())}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
       {batchCount > 1 ? <div role="status" className="rounded-btn bg-elevated/30 p-3 text-sm">

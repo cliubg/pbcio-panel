@@ -49,3 +49,54 @@ def test_backend_port_is_stable_after_close_and_cannot_share_a_live_listener():
         wildcard.listen(1)
         with pytest.raises(OSError):
             runtime.reserve_backend_listener(wildcard.getsockname()[1])
+
+
+def test_sigterm_records_a_graceful_backend_stop(tmp_path):
+    import subprocess
+    import sys
+    import time
+    from urllib.error import URLError
+    from urllib.request import urlopen
+
+    with runtime.reserve_backend_listener(0) as socket_for_test:
+        port = socket_for_test.getsockname()[1]
+    runtime.write_json(tmp_path / "user_data/pbcio/launch.json", {"port": port})
+    script = """
+import sys
+from pathlib import Path
+import uvicorn
+from fastapi import FastAPI
+from app import pbcio_runtime
+
+root = Path(sys.argv[1])
+stub = FastAPI()
+stub.get("/runtime")(lambda: pbcio_runtime.runtime_identity(root))
+config = uvicorn.Config
+uvicorn.Config = lambda _original, **kwargs: config(stub, **kwargs)
+pbcio_runtime.serve_backend(root)
+"""
+    process = subprocess.Popen([sys.executable, "-c", script, str(tmp_path)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    path = runtime.registry_path(tmp_path)
+    try:
+        deadline = time.monotonic() + 12
+        ready = False
+        while time.monotonic() < deadline and process.poll() is None:
+            record = runtime.read_json(path, {})
+            if record.get("pid") == process.pid:
+                try:
+                    with urlopen(f"http://127.0.0.1:{record['port']}/runtime", timeout=.5) as response:
+                        ready = response.status == 200
+                except (URLError, TimeoutError):
+                    pass
+            if ready:
+                break
+            time.sleep(.08)
+        assert ready and runtime.read_json(path, {})["status"] == "running"
+        process.terminate()
+        process.wait(timeout=8)
+        assert runtime.read_json(path, {})["status"] == "stopped"
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)

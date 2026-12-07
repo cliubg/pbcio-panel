@@ -130,11 +130,13 @@ def test_pbcio_sources_are_registered_in_the_host_catalog(tmp_path):
     assert set(cards) == {
         'nasdaq', 'sec', 'tushare', 'alpaca', 'yahoo', 'fred', 'treasury', 'chinabond',
         'chinamoney', 'choice', 'eastmoney', 'shenwan', 'hsi', 'tickflow_free', 'ifind',
-        'csi', 'sina', 'fed_h10', 'eia', 'wind',
+        'csi', 'sina', 'fed_h10', 'eia', 'wind', 'fuyao',
     }
     assert 'series' in cards['fed_h10']['datasets'] and cards['fed_h10']['terms_url'].startswith('https://www.federalreserve.gov/')
     assert 'series' in cards['eia']['datasets'] and cards['eia']['terms_url'].startswith('https://www.eia.gov/')
     assert set(cards['wind']['datasets']) == {'daily', 'fund_profiles', 'fund_managers', 'fund_nav'}
+    assert cards['fuyao']['native_plugin'] == 'fuyao'
+    assert set(cards['fuyao']['datasets']) == {'daily', 'futures_contracts', 'futures_daily'}
     tushare = cards['tushare']
     assert tushare['name'] == 'pbcio.research:tushare'
     assert tushare['dataset_labels']['fund_nav'] == '基金净值'

@@ -16,9 +16,14 @@ afterEach(() => vi.restoreAllMocks())
 it('shows original and contributed sources as the same cards and opens details without another tab page', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.spyOn(api, 'dataSources').mockResolvedValue({
-    builtin: [{ name: 'tickflow', display_name: 'TickFlow', datasets: ['daily'] }], plugins: [], custom: [], errors: [], config_dir: '/synthetic/data_sources',
+    builtin: [{ name: 'tickflow', display_name: 'TickFlow', datasets: ['daily'] }],
+    plugins: [{ name: 'fuyao', display_name: 'Fuyao', datasets: ['daily'], runtime: 'python',
+      available: true, status: 'ok', description: '', install_hint: '', api_key_env: 'FUYAO_API_KEY' }],
+    custom: [], errors: [], config_dir: '/synthetic/data_sources',
     managed: [{ name: 'pbcio.research:tushare', source_name: 'tushare', catalog_id: 'pbcio.research', extension_id: 'pbcio.research',
-      display_name: 'Tushare', datasets: ['fund_nav'], dataset_labels: { fund_nav: '基金净值' }, config_fields: [], config: {}, enabled: true, configured: true }],
+      display_name: 'Tushare', datasets: ['fund_nav'], dataset_labels: { fund_nav: '基金净值' }, config_fields: [], config: {}, enabled: true, configured: true },
+    { name: 'pbcio.research:fuyao', source_name: 'fuyao', native_plugin: 'fuyao', catalog_id: 'pbcio.research', extension_id: 'pbcio.research',
+      display_name: 'Fuyao 股指期货', datasets: ['futures_daily'], config_fields: [], config: {}, enabled: true, configured: true }],
   })
   vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({ capabilities: [], tickflow_tier: 'free' } as unknown as Awaited<ReturnType<typeof api.capabilityMatrix>>)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -34,6 +39,8 @@ it('shows original and contributed sources as the same cards and opens details w
     expect(host.textContent).toContain('TickFlow')
     expect(host.textContent).toContain('Tushare')
     expect(host.textContent).toContain('基金净值')
+    expect(host.querySelectorAll('[aria-label="配置 Fuyao"]')).toHaveLength(1)
+    expect(host.querySelector('[aria-label="配置 Fuyao 股指期货"]')).toBeNull()
     expect(host.textContent).not.toContain('在用 A 股行情能力')
     expect(host.textContent).not.toContain('数据链路与更新')
     const source = host.querySelector<HTMLElement>('[aria-label="配置 Tushare"]')!

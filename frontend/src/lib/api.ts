@@ -2175,6 +2175,7 @@ export interface DataSourceItem {
 }
 
 export interface ManagedDataSourceItem extends DataSourceItem {
+  native_plugin?: string
   source_name: string
   catalog_id: string
   extension_id: string

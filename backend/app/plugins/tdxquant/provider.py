@@ -771,6 +771,7 @@ class TdxQuantProvider:
 
     def get_intraday_batch(
         self, symbols: list[str], count: int = 300, asset_type: str = "stock",
+        *, on_failure: Callable[[str], None] | None = None,
     ) -> pl.DataFrame:
         """全量分钟修复轮: 当日窗口逐标的拉取, 只保留今日 1m 行。
 
@@ -820,6 +821,8 @@ class TdxQuantProvider:
                 _warn_minute_unparsed(symbol, raw)  # 盘前返回全为前一日属正常, 仅解析失败才告警
             time.sleep(_MINUTE_INTERVAL_S)
         if failures:
+            if on_failure:
+                on_failure(first_error)
             logger.warning(
                 "TdxQuant 修复轮: %d/%d 只标的失败 (首个错误: %s)",
                 failures, len(symbols), first_error,
@@ -954,15 +957,18 @@ class TdxQuantProvider:
                     "columns": df.columns, "preview": head}
         if dataset in ("minute", "full_minute"):
             syms = [s for s in (symbols or [])][:3] or ["600519.SH"]
+            failures = []
             try:
                 end = datetime.now()
-                df = (self.get_intraday_batch(syms) if dataset == "full_minute"
+                df = (self.get_intraday_batch(syms, on_failure=failures.append) if dataset == "full_minute"
                       else self.get_minute(syms, end - timedelta(days=3), end))
             except TdxQuantError as e:
                 return {"provider": self.name, "dataset": dataset, "rows": 0, "error": str(e)}
             if dataset == "full_minute" and self._auth_cooldown_active():
                 return {"provider": self.name, "dataset": dataset, "rows": 0,
                         "error": self._auth_failure_reason or "TdxQuant 凭据或额度不可用，请核对后重新保存 Key"}
+            if failures and df.is_empty():
+                return {"provider": self.name, "dataset": dataset, "rows": 0, "error": failures[0]}
             head = df.head(5).to_dicts()
             for row in head:
                 for k, v in list(row.items()):

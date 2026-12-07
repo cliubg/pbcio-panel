@@ -13,6 +13,9 @@ def test_futures_basis_requires_its_reference_index_and_publishes_the_matching_i
     service.store.publish('futures_contracts', 'derivatives', [
         {'symbol': contract, 'list_date': '2025-09-22', 'last_trade_date': expiry},
     ])
+    service.store.publish('futures_contracts', 'other_vendor', [
+        {'symbol': contract, 'list_date': '2025-09-22', 'last_trade_date': expiry, 'native_symbol': 'IF2512.CFE'},
+    ])
     service.store.publish('futures_daily', 'derivatives', [
         {'symbol': contract, 'date': first, 'close': 3980, 'settle': 3992},
         {'symbol': contract, 'date': second, 'close': 0, 'settle': 3989},
@@ -22,7 +25,7 @@ def test_futures_basis_requires_its_reference_index_and_publishes_the_matching_i
         {'symbol': '000300.SH', 'date': second, 'close': 4010, 'price_basis': 'price_index'},
         {'symbol': '000905.SH', 'date': first, 'close': 5900, 'price_basis': 'price_index'},
     ])
-    with pytest.raises(ValueError, match='IF.*000300.SH'):
+    with pytest.raises(ValueError, match=r'IF.*000300\.SH'):
         service.basis(contract, '000905.SH', expiry, first, first)
     result = service.basis(contract, '000300.SH', expiry, first, second)
     assert result['generation'] == service.store.manifest()['generation']
@@ -32,6 +35,7 @@ def test_futures_basis_requires_its_reference_index_and_publishes_the_matching_i
     assert (row['spot_source'], row['future_source'], row['settlement']) == ('indices', 'derivatives', 3992)
 
     matrix = service.futures_matrix('IF', first)
+    assert len(matrix['rows']) == 1
     assert matrix['generation'] == result['generation'] and matrix['rows'][0]['basis'] == -20.0
     assert matrix['rows'][0]['spot_date'] == first
     unavailable = service.futures_matrix('IF', second)['rows'][0]
@@ -45,6 +49,21 @@ def test_futures_basis_holds_calculation_until_the_actual_contract_has_an_offici
     service.store.publish('daily', 'sample', [{'symbol': '000016.SH', 'date': day, 'close': 2600}])
     result = service.basis('IH2512.CFX', '000016.SH', '2025-12-19', day, day)
     assert result['rows'] == [] and '合约' in result['reason']
+
+
+def test_conflicting_contract_dates_do_not_allow_basis_publication(tmp_path):
+    service = ResearchService(tmp_path)
+    symbol, day = 'IM2512.CFX', '2025-12-01'
+    for source, expiry in (('first', '2025-12-19'), ('second', '2025-12-18')):
+        service.store.publish('futures_contracts', source, [
+            {'symbol': symbol, 'date': '2025-04-21', 'list_date': '2025-04-21', 'last_trade_date': expiry},
+        ])
+    service.store.publish('futures_daily', 'first', [{'symbol': symbol, 'date': day, 'close': 7550}])
+    service.store.publish('daily', 'first', [{'symbol': '000852.SH', 'date': day, 'close': 7600, 'price_basis': 'price_index'}])
+    result = service.basis(symbol, '000852.SH', '2025-12-19', day, day)
+    assert not result['rows'] and '冲突' in result['reason']
+    row, = service.futures_matrix('IM', day)['rows']
+    assert row['symbol'] == symbol and 'basis' not in row and '冲突' in row['status']
 
 
 def test_catalog_reuses_native_frames_and_rebuilds_after_published_or_native_changes(tmp_path, monkeypatch):

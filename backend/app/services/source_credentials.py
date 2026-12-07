@@ -41,6 +41,12 @@ def prepare_credentials(spec: dict, saved: dict, changes: dict) -> tuple[dict, d
 
 def resolve_credentials(spec: dict, saved: dict, data_dir: Path) -> dict:
     config = dict(saved.get('config') or {})
+    native = spec.get('native_plugin')
+    if native:
+        config['api_key'] = secrets_store.get_env_backed_secret(
+            f'{native}_api_key', spec['native_key_env'], data_dir=data_dir,
+        )
+        return config
     refs = saved.get('credential_refs') or {}
     if not refs:
         return config

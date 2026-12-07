@@ -26,7 +26,7 @@ export function SourceManager({ highlight }: { highlight?: string } = {}) {
   return <SettingsDataSourcesPanel highlight={highlight} />
 }
 
-export function SourceRouting({ fixedSource, datasets, labels }: { fixedSource?: string; datasets?: string[]; labels?: Record<string, string> } = {}) {
+export function SourceRouting({ fixedSource, datasets, labels, marketScope = true }: { fixedSource?: string; datasets?: string[]; labels?: Record<string, string>; marketScope?: boolean } = {}) {
   const { params, update } = useSelection()
   const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, refetchInterval: 15000 })
   const events = useQuery({ queryKey: ['pbcio', 'routeEvents'], queryFn: api.pbcioRouteEvents })
@@ -36,7 +36,7 @@ export function SourceRouting({ fixedSource, datasets, labels }: { fixedSource?:
   const requested = route.split(':')[0] || params.get('dataset') || ''
   const initialDataset = selectable.some(([key]) => key === requested) ? requested : (selectable[0]?.[0] || '')
   const [dataset, setDataset] = useState(initialDataset)
-  const hasDaily = selectable.some(([key]) => key === 'daily')
+  const hasDaily = marketScope && selectable.some(([key]) => key === 'daily')
   const [scope, setScope] = useState(route === 'daily:US' && hasDaily ? 'us_stocks' : 'symbol')
   const [symbol, setSymbol] = useState(route && route !== 'daily:US' ? route.slice(route.indexOf(':') + 1) : params.get('symbol') || '')
   const [provider, setProvider] = useState(fixedSource || (params.get('source') || '').split(':').at(-1) || '')

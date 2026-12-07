@@ -282,6 +282,14 @@ def test_minute_dataset_probe_reports_explicit_auth_failure(dataset):
     assert len(fake.his_calls) == 1
 
 
+def test_full_minute_probe_exposes_transport_failure_instead_of_an_empty_success():
+    fake = _FakeClient()
+    fake.his_default = tc.TdxQuantError("TdxQuant 服务端请求失败: Invalid server response")
+    result = _provider(fake).test_dataset("full_minute", ["600519.SH"])
+    assert result["rows"] == 0
+    assert "Invalid server response" in result["error"]
+
+
 @pytest.mark.parametrize("zone", [ZoneInfo("Asia/Shanghai"), ZoneInfo("UTC")])
 def test_minute_aware_request_window_matches_beijing_wallclock(zone):
     fake = _FakeClient()

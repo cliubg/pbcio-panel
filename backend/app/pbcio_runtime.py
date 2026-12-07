@@ -157,10 +157,21 @@ def serve_backend(data_dir: Path) -> int:
             "owner_id": uuid.uuid4().hex, "port": listener.getsockname()[1], "status": "starting",
         }
         write_json(path, record, private=True)
-        server = uvicorn.Server(uvicorn.Config("app.main:app", host="127.0.0.1", log_config=None))
+
+        def mark_stopped() -> None:
+            if record["status"] != "stopped":
+                record["status"] = "stopped"
+                write_json(path, record, private=True)
+
+        class BackendServer(uvicorn.Server):
+            async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+                await super().shutdown(sockets=sockets)
+                # Uvicorn can re-raise the termination signal after graceful shutdown.
+                mark_stopped()
+
+        server = BackendServer(uvicorn.Config("app.main:app", host="127.0.0.1", log_config=None))
         server.run(sockets=[listener])
-        record["status"] = "stopped"
-        write_json(path, record, private=True)
+        mark_stopped()
         return 0
     finally:
         if listener is not None:

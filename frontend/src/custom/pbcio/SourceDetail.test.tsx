@@ -7,13 +7,39 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api, type ManagedDataSourceItem } from '@/lib/api'
 import type { ResearchJob } from '@/lib/pbcioTypes'
 import { QK } from '@/lib/queryKeys'
-import { SourceDetail } from './SourceDetail'
+import { NativeResearchSourceDetail, SourceDetail } from './SourceDetail'
 
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => null }))
 vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssistant: vi.fn(), sendMessage: vi.fn(), useAssistantStore: () => ({ sending: false }) }))
 
 afterEach(() => vi.restoreAllMocks())
+
+it('uses the original Fuyao card for derivatives research and requires a contract code', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const plugin = { name: 'fuyao', display_name: 'Fuyao', datasets: ['daily'], runtime: 'python',
+    available: true, status: 'ok', description: '', install_hint: '', api_key_env: 'FUYAO_API_KEY' }
+  vi.spyOn(api, 'dataSources').mockResolvedValue({ builtin: [], plugins: [plugin], custom: [], errors: [],
+    config_dir: '/fixture', managed: [{
+      name: 'pbcio.research:fuyao', source_name: 'fuyao', native_plugin: 'fuyao', catalog_id: 'pbcio.research', extension_id: 'pbcio.research',
+      display_name: 'Fuyao 股指期货', datasets: ['futures_daily'], config_fields: [], config: {}, enabled: true, configured: true,
+    }] })
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  await client.fetchQuery({ queryKey: QK.dataSources, queryFn: api.dataSources })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><NativeResearchSourceDetail plugin={plugin} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    expect(host.textContent).toContain('Fuyao 股指期货')
+    expect(host.querySelector('input[type="password"]')).toBeNull()
+    expect(host.textContent).toContain('合约或基准指数代码')
+    const sync = [...host.querySelectorAll('button')].find(button => button.textContent === '立即同步')!
+    expect(sync.disabled).toBe(true)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
 
 it('keeps both iFinD access methods in the same card and only shows fields for the selected method', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
