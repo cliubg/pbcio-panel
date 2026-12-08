@@ -510,7 +510,8 @@ function AlertsList({ alertsQuery, confirmClear, setConfirmClear, total, enterTs
                           <button
                             onClick={() => {
                               if (ev.sector_kind === 'index' && ev.symbol) {
-                                navigate(`/indices?symbol=${encodeURIComponent(ev.symbol)}`)
+                                const market = ev.symbol.endsWith('.HK') ? 'HK' : ev.symbol.endsWith('.US') ? 'US' : 'CN'
+                                navigate(`/research/indices?market=${market}&symbol=${encodeURIComponent(ev.symbol)}`)
                               } else if (ev.sector_source_field && ev.sector_value) {
                                 setDimensionTarget({
                                   kind: ev.sector_kind as DimensionKind,

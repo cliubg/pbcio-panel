@@ -12,6 +12,7 @@ import { QK } from './lib/queryKeys'
 import { cn } from './lib/cn'
 import * as format from './lib/format'
 import { createAppPersister, shouldPersistQuery, PERSIST_BUSTER } from './lib/queryPersist'
+import { installRuntimeBuildGuard } from './lib/runtimeBuildGuard'
 import { hydrateUiPrefs } from './lib/uiPrefs'
 import { applyPageZoom, getPageZoom } from './lib/pageZoom'
 import { applyTheme, getTheme } from './lib/theme'
@@ -100,4 +101,5 @@ async function bootstrap() {
   )
 }
 
+installRuntimeBuildGuard()
 void bootstrap()

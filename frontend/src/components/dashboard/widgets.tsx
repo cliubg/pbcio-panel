@@ -35,9 +35,10 @@ export function rankNav(rank?: OverviewMarket['concept_rank']): NavItem[] {
 export function IndexTicker({ item }: { item: OverviewMarket['indices'][number] }) {
   const pct = item.change_pct
   const isUp = (pct ?? 0) >= 0
+  const market = item.symbol.endsWith('.HK') ? 'HK' : item.symbol.endsWith('.US') ? 'US' : 'CN'
   return (
     <Link
-      to={`/indices?symbol=${encodeURIComponent(item.symbol)}`}
+      to={`/research/indices?market=${market}&symbol=${encodeURIComponent(item.symbol)}`}
       title={`查看 ${item.name || item.symbol} 行情`}
       className="grid min-w-0 grid-cols-[1fr_auto] items-center gap-x-2 gap-y-0.5 rounded-lg border border-border bg-elevated/45 px-1.5 py-1 shadow-[0_1px_1px_hsl(var(--border)/0.3)] backdrop-blur-sm transition-all hover:border-accent/40 hover:bg-elevated hover:shadow-[0_2px_6px_hsl(var(--accent)/0.15)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
     >

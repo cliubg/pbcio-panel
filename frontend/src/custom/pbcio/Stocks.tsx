@@ -151,12 +151,13 @@ function periodStart(day: string, frequency: string) {
   return date.toISOString().slice(0, 10)
 }
 
-function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableDate }: {
+function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableDate, latestAvailableLoading = false }: {
   symbol: string
   start: string
   end: string
   isIndex?: boolean
   latestAvailableDate?: string
+  latestAvailableLoading?: boolean
 }) {
   const { update } = useSelection()
   const [frequency, setFrequency] = useState('daily')
@@ -190,6 +191,7 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
   }, [history.data, rows.length, frequency])
   const lastObservation = history.data?.rows.at(-1)
   const historySettled = history.isSuccess && !history.isFetching
+  const gapSettled = historySettled && !latestAvailableLoading
   const hasPublishedHistory = Boolean(latestAvailableDate)
   const emptyReason = history.data?.reason || (hasPublishedHistory
     ? `${start} 至 ${end} 与已发布日期没有交集。该标的最近已有收盘数据，最新日期为 ${latestAvailableDate}；可直接查看最近一年，不需要重复同步。`
@@ -215,8 +217,9 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
       ...(/\.(SH|SZ|BJ)$/.test(symbol) ? [['native', '日线与分时'] as const] : []),
     ]} onChange={setFrequency} />
     <Notice error={history.error} loading={history.isLoading || history.isFetching && !history.data?.rows.length}
-      empty={historySettled && !history.data?.rows.length ? emptyReason : undefined} />
-    {historySettled && !history.data?.rows.length && hasPublishedHistory && (
+      empty={gapSettled && !history.data?.rows.length ? emptyReason : undefined} />
+    {historySettled && !history.data?.rows.length && latestAvailableLoading && <Notice loading />}
+    {gapSettled && !history.data?.rows.length && hasPublishedHistory && (
       <div className="-mt-3">
         <Button onClick={useRecentYear}>查看最近一年指数行情</Button>
       </div>
@@ -323,7 +326,8 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
               {params.get('view') === 'members' ? <><Notice error={members.error} loading={members.isLoading} empty={!members.isLoading && !members.data?.rows.length ? '该观察日以前暂无已发布的成分快照。可在数据源同步官方当前成分。' : undefined} /><Records rows={members.data?.rows ?? []} columns={[['snapshot_date', '真实快照日'], ['constituent_name', '成分'], ['constituent_symbol', '代码'], ['weight', '原披露权重'], ['effective_date', '已核生效日']]} /><p className="text-xs text-secondary">未披露权重及单只证券加入日时保留空值；当前快照不会反推为历史成分。</p></> : params.get('view') === 'financial' ? <FinancialStatements key={'financial:' + symbol} symbol={symbol} name={entity?.name || symbol} market={market} /> :
                 <InstrumentChart symbol={symbol} start={start} end={end}
                   isIndex={tab === 'index' || tab === 'sector' || entity?.asset_type === 'index'}
-                  latestAvailableDate={typeof quote?.date === 'string' ? quote.date : undefined} />}
+                  latestAvailableDate={typeof quote?.date === 'string' ? quote.date : undefined}
+                  latestAvailableLoading={latestQuote.isLoading || latestQuote.isFetching && !latestQuote.data} />}
               {focus === 'index' && <IndexAnalysisPanel symbol={symbol} name={entity?.name} start={start} end={end} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}

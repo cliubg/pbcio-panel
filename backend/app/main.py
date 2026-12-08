@@ -863,6 +863,8 @@ def _register_static_routes(target: FastAPI, static_dir: Path) -> None:
 
     @target.get("/{full_path:path}", include_in_schema=False)
     def spa_fallback(full_path: str):
+        from app.pbcio_runtime import build_metadata
+
         # 只直出 dist 根目录文件 (单段路径); index.html 仍走下方 no-store 分支。
         if full_path and "/" not in full_path and full_path not in (".", ".."):
             asset = static_dir / full_path
@@ -873,6 +875,15 @@ def _register_static_routes(target: FastAPI, static_dir: Path) -> None:
             markup = index.read_text(encoding="utf-8")
             for quote in ('"', "'"):
                 markup = markup.replace(f"{quote}/assets/", f"{quote}{asset_base}/")
+            # 前端与后台必须来自同一构建。旧标签页在应用升级后仍可能执行内存中的
+            # 旧路由组件；把后台构建身份写进每次 no-store 返回的 HTML，客户端可
+            # 在运行时发现版本漂移并主动刷新，而不是继续展示旧构建的文案和逻辑。
+            identity = (
+                '<meta name="pbcio-build-id" content="'
+                + str(build_metadata().get("build_id") or "")
+                + '">'
+            )
+            markup = markup.replace("</head>", identity + "</head>", 1) if "</head>" in markup else identity + markup
             return HTMLResponse(
                 markup,
                 headers={"Cache-Control": "no-store, must-revalidate"},

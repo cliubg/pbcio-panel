@@ -314,6 +314,38 @@ it('uses the latest published quote to explain a range miss instead of asking fo
   }))
 })
 
+it('waits for the latest quote before deciding that an index range has no published rows', async () => {
+  const symbol = '000010.SH'
+  let resolveLatest: (value: Awaited<ReturnType<typeof api.pbcioObservations>>) => void = () => {}
+  const latest = new Promise<Awaited<ReturnType<typeof api.pbcioObservations>>>(resolve => { resolveLatest = resolve })
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基', source: 'tsp' }],
+    total: 1,
+  })
+  vi.mocked(api.pbcioObservations).mockImplementation(async (_dataset, params) => {
+    if (params?.limit === 2) return latest
+    return { symbol, dataset: 'daily', rows: [], summary: {}, generation: 1 }
+  })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '', dates: [], series: {},
+  })
+
+  await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
+
+  expect(host.textContent).toContain('正在读取已发布数据')
+  expect(host.textContent).not.toContain('与已发布日期没有交集')
+  expect(host.textContent).not.toContain('可先在“来源与更新”核对数据源与同步区间')
+
+  await act(async () => resolveLatest({
+    symbol, dataset: 'daily', generation: 1, summary: {},
+    rows: [{ symbol, date: '2026-12-08', close: 9157.11, source: 'tsp' }],
+  }))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(host.textContent).toContain('最新日期为 2026-12-08')
+  expect(host.textContent).toContain('不需要重复同步')
+})
+
 it('renders ERP decomposition, valuation lag and the four-combination broad index matrix', async () => {
   vi.mocked(api.pbcioIndexAnalysis).mockResolvedValue({
     symbol: 'SPX.US',

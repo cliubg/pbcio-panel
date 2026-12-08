@@ -126,7 +126,9 @@ function MonitorBadge({ active }: { active: boolean }) {
 
 function SidebarIndexQuotes({ rows, items }: { rows: IndexQuote[] | undefined; items: readonly CoreIndex[] }) {
   const { pathname, search } = useLocation()
-  const selected = pathname === '/indices' ? new URLSearchParams(search).get('symbol') || items[0]?.symbol : null
+  const selected = ['/indices', '/research/indices'].includes(pathname)
+    ? new URLSearchParams(search).get('symbol') || items[0]?.symbol
+    : null
   const quoteBySymbol = new Map((rows ?? []).map(q => [q.symbol, q]))
   return (
     <div className="tsp-sidebar-indices" aria-label="四大指数" role="group">
@@ -137,7 +139,7 @@ function SidebarIndexQuotes({ rows, items }: { rows: IndexQuote[] | undefined; i
         return (
           <Link
             key={item.symbol}
-            to={`/indices?symbol=${encodeURIComponent(item.symbol)}`}
+            to={`/research/indices?market=CN&symbol=${encodeURIComponent(item.symbol)}`}
             aria-current={selected === item.symbol ? 'page' : undefined}
             className="tsp-sidebar-index"
             title={`${item.name} ${item.symbol}`}

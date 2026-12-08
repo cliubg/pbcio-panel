@@ -16,10 +16,11 @@ from fastapi.testclient import TestClient
 
 from app import __version__
 from app.main import _register_static_routes
+from app.pbcio_runtime import build_metadata
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"></svg>'
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
-INDEX_HTML = "<!doctype html><div id=root></div>"
+INDEX_HTML = "<!doctype html><html><head></head><body><div id=root></div></body></html>"
 NO_STORE = "no-store, must-revalidate"
 
 
@@ -57,7 +58,8 @@ def test_unknown_route_still_falls_back_to_index_html(tmp_path: Path) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert response.headers["cache-control"] == NO_STORE
-    assert response.text == INDEX_HTML
+    assert "<div id=root></div>" in response.text
+    assert 'name="pbcio-build-id"' in response.text
 
 
 def test_index_html_direct_request_stays_uncached(tmp_path: Path) -> None:
@@ -65,7 +67,8 @@ def test_index_html_direct_request_stays_uncached(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == NO_STORE
-    assert response.text == INDEX_HTML
+    assert "<div id=root></div>" in response.text
+    assert f'content="{build_metadata()["build_id"]}"' in response.text
 
 
 @pytest.mark.parametrize("prefix", ["", "/assets"])
