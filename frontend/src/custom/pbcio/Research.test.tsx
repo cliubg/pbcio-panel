@@ -355,7 +355,10 @@ it('uses the latest published quote to explain a range miss instead of asking fo
         rows: [{ symbol, date: '2026-12-08', close: 9157.11, source: 'tsp' }],
       }
     }
-    return { symbol, dataset: 'daily', rows: [], summary: {}, generation: 1 }
+    return {
+      symbol, dataset: 'daily', rows: [], summary: {}, generation: 1,
+      reason: '尚无该区间的已发布日线，请在数据管理同步该标的。',
+    }
   })
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
     levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
@@ -368,6 +371,7 @@ it('uses the latest published quote to explain a range miss instead of asking fo
   expect(host.textContent).toContain('不需要重复同步')
   expect(host.querySelector('[aria-label="指数区间覆盖诊断"]')).not.toBeNull()
   expect(host.textContent).toContain('所选区间早于最新覆盖')
+  expect(host.textContent).not.toContain('尚无该区间的已发布日线')
   expect(host.textContent).not.toContain('请先在数据管理核对标的')
   const reset = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '查看最近一年指数行情')!
   await act(async () => reset.click())

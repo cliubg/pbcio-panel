@@ -196,13 +196,16 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
   const historySettled = history.isSuccess && !history.isFetching
   const gapSettled = historySettled && !latestAvailableLoading
   const hasPublishedHistory = Boolean(latestAvailableDate)
-  const emptyReason = history.data?.reason || (hasPublishedHistory
+  // A latest published date is stronger evidence than an empty-window
+  // response. Do not let a stale generic observation reason send the user
+  // back to data management when the only issue is the selected date range.
+  const emptyReason = hasPublishedHistory
     ? `${start} 至 ${end} 与已发布日期没有交集。该标的最近已有收盘数据，最新日期为 ${latestAvailableDate}；可直接查看最近一年，不需要重复同步。`
-    : latestAvailableError
+    : history.data?.reason || (latestAvailableError
       ? '已发布历史为空，且最新覆盖日期读取失败；请展开“来源与更新”查看来源卡片和同步任务状态。'
-    : isIndex
-      ? `${start} 至 ${end} 未取到 ${symbol} 的日线；覆盖查询已经完成，但目录和最新行情都没有返回可用发布日期。请在“来源与更新”核对来源卡片和同步日志。`
-      : `${start} 至 ${end} 未取到 ${symbol} 的已发布日线。请先在数据管理核对标的、来源和同步区间。`)
+      : isIndex
+        ? `${start} 至 ${end} 未取到 ${symbol} 的日线；覆盖查询已经完成，但目录和最新行情都没有返回可用发布日期。请在“来源与更新”核对来源卡片和同步日志。`
+        : `${start} 至 ${end} 未取到 ${symbol} 的已发布日线。请先在数据管理核对标的、来源和同步区间。`)
   const useRecentYear = () => {
     if (!latestAvailableDate) return
     const latest = new Date(latestAvailableDate + 'T00:00:00Z')
