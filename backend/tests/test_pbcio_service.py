@@ -746,6 +746,10 @@ def test_index_coverage_reports_catalog_dates_without_per_symbol_reads(tmp_path,
         "HK": {"HSI.HK": "2026-12-08"},
         "US": {"SPX.US": "2026-12-07"},
     }[market])
+    monkeypatch.setattr(service, "_index_valuation_latest_map", lambda: {
+        "A.SH": "2026-12-08",
+        "SPX.US": "2026-09-01",
+    })
 
     result = service.index_coverage()
     cells = {(cell["market"], cell["category"]): cell for cell in result["cells"]}
@@ -753,9 +757,12 @@ def test_index_coverage_reports_catalog_dates_without_per_symbol_reads(tmp_path,
     assert cells[("CN", "宽基")] == {
         "market": "CN", "category": "宽基", "total_count": 2, "available_count": 1,
         "missing_count": 1, "coverage_pct": 50.0, "latest_date": "2026-12-08",
+        "valuation_available_count": 1, "valuation_missing_count": 1,
+        "valuation_coverage_pct": 50.0, "valuation_latest_date": "2026-12-08",
     }
     assert result["totals"] == {
         "total_count": 4, "available_count": 3, "missing_count": 1, "coverage_pct": 75.0,
+        "valuation_available_count": 2, "valuation_missing_count": 2, "valuation_coverage_pct": 50.0,
     }
     assert result["as_of"] == "2026-12-08"
 

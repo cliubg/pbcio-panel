@@ -1018,9 +1018,21 @@ class ResearchService:
                     pass
         return latest
 
+    def _index_valuation_latest_map(self) -> dict[str, str]:
+        latest: dict[str, str] = {}
+        for entries in self.store.manifest()["datasets"].get("index_valuation", {}).values():
+            for symbol, entry in entries.items():
+                if symbol.startswith("__all__") or not symbol:
+                    continue
+                day = str(entry.get("latest_observed_date") or entry.get("last_date") or "")
+                if day and day > latest.get(symbol, ""):
+                    latest[symbol] = day
+        return latest
+
     def index_coverage(self) -> dict:
         cells = []
         latest_by_market: dict[str, dict[str, str]] = {}
+        valuation_latest = self._index_valuation_latest_map()
         for market in ("CN", "HK", "US"):
             latest_by_market[market] = self._index_latest_map(market)
             for category in ("宽基", "行业", "主题"):
@@ -1030,6 +1042,10 @@ class ResearchService:
                 items = catalog.get("items", [])
                 latest = latest_by_market[market]
                 dated = [latest[item["symbol"]] for item in items if latest.get(item["symbol"])]
+                valuation_dated = [
+                    valuation_latest[item["symbol"]]
+                    for item in items if valuation_latest.get(item["symbol"])
+                ]
                 total = len(items)
                 available = len(dated)
                 cells.append({
@@ -1040,9 +1056,14 @@ class ResearchService:
                     "missing_count": total - available,
                     "coverage_pct": round(available / total * 100.0, 1) if total else None,
                     "latest_date": max(dated, default=None),
+                    "valuation_available_count": len(valuation_dated),
+                    "valuation_missing_count": total - len(valuation_dated),
+                    "valuation_coverage_pct": round(len(valuation_dated) / total * 100.0, 1) if total else None,
+                    "valuation_latest_date": max(valuation_dated, default=None),
                 })
         total = sum(cell["total_count"] for cell in cells)
         available = sum(cell["available_count"] for cell in cells)
+        valuation_available = sum(cell["valuation_available_count"] for cell in cells)
         return {
             "available": total > 0,
             "as_of": max(
@@ -1055,8 +1076,11 @@ class ResearchService:
                 "available_count": available,
                 "missing_count": total - available,
                 "coverage_pct": round(available / total * 100.0, 1) if total else None,
+                "valuation_available_count": valuation_available,
+                "valuation_missing_count": total - valuation_available,
+                "valuation_coverage_pct": round(valuation_available / total * 100.0, 1) if total else None,
             },
-            "note": "覆盖表示目录标的是否已有已发布日线，不等于每个区间都满足完整历史或分析所需长度。",
+            "note": "行情覆盖表示目录标的是否已有已发布日线；估值覆盖表示是否有可用于股债收益差的指数估值。两者都不等于每个区间都满足完整历史或分析所需长度。",
             "generation": self.store.manifest()["generation"],
         }
 

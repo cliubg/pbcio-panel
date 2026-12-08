@@ -40,9 +40,9 @@ export function IndexCoverageMatrix({
         <div className="mt-3 space-y-3">
           <Metrics items={[
             { label: '目录标的', value: String(coverage.totals.total_count), note: '宽基 / 行业 / 主题' },
-            { label: '已有日线', value: String(coverage.totals.available_count), note: '可按横截面读取' },
-            { label: '覆盖缺口', value: String(coverage.totals.missing_count), note: '逐项保留同步入口' },
-            { label: '整体覆盖率', value: fmtPct(coverage.totals.coverage_pct), note: '目录口径' },
+            { label: '行情覆盖', value: fmtPct(coverage.totals.coverage_pct), note: `${coverage.totals.available_count} 个已有日线` },
+            { label: '估值覆盖', value: fmtPct(coverage.totals.valuation_coverage_pct), note: `${coverage.totals.valuation_available_count ?? 0} 个可用于 ERP` },
+            { label: '行情缺口', value: String(coverage.totals.missing_count), note: '逐项保留同步入口' },
           ]} />
           <div className="overflow-x-auto">
             <div className="grid min-w-[540px] grid-cols-[5rem_repeat(3,minmax(8rem,1fr))] gap-1.5">
@@ -65,8 +65,12 @@ export function IndexCoverageMatrix({
                       <span className="text-[9px] text-secondary">{cell.total_count ? fmtPct(cell.coverage_pct) : ''}</span>
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-1 text-[9px] text-muted">
-                      <span>{cell.missing_count ? `缺 ${cell.missing_count}` : '覆盖完整'}</span>
+                      <span>{cell.missing_count ? `行情缺 ${cell.missing_count}` : '行情完整'}</span>
                       <span>{cell.latest_date || '—'}</span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1 border-t border-border/60 pt-1 text-[9px] text-muted">
+                      <span>估值 {cell.valuation_available_count ?? 0}/{cell.total_count}</span>
+                      <span>{cell.valuation_latest_date || '—'}</span>
                     </div>
                   </button>
                 })}

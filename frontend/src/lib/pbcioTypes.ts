@@ -255,12 +255,19 @@ export interface IndexCoverage {
     missing_count: number
     coverage_pct?: number | null
     latest_date?: string | null
+    valuation_available_count?: number
+    valuation_missing_count?: number
+    valuation_coverage_pct?: number | null
+    valuation_latest_date?: string | null
   }[]
   totals: {
     total_count: number
     available_count: number
     missing_count: number
     coverage_pct?: number | null
+    valuation_available_count?: number
+    valuation_missing_count?: number
+    valuation_coverage_pct?: number | null
   }
   note?: string
   generation: number
