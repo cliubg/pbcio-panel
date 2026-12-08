@@ -23,6 +23,15 @@ function syncInProgress(job: ResearchJob): boolean {
 
 const detailPath = (id: string) => '/research/tasks?job=' + encodeURIComponent(id)
 
+function publisherCoverage(metadata: unknown) {
+  const scope = metadata as Record<string, unknown> | undefined
+  return scope?.coverage_scope === 'publisher_observations' &&
+    typeof scope.observed_start === 'string' && typeof scope.observed_end === 'string' &&
+    typeof scope.observed_days === 'number'
+    ? `源方观察日 ${scope.observed_start} 至 ${scope.observed_end}，共 ${scope.observed_days} 日`
+    : ''
+}
+
 function SourceReceipts({ source }: { source: ManagedDataSourceItem }) {
   const rows = source.datasets.map(dataset => {
     const health = source.health?.[dataset] ?? {}
@@ -32,6 +41,7 @@ function SourceReceipts({ source }: { source: ManagedDataSourceItem }) {
     return {
       dataset: source.dataset_labels?.[dataset] || dataset,
       scope: [label, requestedDates && '同步区间 ' + requestedDates].filter(Boolean).join(' · '),
+      coverage: publisherCoverage(health),
       status: health.status ? STATUS[String(health.status)] || String(health.status) : '尚未同步',
       rows_received: health.rows_received, checked_at: health.checked_at, error: health.error, job_id: health.job_id,
     }
@@ -39,7 +49,10 @@ function SourceReceipts({ source }: { source: ManagedDataSourceItem }) {
   return <section className="space-y-3"><h3 className="text-sm font-medium">最近同步结果</h3>
     <Records rows={rows} columns={[["dataset", "数据内容"], ["status", "结果"], ["rows_received", "接收条数"], ["checked_at", "同步时间"], ["error", "任务详情"]]}
       renderers={{
-        dataset: row => <><span>{String(row.dataset)}</span>{row.scope ? <span className="block pt-1 text-xs text-secondary">{String(row.scope)}</span> : null}</>,
+        dataset: row => <><span>{String(row.dataset)}</span>
+          {row.scope ? <span className="block pt-1 text-xs text-secondary">{String(row.scope)}</span> : null}
+          {row.coverage ? <span className="block pt-1 text-xs text-secondary">{String(row.coverage)}</span> : null}
+        </>,
         error: row => <div className="space-y-1">
           {row.error ? <p className="break-words text-danger">{String(row.error)}</p> : null}
           {row.job_id ? <Link className="whitespace-nowrap text-accent underline" to={detailPath(String(row.job_id))}>查看任务</Link> : null}
@@ -186,7 +199,11 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     const params = { ...base.params }
     if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes; delete params.actual_equity_contracts }
     if (officialFund && symbol.trim()) { delete params.rolling_days; delete params.latest_business_days }
-    if (choices.length) delete params.series_id
+    if (choices.length) {
+      delete params.series_id
+      if (source.source_name === 'chinabond') delete params.curve
+      if (!symbol.trim()) delete params.symbol
+    }
     if (useDateRange) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
     return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
   }, onSuccess: result => setJobId(result.job?.id || result.jobs?.[0]?.id || ''), onError: actionError })
@@ -195,6 +212,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     refetchInterval: ({ state }) => !state.data || syncInProgress(state.data.job) ? 1500 : false,
   })
   const receipt = job.data?.job
+  const historyCoverage = publisherCoverage(receipt?.result?.metadata)
   const batchCount = sync.data?.jobs?.length ?? 0
   useEffect(() => {
     if (!receipt || syncInProgress(receipt) || refreshedJob.current === receipt.id) return
@@ -246,6 +264,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
         已提交 {batchCount} 批同步任务 <Link className="ml-2 text-accent underline" to="/research/tasks">查看更新任务</Link>
       </div> : receipt && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm">
         <p>{receipt.status === 'dispatched' && !syncInProgress(receipt) ? '分批任务已结束' : STATUS[receipt.status] || receipt.status}{receipt.result?.rows_received != null && ' · 接收 ' + receipt.result.rows_received + ' 条'}</p>
+        {historyCoverage && <p className="text-xs text-secondary">{historyCoverage}</p>}
         {officialFund && <FundNavReceipt metadata={receipt.result?.metadata} />}
         {source.source_name === 'tickflow_free' && <KlineBatchReceipt metadata={receipt.result?.metadata} />}
         {receipt.error && <p className="text-danger">{receipt.error}</p>}

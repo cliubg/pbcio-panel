@@ -1,4 +1,5 @@
 """Publish research source settings in TSP's original data-source catalog."""
+from app.data_providers.pbcio.macro import CHINABOND_CURVES
 from app.extensions import DataSourceCatalog, DataSourceCatalogContext
 
 from .service import get_service
@@ -37,11 +38,17 @@ SOURCE_TERMS = {
     'wind': ('使用已有的 Wind API 配置与数据权益。资料、净值和日线分别核对权限。', 'https://aifinmarket.wind.com.cn/'),
     'ifind': ('按已开通的账户权限选择 HTTP API 或 MCP。两种连接各自测试。', 'https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/deploy.html'),
     'fuyao': ('股指期货使用实际合约并与对应现货指数同日核对。', 'https://fuyao.aicubes.cn/docs/api-reference/futures-prices/'),
+    'chinabond': ('公开表格按编制方原值返回标准期限。机构使用、留存和演绎范围按中债数据授权核对。', 'https://yield.chinabond.com.cn/cbweb-mn/yield_main?locale=CN'),
     'cffex': ('日统计通常在收盘后发布，使用公开 HTTP 地址。机构用途及数据留存范围须按现有授权核对。', 'http://www.cffex.com.cn/cn/rtj.html'),
 }
-SOURCE_SERIES = {
-    'fed_h10': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}],
-    'eia': [{'symbol': 'DCOILWTICO', 'label': 'WTI 库欣现货'}, {'symbol': 'DCOILBRENTEU', 'label': 'Brent 欧洲现货'}],
+_CHINABOND_CURVE_CHOICES = [
+    {'symbol': '', 'label': '全部三条公开曲线'},
+    *({'symbol': details[0], 'label': name} for name, details in CHINABOND_CURVES.items()),
+]
+SOURCE_CHOICES = {
+    'fed_h10': {'series': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}]},
+    'eia': {'series': [{'symbol': 'DCOILWTICO', 'label': 'WTI 库欣现货'}, {'symbol': 'DCOILBRENTEU', 'label': 'Brent 欧洲现货'}]},
+    'chinabond': {'yield_curve': _CHINABOND_CURVE_CHOICES, 'series': _CHINABOND_CURVE_CHOICES},
 }
 
 
@@ -65,10 +72,10 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['daily'] = '现货基准指数日线'
                 labels['catalog'] = '境内公募目录'
             terms = SOURCE_TERMS.get(name)
-            series = SOURCE_SERIES.get(name)
+            choices = SOURCE_CHOICES.get(name)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
                            **({'usage_note': terms[0], 'terms_url': terms[1]} if terms else {}),
-                           **({'dataset_choices': {'series': series}} if series else {}),
+                           **({'dataset_choices': choices} if choices else {}),
                            'dataset_labels': labels, 'routes': state['routes'],
                            'update_plans': [plan for plan in state['schedules'] if plan.get('request', {}).get('source') == name]})
         return tuple(output)

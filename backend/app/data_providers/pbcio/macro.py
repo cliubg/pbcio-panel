@@ -342,39 +342,66 @@ CHINABOND_CURVES = {
 }
 
 
-def parse_chinabond_table(content: str) -> list[dict[str, Any]]:
+def parse_chinabond_table(content: str, *, history: bool = False) -> list[dict[str, Any]]:
     table = TableParser()
     table.feed(content)
-    header = next((row for row in table.rows if row and re.search(r"\d{4}-\d{2}-\d{2}", row[0])), None)
-    if not header:
-        raise SourceError("chinabond", "invalid_data", "中债公开曲线缺少可验证的观测日")
-    date_match = re.search(r"\d{4}-\d{2}-\d{2}", header[0])
-    observation_date = iso_date(date_match.group())
+    published_date = None
+    if history:
+        header = next((row for row in table.rows if row[:2] == ["曲线名称", "日期"]), None)
+        first_value = 2
+    else:
+        header = next((row for row in table.rows if row and re.search(r"\d{4}-\d{2}-\d{2}", row[0])), None)
+        if header:
+            date_match = re.search(r"\d{4}-\d{2}-\d{2}", header[0])
+            published_date = iso_date(date_match.group())
+        first_value = 1
+    if not header or len(header) <= first_value:
+        raise SourceError("chinabond", "invalid_data", "中债公开曲线缺少可验证的日期或期限列")
     terms = []
-    for label in header[1:]:
-        number = numeric(re.sub(r"[月年]", "", label))
-        terms.append(number / 12 if number is not None and "月" in label else number)
-    output = []
-    for values in table.rows:
-        if not values or values[0] not in CHINABOND_CURVES:
+    for label in header[first_value:]:
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)(月|年)", label)
+        if not match:
+            raise SourceError("chinabond", "invalid_data", "中债公开曲线含无法识别的期限单位")
+        term = float(match[1]) / (12 if match[2] == "月" else 1)
+        if not math.isfinite(term) or term <= 0:
+            raise SourceError("chinabond", "invalid_data", "中债公开曲线含无效的期限")
+        terms.append(term)
+    if len(set(terms)) != len(terms):
+        raise SourceError("chinabond", "invalid_data", "中债公开曲线列含重复期限")
+    rows = []
+    matched_curves = set()
+    for cells in table.rows:
+        if not cells or cells[0] not in CHINABOND_CURVES:
             continue
-        code, category, rating = CHINABOND_CURVES[values[0]]
-        for years, text in zip(terms, values[1:], strict=False):
+        code, category, rating = CHINABOND_CURVES[cells[0]]
+        observed_date = published_date
+        if history:
+            if len(cells) != len(header) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", cells[1]):
+                raise SourceError("chinabond", "invalid_data", "中债历史曲线含无法归属观测日或期限的记录")
+            try:
+                observed_date = iso_date(cells[1])
+            except ValueError:
+                raise SourceError("chinabond", "invalid_data", "中债历史曲线含无效的观测日") from None
+        curve_date = (code, observed_date)
+        if curve_date in matched_curves:
+            raise SourceError("chinabond", "invalid_data", "中债公开表含重复的同日曲线记录")
+        matched_curves.add(curve_date)
+        for years, text in zip(terms, cells[first_value:], strict=False):
             value = numeric(text)
-            if years is None or value is None:
+            if value is None:
+                if history and text not in {"", "-", "--"}:
+                    raise SourceError("chinabond", "invalid_data", "中债历史曲线含非数字收益率")
                 continue
             tenor = f"{years:g}Y"
-            output.append({
-                "symbol": code, "date": observation_date,
-                "value": value / 100, "unit": "ratio", "frequency": "daily",
-                "raw_value_percent": value,
-                "name": f"{values[0]} {tenor}", "curve": code,
-                "category": category, "rating": rating,
-                "term_years": years, "tenor": tenor, "yield_type": "ytm",
+            rows.append({
+                "symbol": code, "date": observed_date, "value": value / 100,
+                "unit": "ratio", "frequency": "daily", "raw_value_percent": value,
+                "name": f"{cells[0]} {tenor}", "curve": code, "category": category, "rating": rating,
+                "term_years": years, "tenor": tenor, "yield_type": "ytm", "curve_provider": "ChinaBond",
                 "currency": "CNY", "market": "CN", "source": "chinabond",
-                "record_id": f"{code}|{observation_date}|{years:g}",
+                "record_id": f"{code}|{observed_date}|{years:g}",
             })
-    return output
+    return rows
 
 
 class ChinabondProvider(ResearchProvider):
@@ -382,8 +409,18 @@ class ChinabondProvider(ResearchProvider):
     datasets = ("yield_curve", "series", "catalog")
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
+        if dataset not in self.datasets:
+            raise SourceError(self.name, "unsupported", "中债公开源只提供已公布的收益率曲线")
         params = dict(params or {})
-        requested = params.get("date") or params.get("end_date")
+        try:
+            requested = iso_date(params.get("date") or params.get("end_date"))
+            start = iso_date(params.get("start_date"))
+        except ValueError:
+            raise SourceError(self.name, "input", "中债历史查询需要有效的日期") from None
+        if dataset != "catalog" and start and not params.get("date"):
+            if not requested or start > requested:
+                raise SourceError(self.name, "input", "中债历史查询需要有效的起止日期")
+            return self._history(date.fromisoformat(start), date.fromisoformat(requested), params)
         if requested:
             url = "https://yield.chinabond.com.cn/cbweb-pbc-web/pbc/queryGjqxInfo"
             response = self.request("POST", url, params={
@@ -406,10 +443,46 @@ class ChinabondProvider(ResearchProvider):
                 entity.update({"name": names[row["symbol"]], "asset_type": "series", "type": "yield"})
                 entity.setdefault("available_terms_years", []).append(row["term_years"])
             return self.result(list(catalog.values()), source_url=url)
-        if dataset not in ("yield_curve", "series"):
-            raise SourceError(self.name, "unsupported", "中债公开源只提供已公布的收益率曲线")
-        if params.get("symbol"):
-            rows = [row for row in rows if row["symbol"] == params["symbol"]]
-        if params.get("curve"):
-            rows = [row for row in rows if row["curve"] == params["curve"]]
-        return self.result(rows, source_url=url, historical_mode="one_observation_date_per_request")
+        return self.result(
+            self._selected(rows, params), source_url=url, historical_mode="one_observation_date_per_request",
+        )
+
+    @staticmethod
+    def _selected(rows: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
+        return [row for row in rows
+                if (not params.get("symbol") or row["symbol"] == params["symbol"])
+                and (not params.get("curve") or row["curve"] == params["curve"])]
+
+    def _history(self, first: date, last: date, params: dict[str, Any]) -> FetchResult:
+        url = "https://yield.chinabond.com.cn/cbweb-pbc-web/pbc/historyQuery"
+        rows = []
+        window_start = first
+        # The published date form accepts at most 366 inclusive calendar days.
+        while window_start <= last:
+            window_end = window_start + timedelta(days=min(365, (last - window_start).days))
+            start, end = window_start.isoformat(), window_end.isoformat()
+            response = self.request("GET", url, params={
+                "startDate": start, "endDate": end, "gjqx": "0", "qxId": "ycqx", "locale": "cn_ZH",
+            })
+            observations = parse_chinabond_table(response.text, history=True)
+            if any(not start <= row["date"] <= end for row in observations):
+                raise SourceError(self.name, "date_mismatch", "中债历史曲线含请求区间以外的观测日")
+            rows.extend(self._selected(observations, params))
+            if window_end == last:
+                break
+            window_start = window_end + timedelta(days=1)
+        rows.sort(key=lambda row: (row["date"], row["symbol"], row["term_years"]))
+        by_curve: dict[str, set[str]] = {}
+        for row in rows:
+            by_curve.setdefault(row["symbol"], set()).add(row["date"])
+        dates = set().union(*by_curve.values())
+        return self.result(
+            rows, source_url=url, historical_mode="published_history_query",
+            requested_start=first.isoformat(), requested_end=last.isoformat(),
+            observed_start=min(dates, default=None), observed_end=max(dates, default=None),
+            observed_days=len(dates), coverage_scope="publisher_observations",
+            curve_coverage=[
+                {"symbol": symbol, "observed_start": min(days), "observed_end": max(days), "observed_days": len(days)}
+                for symbol, days in sorted(by_curve.items())
+            ],
+        )

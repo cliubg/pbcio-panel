@@ -365,6 +365,13 @@ class ResearchService:
         if not result.get("queued_jobs"):
             receipt = read_json(self.store.root / "source_health" / f"{source}.json", {}).get(dataset)
             if receipt:
+                metadata = result.get("metadata") or {}
+                if metadata.get("coverage_scope") == "publisher_observations":
+                    receipt.update({key: metadata[key] for key in (
+                        "coverage_scope", "observed_start", "observed_end", "observed_days",
+                    )})
+                    trace.update(requested_start_date=metadata["requested_start"],
+                                 requested_end_date=metadata["requested_end"])
                 self._source_health(source, dataset, {**receipt, **trace})
         return result
 

@@ -40,7 +40,7 @@ result = source.fetch("daily", {
 | yahoo | catalog, daily, series | 原美股、原指数、ICE DXY。规范版本 `yahoo-daily-v2`，默认 OHLC 已拆股调整；`adjusted` 再含分红调整。保留 `raw_quote_ohlc` 及其口径。firstTradeDate 是源方首交易日元数据，不能单独当官方 IPO 确认。 |
 | fred | catalog, series, daily | FRED 原序列，DEXCHUS 为纽约时点美元人民币，不是中间价。Brent 官方 ID 为 DCOILBRENTEU。daily 只接受官方元数据明确 units=Index、frequency_short=D 的指数，保留收盘、开高低留空。Nasdaq 美国基准11行业的回报版本未明时标 index_return_basis_unverified。HXC.US 固定映射同原中国金龙 NASDAQHXC，保留 price_index；不把其他指数替成金龙。 |
 | treasury | catalog, yield_curve, series | 美国财政部逐日平价收益率曲线，标准值 ratio，非债券价格或总回报。 |
-| chinabond | catalog, yield_curve, series | 中债公开国债、AAA 中票与 AAA 银行普通债同日曲线，每次一个观察日。 |
+| chinabond | catalog, yield_curve, series | 中债公开国债、AAA 中票与 AAA 银行普通债到期曲线。旧单日查询保留。起止日期走原历史表，单次请求最多 366 个自然日，超出按不重叠区间分段。回执使用实际观测范围和各曲线日期数。 |
 | chinamoney | catalog, yield_curve, series | CFETS 国债、国开、多评级信用曲线，人民币指数、中间价。CFETS 与中债采用不同 symbol，禁止混用编制方。 |
 | choice | daily, series, yield_curve, fund_profiles, fund_managers, bond_profiles | 已有 EMQuantAPI SDK 隔离子进程，只读白名单和显式指标映射。ForceLogin=0，不顶掉在用登录。 |
 | eastmoney | fund_classifications, fund_holdings, fund_assets, fund_filings | 分类直接读取公布字段，未按名称猜分类；持仓是公开十大股票，规模为源方明确标注亿元的净资产；公告保留原文/PDF。 |

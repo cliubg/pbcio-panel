@@ -30,6 +30,8 @@ TickFlow 服务协议允许在合法合规范围内将所获数据用于商业�
 
 TickFlow 将无密钥历史服务定位为研究学习，服务协议限制大规模抓取。部署前核对银行使用是否覆盖该服务及所需市场，按已开通的接口范围和频率安排回填。行情和三张财务报表使用不同的接口权限。 [服务模式说明](https://docs.tickflow.org/zh-Hans/quickstart)
 
+中债公开表格可用于核对曲线口径、观测日和标准期限。其使用说明对开发演绎产品等用途要求书面申请。银行内部程序取数、留存和发布范围按具体授权单独核对。 [中债使用说明](https://yield.chinabond.com.cn/cbweb-mn/yield_main?locale=CN)
+
 中国外汇交易中心要求按书面许可使用市场数据。收盘汇率、中间价、人民币指数和债券曲线的取数及留存范围以实际获准产品为准。上海黄金交易所对上海金、上海银等交易信息另有授权安排。 [中国货币网信息产品说明](https://www.chinamoney.com.cn/chinese/xxcpjjjsq/) · [上海黄金交易所行情产品服务](https://www.sge.com.cn/sjzx/rzxxs)
 
 Tushare 的个人服务协议及 FRED 的通用服务条款均有限定个人非商业用途的规定。其连接和取数回执不能作为机构使用依据；如已有机构合同，核对它覆盖的数据和用途。部分政府原始数据可直接从发布方读取。见 [Tushare 服务协议](https://tushare.pro/document/1?doc_id=405)、[FRED 条款](https://fred.stlouisfed.org/legal/terms/)、[美联储数据使用说明](https://www.federalreserve.gov/disclaimer.htm)及 [EIA 数据复用说明](https://www.eia.gov/about/copyrights_reuse.php)。

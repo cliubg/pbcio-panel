@@ -366,3 +366,48 @@ it('carries the selected bond and valuation dates into the existing source card'
     host.remove()
   }
 })
+
+it('selects all published ChinaBond curves and shows the returned history instead of the requested dates', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:chinabond', source_name: 'chinabond', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '中债', datasets: ['catalog', 'yield_curve'], config: {}, config_fields: [], enabled: true, configured: true,
+    dataset_choices: { yield_curve: [{ symbol: '', label: '全部三条公开曲线' }, { symbol: 'CGB.CN', label: '中债国债收益率曲线' }] },
+    update_plans: [{ id: 'dated', enabled: true, request: { source: 'chinabond', dataset: 'yield_curve',
+      params: { symbol: 'CGB.CN', curve: 'CGB.CN', start_date: '2026-12-01', end_date: '2026-12-07' } } }],
+  }
+  const job: ResearchJob = {
+    id: 'bond-history', status: 'succeeded', error: null, attempts: 1,
+    request: { source: 'chinabond', dataset: 'yield_curve', params: {} },
+    created_at: '2026-12-07', started_at: '2026-12-07', finished_at: '2026-12-07',
+    result: { rows_received: 92, metadata: {
+      coverage_scope: 'publisher_observations', observed_start: '2026-12-02', observed_end: '2026-12-07', observed_days: 4,
+    } },
+  }
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({ job })
+  vi.spyOn(api, 'pbcioJob').mockResolvedValue({ job })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}>
+      <SourceDetail source={source} refresh={vi.fn()} />
+    </QueryClientProvider></MemoryRouter>))
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="选择指标"]')!
+    await act(async () => {
+      select.value = ''
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    })
+    const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '立即同步')!
+    await act(async () => submit.click())
+    expect(sync).toHaveBeenCalledExactlyOnceWith('chinabond', 'yield_curve', { start_date: '2026-12-01', end_date: '2026-12-07' }, 1)
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+    expect(host.textContent).toContain('源方观察日 2026-12-02 至 2026-12-07，共 4 日')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+    host.remove()
+  }
+})
