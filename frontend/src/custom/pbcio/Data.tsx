@@ -14,7 +14,7 @@ export function Coverage() {
   return <>
     <ResearchHeader title="数据覆盖" path="数据管理 / 数据覆盖" context={{ domain: '数据管理', dataset: 'coverage' }} />
     <div className="pbcio-body space-y-5">
-      <Notice error={query.error} loading={query.isLoading} empty={!query.isLoading && !query.data?.datasets.length ? '尚无研究数据发布。原 TSP 行情数据仍由在用数据页维护。' : undefined} />
+      <Notice error={query.error} loading={query.isLoading} empty={!query.isLoading && !query.data?.datasets.length ? '尚无研究数据发布。原行情数据仍由在用数据页维护。' : undefined} />
       <p className="text-xs text-secondary">日期含义随数据内容变化。比如股指期货有合约上市日和行情交易日。更新时点用于核对本机最近一次发布，单标的历史详见相应研究页。</p>
       <Records rows={query.data?.datasets.map(row => ({
         ...row,

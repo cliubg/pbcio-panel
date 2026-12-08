@@ -1026,7 +1026,7 @@ export function Layout() {
                   />
                   {!railMode && <span className="whitespace-nowrap">设置</span>}
                   {!railMode && version && (
-                    <span className="tsp-sidebar-note ml-auto min-w-0 select-none truncate font-mono text-[10px]" title={researchNavigation ? 'PBCIO ' + (runtime.data?.product_version || '') + ' · TSP 基线 ' + version : version}>
+                    <span className="tsp-sidebar-note ml-auto min-w-0 select-none truncate font-mono text-[10px]" title={researchNavigation ? 'PBCIO ' + (runtime.data?.product_version || '') + ' · 上游基线 ' + version : version}>
                       {researchNavigation && runtime.data ? runtime.data.product_version : version}
                     </span>
                   )}
