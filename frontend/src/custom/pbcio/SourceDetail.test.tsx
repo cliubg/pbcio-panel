@@ -39,6 +39,34 @@ it('gives the assistant the scoped receipt from the original TongdaXin source ca
   }
 })
 
+it('returns to the index coverage context after valuation source setup', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:csi', source_name: 'csi', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '中证指数', datasets: ['index_valuation'], dataset_labels: { index_valuation: '指数市盈率' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/settings?tab=data-sources&source_view=routing&dataset=index_valuation&source=csi&market=CN&category=行业']}>
+        <QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider>
+      </MemoryRouter>,
+    ))
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('a')]
+      .filter(link => link.textContent?.includes('返回指数覆盖地图'))
+    expect(links.length).toBeGreaterThanOrEqual(2)
+    expect(links[0].getAttribute('href')).toBe('/research/indices?market=CN&category=%E8%A1%8C%E4%B8%9A')
+    expect(host.textContent).toContain('同步完成后返回，覆盖地图会重新读取最新发布结果')
+    expect(host.textContent).toContain('指数市盈率')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
+
 it('uses the original Fuyao card for derivatives research and requires a contract code', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const plugin = { name: 'fuyao', display_name: 'Fuyao', datasets: ['daily'], runtime: 'python',

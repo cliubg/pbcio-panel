@@ -197,6 +197,8 @@ export function IndexCrossSection() {
     queryKey: ['pbcio', 'index-coverage'],
     queryFn: api.pbcioIndexCoverage,
     staleTime: 300_000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   })
   const query = useQuery({
     queryKey: ['pbcio', 'index-cross-section', market, category, days, offset],

@@ -17,6 +17,22 @@ const IFIND_MCP_FIELDS = new Set(['mcp_config_path', 'mcp_url', 'server', 'serve
 const IFIND_HTTP_FIELDS = new Set(['refresh_token', 'refresh_token_env'])
 const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
 
+type ReturnLink = { to: string; label: string }
+
+function indexResearchReturn(search: URLSearchParams): ReturnLink | null {
+  if (search.get('dataset') !== 'index_valuation') return null
+  const symbol = search.get('symbol') || ''
+  const market = search.get('market') || (symbol.endsWith('.HK') ? 'HK' : symbol.endsWith('.US') ? 'US' : 'CN')
+  const category = search.get('category') || ''
+  const params = new URLSearchParams({ market })
+  if (category) params.set('category', category)
+  if (symbol) params.set('symbol', symbol)
+  return {
+    to: '/research/indices?' + params,
+    label: symbol ? '返回当前指数' : '返回指数覆盖地图',
+  }
+}
+
 function syncInProgress(job: ResearchJob): boolean {
   return job.status === 'queued' || job.status === 'running' || (job.child_progress?.active ?? 0) > 0
 }
@@ -86,6 +102,7 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
   const [config, setConfig] = useState<Record<string, unknown>>(() => ({ ...Object.fromEntries(source.config_fields.map(field => [field.name, field.default ?? ''])), ...source.config }))
   const [enabled, setEnabled] = useState(source.enabled)
   const embedded = nativeAvailable !== undefined
+  const returnLink = indexResearchReturn(params)
   useEffect(() => setEnabled(source.enabled), [source.enabled])
   const showUsage = params.get('source_view') === 'routing' || params.get('use_source') === '1'
   const setShowUsage = (open: boolean) => {
@@ -137,6 +154,10 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
         <Button disabled={toggleSource.isPending || save.isPending || (!enabled && nativeAvailable === false)} onClick={() => toggleSource.mutate(!enabled)}>{(enabled ? '停用' : '启用') + (embedded ? '研究同步' : '')}</Button>
       </div>
     </div>
+      {returnLink && <div className="flex flex-wrap items-center gap-2 rounded-btn border border-accent/20 bg-accent/5 px-3 py-2 text-xs">
+        <Link to={returnLink.to} className="font-medium text-accent underline">{returnLink.label} ↗</Link>
+        <span className="text-secondary">同步完成后返回，覆盖地图会重新读取最新发布结果。</span>
+      </div>}
     {toggleSource.isSuccess && !enabled && <p className="text-xs text-secondary">该来源的自动更新已暂停，已同步的历史可以继续查询。</p>}
     {source.usage_note && <p className="text-xs leading-relaxed text-secondary">{source.usage_note}
       {source.terms_url && <a className="ml-2 text-accent underline" href={source.terms_url} target="_blank" rel="noreferrer">查看官方使用说明</a>}
@@ -161,13 +182,13 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
       </p>}
       <p className="text-xs text-secondary">测试连接只检查接口，不会写入行情或研究数据。</p>
     </section>
-    <SourceSyncControls source={{ ...source, enabled: enabled && nativeAvailable !== false }} refresh={update} />
+    <SourceSyncControls source={{ ...source, enabled: enabled && nativeAvailable !== false }} refresh={update} returnLink={returnLink} />
     {showUsage && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label="套用数据源" className="max-h-[85vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-card border border-border bg-base p-5"><div className="flex items-center justify-between"><h2 className="font-medium">套用 {source.display_name}</h2><Button onClick={() => setShowUsage(false)}>关闭</Button></div><SourceRouting fixedSource={source.source_name} datasets={source.datasets} labels={source.dataset_labels} marketScope={!embedded} /></section></div>}
     <SourceReceipts source={source} />
   </section>
 }
 
-function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem; refresh: () => void }) {
+function SourceSyncControls({ source, refresh, returnLink }: { source: ManagedDataSourceItem; refresh: () => void; returnLink?: ReturnLink | null }) {
   const [search] = useSearchParams()
   const plans = source.update_plans ?? []
   const requestOf = (plan: Record<string, unknown>) => plan.request as { source: string; dataset: string; params: Record<string, unknown> }
@@ -310,9 +331,12 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
       {officialFilings && <p className="text-xs text-secondary">包含产品资料概要和基金经理变更公告。公告按主代码登记，全市场一次可选 31 个自然日。</p>}
       {officialSummary && <p className="text-xs text-secondary">{archiveSummary ? '请先同步基金公告。每批可选 31 个自然日，任务详情会显示各基金的处理结果。'
         : '从最近一年公告中核对所选份额的概要和任职资料，保留原文和公告日期。'}</p>}
-      <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim()) ||
-        excessiveValuationRange || (announcementRange && useDateRange && excessiveNoticeRange) ||
-        ((bondValuation || announcementRange || marketValuationHistory) && useDateRange && (!start || !end || start > end))}>立即同步</Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim()) ||
+          excessiveValuationRange || (announcementRange && useDateRange && excessiveNoticeRange) ||
+          ((bondValuation || announcementRange || marketValuationHistory) && useDateRange && (!start || !end || start > end))}>立即同步</Button>
+        {returnLink && <Link className="text-xs text-accent underline" to={returnLink.to}>{returnLink.label}并刷新 ↗</Link>}
+      </div>
       {!source.enabled && <p className="text-xs text-secondary">启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
       {batchCount > 1 ? <div role="status" className="rounded-btn bg-elevated/30 p-3 text-sm">

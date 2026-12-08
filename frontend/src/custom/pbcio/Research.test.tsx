@@ -242,8 +242,28 @@ it('links valuation gaps to registered source cards and states when no source ex
 
   const valuation = host.querySelector<HTMLAnchorElement>('[aria-label="A股行业估值：打开中证指数官方成分与估值"]')
   expect(valuation).not.toBeNull()
-  expect(valuation?.getAttribute('href')).toBe('/settings?tab=data-sources&source_view=routing&dataset=index_valuation&source=csi')
+  expect(valuation?.getAttribute('href')).toBe('/settings?tab=data-sources&source_view=routing&dataset=index_valuation&source=csi&market=CN&category=%E8%A1%8C%E4%B8%9A')
   expect(host.textContent).toContain('暂无已注册估值源')
+})
+
+it('refetches coverage when the user returns from source management', async () => {
+  let calls = 0
+  vi.mocked(api.pbcioIndexCoverage).mockImplementation(async () => {
+    calls += 1
+    return {
+      available: true, as_of: '2026-12-08', cells: [], note: '覆盖刷新测试', generation: calls,
+      totals: {
+        total_count: 0, available_count: 0, missing_count: 0, coverage_pct: 0,
+        valuation_available_count: 0, valuation_missing_count: 0, valuation_coverage_pct: 0,
+      },
+    }
+  })
+
+  await mount(<IndexResearch />, '/research/indices?market=CN')
+  await act(async () => root.render(<div>离开指数页</div>))
+  await mount(<IndexResearch />, '/research/indices?market=CN')
+
+  expect(calls).toBeGreaterThanOrEqual(2)
 })
 
 it('shows index breadth and can page through a category without losing the research window', async () => {

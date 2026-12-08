@@ -17,12 +17,18 @@ function cellTone(cell: IndexCoverage['cells'][number]): string {
   return 'border-danger/30 bg-danger/5'
 }
 
-function valuationSourceLink(source: NonNullable<IndexCoverage['cells'][number]['valuation_sources']>[number]): string {
+function valuationSourceLink(
+  source: NonNullable<IndexCoverage['cells'][number]['valuation_sources']>[number],
+  market: string,
+  category: string,
+): string {
   return '/settings?' + new URLSearchParams({
     tab: 'data-sources',
     source_view: 'routing',
     dataset: 'index_valuation',
     source: source.name,
+    market,
+    category,
   })
 }
 
@@ -91,7 +97,7 @@ export function IndexCoverageMatrix({
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 px-2 pb-2 pt-1 text-[9px]">
                         <span className="text-muted">缺 {cell.valuation_missing_count}</span>
                         {valuationSources.length ? valuationSources.map(source => (
-                          <Link key={source.name} to={valuationSourceLink(source)}
+                          <Link key={source.name} to={valuationSourceLink(source, marketId, itemCategory)}
                             aria-label={`${marketLabel}${itemCategory}估值：打开${source.display_name}`}
                             title={source.enabled ? `打开 ${source.display_name} 补齐估值` : `${source.display_name} 尚未启用`}
                             className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
