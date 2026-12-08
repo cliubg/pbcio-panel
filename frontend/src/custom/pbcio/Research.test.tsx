@@ -343,6 +343,44 @@ it('uses the selected bond as the assistant object instead of the default sovere
   expect(getResearchContext()).toMatchObject({ symbol: 'SAMPLE.IB', asset_type: 'bond', dataset: 'bond_valuation' })
 })
 
+it('shows a matched individual-bond reference and clears it when the selected benchmark is incompatible', async () => {
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol: 'SAMPLE.IB', dataset, generation: 3, summary: {},
+    source: 'ifind',
+    rows: dataset === 'bond_profiles' ? [{ name: '合成中票', issuer: '合成发行人', type: '中期票据', coupon_rate_ratio: .023, rating: 'AAA' }]
+      : dataset === 'bond_valuation' ? [{ date: '2026-01-05', value: .021, unit: 'ratio', valuation_kind: 'valuation', valuation_provider: 'ChinaBond', source: 'ifind' }] : [],
+  }))
+  vi.spyOn(api, 'pbcioBondSpread').mockImplementation(async params => ({
+    symbol: 'SAMPLE.IB', benchmark_symbol: params.benchmark_symbol, generation: 4, summary: {},
+    rows: params.benchmark_symbol === 'CGB.CN' ? [{
+      date: '2026-01-05', value: 40, unit: 'bp', bond_yield: .021, benchmark_yield: .017,
+      remaining_years: 2, lower_term: 1, upper_term: 3, lower_yield: .016, upper_yield: .018,
+      source: 'ifind', benchmark_source: 'chinabond', curve_provider: 'ChinaBond',
+    }] : [],
+    gaps: params.benchmark_symbol === 'CGB.CN' ? [] : [{
+      date: '2026-01-05', code: 'benchmark_basis', reason: '估值与基准的编制方不一致。',
+    }],
+  }))
+  await mount(<Assets />, '/research/bonds?tab=bond&bond=SAMPLE.IB&start=2026-01-05&end=2026-01-07')
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  const panel = host.querySelector('section[aria-label="个券参考利差"]')!
+  expect(host.textContent).toContain('合成发行人')
+  expect(host.textContent).toContain('2.3000%')
+  expect(panel.textContent).toContain('1 年 1.6000% 至 3 年 1.8000%')
+  expect(api.pbcioBondSpread).toHaveBeenCalledWith({ symbol: 'SAMPLE.IB', benchmark_symbol: 'CGB.CN', start_date: '2026-01-05', end_date: '2026-01-07' })
+  expect(api.pbcioObservations).not.toHaveBeenCalledWith('yield_curve', expect.anything())
+  expect(getResearchContext()).toMatchObject({ symbol: 'SAMPLE.IB', generation: 4, filters: { analysis_kind: 'bond_spread', benchmark_symbol: 'CGB.CN' } })
+  const selector = panel.querySelector('select')!
+  await act(async () => {
+    selector.value = 'CFETS_CDB.CN'
+    selector.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 20))
+  })
+  expect(panel.textContent).toContain('估值与基准的编制方不一致')
+  expect(panel.textContent).not.toContain('1.6000%')
+  expect(getResearchContext()).toMatchObject({ filters: { benchmark_symbol: 'CFETS_CDB.CN' } })
+})
+
 it.each([null, 10])('keeps weekly quantity unknown when an observation has no standardized volume (%s)', async quantity => {
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })
   vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: 'AAPL.US', dataset, summary: {}, generation: 1, rows: dataset === 'daily' ? [

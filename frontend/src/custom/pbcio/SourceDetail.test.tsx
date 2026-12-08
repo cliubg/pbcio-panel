@@ -334,3 +334,35 @@ it('reads a specified fund share instead of the market update and shows disclosu
     client.clear(); host.remove()
   }
 })
+
+it('carries the selected bond and valuation dates into the existing source card', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:ifind', source_name: 'ifind', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '同花顺 iFinD', datasets: ['bond_profiles', 'bond_valuation'],
+    dataset_labels: { bond_profiles: '债券资料', bond_valuation: '债券估值' },
+    config: {}, config_fields: [], enabled: true, configured: true,
+  }
+  const sync = vi.spyOn(api, 'pbcioSync').mockResolvedValue({})
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const link = '/research/sources?source=ifind&dataset=bond_valuation&symbol=SAMPLE.IB&start_date=2026-01-05&end_date=2026-01-07'
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={[link]}><QueryClientProvider client={client}>
+      <SourceDetail source={source} refresh={vi.fn()} />
+    </QueryClientProvider></MemoryRouter>))
+    expect(host.querySelector<HTMLInputElement>('[aria-label="指定代码"]')?.value).toBe('SAMPLE.IB')
+    expect(host.querySelector<HTMLInputElement>('[aria-label="估值开始日期"]')?.value).toBe('2026-01-05')
+    expect(host.querySelector<HTMLInputElement>('[aria-label="估值结束日期"]')?.value).toBe('2026-01-07')
+    const submit = [...host.querySelectorAll('button')].find(button => button.textContent === '立即同步')!
+    await act(async () => submit.click())
+    expect(sync).toHaveBeenCalledExactlyOnceWith('ifind', 'bond_valuation',
+      { symbol: 'SAMPLE.IB', start_date: '2026-01-05', end_date: '2026-01-07' }, 1)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+    host.remove()
+  }
+})

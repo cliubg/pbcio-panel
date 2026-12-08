@@ -160,27 +160,34 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const base = plan ? requestOf(plan) : { source: source.source_name, dataset: operation, params: {} }
   const choices = source.dataset_choices?.[base.dataset] ?? []
   const nativeDirectory = source.native_plugin && base.dataset === 'catalog'
-  const requiresSymbol = Boolean(source.native_plugin && !nativeDirectory)
+  const bondValuation = base.dataset === 'bond_valuation'
+  const bond = bondValuation || base.dataset === 'bond_profiles'
+  const requiresSymbol = bond || Boolean(source.native_plugin && !nativeDirectory)
   const futures = base.dataset === 'futures_daily' || base.dataset === 'futures_contracts'
   const fundYield = base.dataset === 'fund_money_yield'
   const officialFund = source.source_name === 'csrc_eid' && (base.dataset === 'fund_nav' || fundYield)
-  const codeLabel = officialFund ? '基金份额代码' : futures ? '实际合约代码' : '股票、基金或指标代码'
-  const codePlaceholder = fundYield ? '例如 000198.OF，留空同步货币型基金' : officialFund ? '例如 110022.OF，留空同步全市场' : futures ? '例如 IF2612.CFX' : requiresSymbol ? '例如 000300.SH 或 110022.OF' : '留空使用默认范围'
+  const codeLabel = officialFund ? '基金份额代码' : futures ? '实际合约代码' : bond ? '债券代码' : '股票、基金或指标代码'
+  const codePlaceholder = fundYield ? '例如 000198.OF，留空同步货币型基金' : officialFund ? '例如 110022.OF，留空同步全市场' : futures ? '例如 IF2612.CFX' : bond ? '输入带市场后缀的完整债券代码' : requiresSymbol ? '例如 000300.SH 或 110022.OF' : '留空使用默认范围'
   const requestedSymbol = search.get('symbol') || String(base.params.symbol || '')
   const [symbol, setSymbol] = useState(choices.length && !choices.some(choice => choice.symbol === requestedSymbol) ? choices[0].symbol : requestedSymbol)
   const [history, setHistory] = useState(false)
   const dates = initialDates()
-  const [start, setStart] = useState(String(base.params.start_date || dates.start))
-  const [end, setEnd] = useState(String(base.params.end_date || dates.end))
+  const linkedDate = (key: string) => {
+    const value = bondValuation ? search.get(key) || '' : ''
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''
+  }
+  const [start, setStart] = useState(String(linkedDate('start_date') || base.params.start_date || dates.start))
+  const [end, setEnd] = useState(String(linkedDate('end_date') || base.params.end_date || dates.end))
   const [jobId, setJobId] = useState('')
   const refreshedJob = useRef('')
   const timed = ['daily', 'series', 'yield_curve', 'fund_nav', 'fund_money_yield', 'fund_dividends', 'futures_daily', 'adj_factor'].includes(base.dataset)
+  const useDateRange = bondValuation || (history && timed)
   const sync = useMutation({ mutationFn: () => {
     const params = { ...base.params }
     if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes; delete params.actual_equity_contracts }
     if (officialFund && symbol.trim()) { delete params.rolling_days; delete params.latest_business_days }
     if (choices.length) delete params.series_id
-    if (history && timed) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
+    if (useDateRange) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
     return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
   }, onSuccess: result => setJobId(result.job?.id || result.jobs?.[0]?.id || ''), onError: actionError })
   const job = useQuery({
@@ -225,9 +232,14 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
           : !source.dataset_choices && !nativeDirectory && <label className="flex min-w-0 flex-col gap-1 text-sm">{codeLabel}{!requiresSymbol && '（可选）'}<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder={codePlaceholder} /></label>}
       </div>
       <p className="text-xs text-secondary">同步范围 {scope}。</p>
-      {timed && <><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => toggleHistory(event.target.checked)} />补齐指定历史区间</label>{history && <div className="flex flex-wrap gap-3"><label className="text-sm">开始日期<input aria-label="历史开始日期" className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm">结束日期<input aria-label="历史结束日期" className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label></div>}</>}
+      {timed && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => toggleHistory(event.target.checked)} />补齐指定历史区间</label>}
+      {useDateRange && <div className="flex flex-wrap gap-3">
+        <label className="text-sm">开始日期<input aria-label={bondValuation ? '估值开始日期' : '历史开始日期'} className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label>
+        <label className="text-sm">结束日期<input aria-label={bondValuation ? '估值结束日期' : '历史结束日期'} className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
+      </div>}
       {history && officialFund && !symbol.trim() && <p className="text-xs text-secondary">多日历史按估值日分批，每次可选 90 个自然日。</p>}
-      <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim())}>立即同步</Button>
+      <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim()) ||
+        (bondValuation && (!start || !end || start > end))}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
       {batchCount > 1 ? <div role="status" className="rounded-btn bg-elevated/30 p-3 text-sm">

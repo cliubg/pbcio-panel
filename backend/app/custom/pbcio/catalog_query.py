@@ -19,7 +19,7 @@ class CatalogQuery:
             pl.Series('_eligible', eligible, dtype=pl.Boolean),
             pl.Series('_common', [row['symbol'] in common_symbols for row in self.records], dtype=pl.Boolean),
             pl.Series('_search', [
-                f"{row.get('symbol', '')} {row.get('native_symbol', '')} {row.get('name', '')} {row.get('source_name', '')} {row.get('manager', '')} {row.get('management', '')}".casefold()
+                f"{row.get('symbol', '')} {row.get('native_symbol', '')} {row.get('name', '')} {row.get('source_name', '')} {row.get('manager', '')} {row.get('management', '')} {row.get('issuer', '')}".casefold()
                 for row in self.records
             ], dtype=pl.String),
             pl.Series('_symbol', [str(row.get('symbol', '')).casefold() for row in self.records], dtype=pl.String),

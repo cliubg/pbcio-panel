@@ -262,18 +262,30 @@ class YieldCurveTable(_VerifiedArchiveTable):
     _EXTRA_COLUMNS = ("filing_date", "announcement_date", "ann_date")
     _READ_COLUMNS = ("symbol", "source", "date", "term_years", "value", "unit", "currency", "curve_provider", "yield_type", *_EXTRA_COLUMNS)
 
-    def spread_rows(self, manifest: dict, legs: tuple[tuple[str, str, float], tuple[str, str, float]],
-                    *, start: str, end: str, as_of: str) -> tuple[list[dict], list[dict]] | None:
+    def _spread_window(self, manifest: dict, *, start: str, end: str, as_of: str) -> pl.DataFrame | None:
         frame = self._read_frame(manifest, self._READ_COLUMNS)
         if frame is None:
             return None
-        window = frame.filter(
+        return frame.filter(
             pl.col("date").is_between(pl.lit(start), pl.lit(min(end, as_of) if end else as_of)),
             pl.col("filing_date").fill_null("") <= as_of,
             pl.col("announcement_date").fill_null("") <= as_of,
             pl.col("announcement_date").is_not_null()
             | (pl.col("ann_date").fill_null("").str.replace_all("-", "") <= as_of.replace("-", "")),
         )
+
+    def reference_rows(self, manifest: dict, symbol: str, source: str,
+                       *, start: str, end: str, as_of: str) -> list[dict] | None:
+        window = self._spread_window(manifest, start=start, end=end, as_of=as_of)
+        if window is None:
+            return None
+        return window.filter(pl.col("symbol") == symbol, pl.col("source") == source).to_dicts()
+
+    def spread_rows(self, manifest: dict, legs: tuple[tuple[str, str, float], tuple[str, str, float]],
+                    *, start: str, end: str, as_of: str) -> tuple[list[dict], list[dict]] | None:
+        window = self._spread_window(manifest, start=start, end=end, as_of=as_of)
+        if window is None:
+            return None
 
         def leg_rows(leg: tuple[str, str, float]) -> list[dict]:
             symbol, source, term = leg

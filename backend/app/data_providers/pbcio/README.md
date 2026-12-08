@@ -47,7 +47,7 @@ result = source.fetch("daily", {
 | shenwan | catalog, daily | 申万官网当前一级、二级行业目录和历史，已核 31+124 个指数。量额标准字段待单位核实，原值仍保存。原生 curl 传输继续验证 TLS，不关闭证书校验。 |
 | hsi | catalog, daily, series | 恒生官方香港挂牌 PI 指数目录。默认排除总回报指数，公开滚动五年日收盘，标准 OHLC 只有 close。可按 catalog 返回 symbol 或数值 native_symbol 查询。 |
 | tickflow_free | catalog, daily | 免 Key 官方历史备源，美股/港股日线，按原标的和当地交易日。默认显式 adjust=none；成交量额未核单位时仅存 source_volume/source_amount，未套 A 股倍率。境内 ETF 目录要求原记录 type=etf，operation_type 来自该明确字段。 |
-| ifind | capabilities, daily, bond_profiles, bond_valuation, fund_profiles, fund_nav, series | 已有远程 MCP，初始化与工具发现可独立检查。业务返回 code=1 但正文说额度耗尽时抛 quota；历史参数仍写最新时抛 date_contract。自然语言正文不伪装为行情。 |
+| ifind | capabilities, daily, bond_profiles, bond_valuation, fund_profiles, fund_nav, series | 已有远程 MCP，初始化与工具发现可独立检查。业务返回 code=1 但正文说额度耗尽时抛 quota；历史参数仍写最新时抛 date_contract。个券来源明确标注的估值日、编制方、计价币种、到期收益率和剩余年限才能用于利差。同券同来源的档案可补入已生效的票息类型和含权状态。原始收益率和来源字段保留。 |
 | csi | index_constituents | 中证官方当前成分 XLS，核验文件内部日期、指数身份、交易所、唯一成分和 300/500/1000 实际行数。只证明观察日截面，不推定单券加入生效日。 |
 | sina | catalog, daily | LOF 运作类型来自公开分类节点，计数与返回不符明确 partial。美股日线为原价，不施加前后复权；按证券隔离失败，保留原四价和金额原值，金额单位未核则标准amount留空。 |
 

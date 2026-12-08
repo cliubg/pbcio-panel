@@ -108,6 +108,24 @@ def _security_matches(returned: str, requested: str, native_symbol: str = "") ->
     return False
 
 
+def _bond_terms(original: dict[str, str]) -> dict[str, Any]:
+    _, currency = _field(original, "币种", "计价币种")
+    _, coupon = _field(original, "票息类型", "利率类型")
+    _, embedded = _field(original, "是否含权", "含权状态")
+    coupon_header, coupon_rate = _field(original, "票面利率", "票息")
+    rate = numeric(coupon_rate) if "%" in coupon_header or "百分" in coupon_header else None
+    terms = _field(original, "剩余年限", "剩余期限（年）", "剩余期限(年)")[1]
+    return {
+        "currency": {"人民币": "CNY", "CNY": "CNY", "美元": "USD", "USD": "USD"}.get(currency),
+        "coupon_type": {"固定": "fixed", "固定利率": "fixed", "浮动": "floating", "浮动利率": "floating"}.get(coupon),
+        "has_embedded_option": {"否": False, "不含权": False, "是": True, "含权": True}.get(embedded),
+        "remaining_years": numeric(terms),
+        "coupon_rate_ratio": rate / 100 if rate is not None else None,
+        "issuer": _field(original, "发行人", "发行机构")[1] or None,
+        "rating": _field(original, "债项评级", "债券评级")[1] or None,
+    }
+
+
 def normalize_ifind_table(
     data: dict[str, Any], dataset: str, params: dict[str, Any],
 ) -> list[dict[str, Any]]:
@@ -125,16 +143,18 @@ def normalize_ifind_table(
     records = parse_ifind_table(str(data.get("answer") or ""))
     output = []
     for original in records:
-        _, security = _field(original, "证券代码", "基金代码", "指数代码", "代码")
+        _, security = _field(original, "证券代码", "债券代码", "基金代码", "指数代码", "代码")
         if dataset != "series" and not _security_matches(security, symbol, str(params.get("native_symbol") or "")):
             raise SourceError("ifind", "identity", "iFinD 返回标的与请求不一致")
-        _, raw_date = _field(original, "日期", "交易日期", "净值日期", "报告期")
+        date_header, raw_date = _field(original, "日期", "交易日期", "净值日期", "报告期")
+        if dataset == "bond_valuation":
+            date_header, raw_date = _field(original, "估值日期", "估值日", "成交日期", "交易日期", "日期")
         stamp = iso_date(raw_date) if raw_date else None
         if dataset not in ("bond_profiles", "fund_profiles") and (
             stamp is None or stamp < start or stamp > end
         ):
             raise SourceError("ifind", "date_contract", "iFinD 返回日期不在明确请求区间内")
-        _, name = _field(original, "证券简称", "基金简称", "指数简称", "证券名称", "名称")
+        _, name = _field(original, "证券简称", "债券简称", "基金简称", "指数简称", "证券名称", "债券名称", "名称")
         row: dict[str, Any] = {
             "symbol": symbol, "native_symbol": security or params.get("native_symbol"),
             "name": name or None, "date": stamp, "source": "ifind",
@@ -143,7 +163,10 @@ def normalize_ifind_table(
         }
         if dataset in ("bond_profiles", "fund_profiles"):
             row["asset_type"] = "bond" if dataset == "bond_profiles" else "fund"
-            row["type"] = _field(original, "基金类型", "基金分类", "债券类型")[1] or None
+            row["type"] = _field(original, "基金类型", "基金分类", "债券类型", "债券分类", "券种")[1] or None
+            if dataset == "bond_profiles":
+                row.update(_bond_terms(original))
+                row["terms_effective_date"] = iso_date(_field(original, "债券条款生效日", "起息日")[1])
             output.append(row)
             continue
         if dataset == "daily":
@@ -158,11 +181,33 @@ def normalize_ifind_table(
             row["unit"] = "index_points" if params.get("asset_type") == "index" else None
             row["currency"] = params.get("currency")
         elif dataset == "bond_valuation":
-            header, value = _field(original, "到期收益率", "估价收益率", "中债估值收益率")
-            if numeric(value) is None or not ("%" in header or "百分" in header):
+            header, value = _field(
+                original, "中债估值到期收益率", "估值到期收益率", "成交到期收益率",
+                "到期收益率", "估价收益率", "中债估值收益率",
+            )
+            rate = numeric(value)
+            if rate is None or not ("%" in header or "百分" in header):
                 raise SourceError("ifind", "unit", "iFinD 债券收益率缺少明确百分数单位")
-            row.update({"value": numeric(value) / 100, "yield_to_maturity_ratio": numeric(value) / 100,
-                        "unit": "ratio", "raw_yield_percent": numeric(value), "asset_type": "bond"})
+            row.update(_bond_terms(original))
+            row.update({"value": rate / 100, "unit": "ratio", "raw_yield_percent": rate, "asset_type": "bond"})
+            if "到期收益率" in header:
+                row.update(yield_type="ytm", yield_to_maturity_ratio=rate / 100)
+            if header.startswith(("中债估值", "估值到期收益率", "估价收益率")):
+                publisher = _field(original, "估值编制方", "估值机构")[1]
+                publishers = {"中债": "ChinaBond", "中债金融估值中心": "ChinaBond",
+                              "中债金融估值中心有限公司": "ChinaBond", "ChinaBond": "ChinaBond",
+                              "中国外汇交易中心": "CFETS", "CFETS": "CFETS"}
+                compiler = publishers.get(publisher)
+                if header.startswith("中债估值"):
+                    compiler = "ChinaBond" if not publisher or compiler == "ChinaBond" else None
+                row.update(valuation_kind="valuation", valuation_provider=compiler)
+                if date_header.startswith(("估值日期", "估值日")):
+                    row["date_role"] = "bond_valuation_date"
+            elif header.startswith("成交到期收益率"):
+                row["valuation_kind"] = "transaction"
+            if row.get("valuation_kind"):
+                row["record_id"] = "|".join((symbol, stamp, row["valuation_kind"],
+                                              row.get("valuation_provider") or "", row.get("yield_type") or ""))
         elif dataset == "fund_nav":
             header, value = _field(original, "单位净值", "基金单位净值")
             if numeric(value) is None:
@@ -264,7 +309,11 @@ class IfindProvider(ResearchProvider):
         elif dataset.startswith("bond_"):
             domain = "bond"
             tool = "bond_basic_info" if dataset == "bond_profiles" else "bond_market_data"
-            fields = "债券代码、名称、发行人、债券分类、期限、信用评级" if dataset == "bond_profiles" else "每日收盘后的到期收益率（明确百分数单位）"
+            fields = (
+                "债券代码、名称、发行人、债券分类、起息日、票面利率（%）、债项评级、票息类型与含权状态"
+                if dataset == "bond_profiles" else
+                "指定估值日的估值到期收益率（%）、估值编制方、计价币种、剩余期限（年）、票息类型、是否含权和债项评级。请独立标明估值日期，不以成交收益率替代"
+            )
         elif dataset.startswith("fund_"):
             domain = "fund"
             tool = "get_fund_profile" if dataset == "fund_profiles" else "get_fund_market_performance"

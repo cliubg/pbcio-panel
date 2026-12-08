@@ -287,6 +287,21 @@ def spread(
     )
 
 
+@router.get("/bond-spread")
+def bond_spread(
+    request: Request, symbol: str = Query(min_length=1, max_length=80),
+    benchmark_symbol: str = Query(min_length=1, max_length=80),
+    start_date: date | None = None, end_date: date | None = None,
+):
+    try:
+        return _service(request).bond_spread(
+            symbol, benchmark_symbol, start_date.isoformat() if start_date else "",
+            end_date.isoformat() if end_date else "",
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/technical")
 def technical(request: Request, symbol: str, start_date: date | None = None, end_date: date | None = None):
     return _service(request).technical(

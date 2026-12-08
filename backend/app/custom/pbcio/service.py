@@ -32,6 +32,7 @@ from .analytics import (
     observation_summary,
     spread_curve_points,
 )
+from .bond_reference import bond_reference_rows
 from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
 from .fund_reference import (
@@ -666,7 +667,7 @@ class ResearchService:
         manifest = self.store.manifest()
         datasets = manifest["datasets"]
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-        keys = ("catalog", "fund_profiles", "fund_classifications", "fund_managers", "company_profiles")
+        keys = ("catalog", "fund_profiles", "fund_classifications", "fund_managers", "company_profiles", "bond_profiles")
         routes = {key: value for key, value in self.config()["routes"].items()
                   if key.split(":", 1)[0] in {"fund_classifications", "fund_managers"}}
         identity = (today, tuple((key, source, entity, entry.get("sha256") or entry.get("path"))
@@ -678,6 +679,9 @@ class ResearchService:
             rows = [(row, "catalog") for row in self.store.rows("catalog", limit=1000000)]
             catalogue_sources = {row["symbol"]: row.get("source", "") for row, _ in rows if row.get("asset_type") == "fund"}
             rows.extend(({**row, "asset_type": "fund", "market": "CN"}, "fund_profiles") for row in self.store.rows("fund_profiles", limit=1000000))
+            rows.extend(({**row, "asset_type": "bond"}, "bond_profiles")
+                        for row in self.store.rows("bond_profiles", limit=1000000)
+                        if not row["date"] or row["date"] <= today)
             published_classifications = self.store.rows("fund_classifications", limit=1000000)
             categories = {row["symbol"]: row for row in published_classifications}
             categories_by_source = {(row["symbol"], row["source"]): row for row in published_classifications}
@@ -1117,6 +1121,41 @@ class ResearchService:
             })
         return {**result, "rows": values, "summary": observation_summary(values, relative=False),
                 **({} if values else {"reason": "当前区间没有同日、同来源、同编制方且收益率口径一致的记录。"})}
+
+    def bond_spread(self, symbol: str, benchmark_symbol: str, start: str, end: str) -> dict:
+        if start and end and date.fromisoformat(start) > date.fromisoformat(end):
+            raise ValueError("起始日应早于或等于截止日")
+        manifest = self.store.manifest()
+        as_of = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        identifier = {"symbol": symbol, "benchmark_symbol": benchmark_symbol, "generation": manifest["generation"]}
+        with self.store.read_snapshot(manifest):
+            valuations = self.observations("bond_valuation", symbol, start=start, end=end, limit=100000)
+            if not valuations["rows"]:
+                return {**identifier, "rows": [], "gaps": [], "summary": observation_summary([], relative=False),
+                        "reason": valuations.get("reason") or "所选区间没有已发布的个券收益率。"}
+            profiles = self.observations(
+                "bond_profiles", symbol, source=valuations.get("source", ""), limit=10000,
+            )["rows"]
+            source, unresolved = self._observation_source("yield_curve", benchmark_symbol)
+            benchmark = None
+            if source:
+                benchmark = self.yield_curves.reference_rows(
+                    manifest, benchmark_symbol, source, start=start, end=end, as_of=as_of,
+                )
+            if benchmark is None:
+                benchmark = self.observations(
+                    "yield_curve", benchmark_symbol, source=source, start=start, end=end, limit=100000,
+                )["rows"]
+
+        rows, gaps = bond_reference_rows(valuations["rows"], benchmark, profiles)
+        response = {
+            **identifier, "rows": rows, "gaps": gaps, "summary": observation_summary(rows, relative=False),
+        }
+        if unresolved:
+            response["reason"] = "所选基准有多个来源，请在数据源设置中选择该曲线的读取来源。"
+        elif not rows:
+            response["reason"] = "所选区间没有可比的同日估值和曲线，请查看缺失原因。"
+        return response
 
     def futures_matrix(self, product: str, as_of: str) -> dict:
         product = product.strip().upper()

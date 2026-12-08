@@ -2939,6 +2939,8 @@ export const api = {
       '/api/custom/pbcio/credit-spread?' +
       new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),
+  pbcioBondSpread: (params: { symbol: string; benchmark_symbol: string; start_date: string; end_date: string }) =>
+    request<import('./pbcioTypes').ResearchBondSpread>('/api/custom/pbcio/bond-spread?' + new URLSearchParams(params)),
   pbcioBasis: (params: Record<string, string>) =>
     request<{ rows: import('./pbcioTypes').ResearchRow[]; generation?: number; reason?: string }>(
       '/api/custom/pbcio/futures-basis?' + new URLSearchParams(params),

@@ -43,6 +43,8 @@ def research_analysis(args: dict, ctx) -> dict:
         return service.compare(list(args["symbols"]), start, end, str(args.get("dataset", "daily")))
     if kind == "credit_spread":
         return service.spread(str(args["credit_symbol"]), str(args["benchmark_symbol"]), float(args.get("term_years", 3)), start, end, float(args["benchmark_term_years"]) if args.get("benchmark_term_years") is not None else None)
+    if kind == "bond_spread":
+        return service.bond_spread(str(args["symbol"]), str(args["benchmark_symbol"]), start, end)
     if kind == "futures_basis":
         return service.basis(str(args["contract"]), str(args["spot"]), str(args["expiry_date"]), start, end)
     if kind == "futures_matrix":
@@ -236,8 +238,8 @@ def schemas() -> list[dict[str, Any]]:
         ),
         (
             "research_analysis",
-            "调用页面相同算法做技术价位、指数比较、信用/等级/期限利差或期指贴水。挂牌合约比较用futures_matrix，须给product(IF/IH/IC/IM)和as_of(YYYY-MM-DD)。单合约历史用futures_basis，核对已归档的最后交易日和该品种对应的现货指数。期现需同日收盘。yield输入小数，利差输出bp。",
-            {**common, "kind": {"type": "string", "enum": ["technical", "comparison", "credit_spread", "futures_basis", "futures_matrix", "financial_metrics", "fund_performance"]},
+            "调用页面相同算法做技术价位、指数比较、信用/等级/期限利差、个券参考利差或期指贴水。个券用bond_spread，给页面的symbol、benchmark_symbol和日期窗，读取同日估值及插值依据。不得用成交收益率补算，缺失原因见gaps。挂牌合约比较用futures_matrix，须给product(IF/IH/IC/IM)和as_of(YYYY-MM-DD)。单合约历史用futures_basis，核对已归档的最后交易日和该品种对应的现货指数。期现需同日收盘。yield输入小数，利差输出bp。",
+            {**common, "kind": {"type": "string", "enum": ["technical", "comparison", "credit_spread", "bond_spread", "futures_basis", "futures_matrix", "financial_metrics", "fund_performance"]},
              "product": string, "as_of": string,
              "symbols": {"type": "array", "items": string, "maxItems": 8},
              "credit_symbol": string, "benchmark_symbol": string, "term_years": {"type": "number"}, "benchmark_term_years": {"type": "number"},

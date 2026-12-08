@@ -84,6 +84,16 @@ export interface ResearchObservations {
   summary_scope?: string
 }
 
+export interface ResearchBondSpread {
+  symbol: string
+  benchmark_symbol: string
+  generation: number
+  rows: ResearchRow[]
+  gaps: { date: string; code: string; reason: string }[]
+  summary: ResearchRow
+  reason?: string
+}
+
 export interface QuantStrategy extends ResearchRow {
   id: string
   name: string

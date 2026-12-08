@@ -43,6 +43,7 @@ export const QK = {
   pbcioQuantStrategy: (id: string) => ['pbcio', 'quant', id] as const,
   pbcioQuantRuns: ['pbcio', 'quant-runs'] as const,
   pbcioSpread: (params: Record<string, string | number>) => ['pbcio', 'spread', params] as const,
+  pbcioBondSpread: (params: Record<string, string>) => ['pbcio', 'bond-spread', params] as const,
   pbcioBasis: (params: Record<string, string>) => ['pbcio', 'basis', params] as const,
   pbcioTechnical: (symbol: string, start: string, end: string) => ['pbcio', 'technical', symbol, start, end] as const,
   pbcioFinancialMetrics: (symbol: string, period: string, currency: string, accession = '', periodStart = '') => ['pbcio', 'financial-metrics', symbol, period, currency, accession, periodStart] as const,
