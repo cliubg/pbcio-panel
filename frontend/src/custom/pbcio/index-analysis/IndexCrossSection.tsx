@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
 import type { IndexCrossSection as CrossSectionData } from '@/lib/pbcioTypes'
 import { Button, Metrics, Notice, Tabs, useSelection } from '../ui'
 import { IndexCoverageMatrix } from './IndexCoverageMatrix'
@@ -201,6 +202,12 @@ export function IndexCrossSection() {
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   })
+  const sources = useQuery({
+    queryKey: QK.pbcioSources,
+    queryFn: api.pbcioSources,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  })
   const query = useQuery({
     queryKey: ['pbcio', 'index-cross-section', market, category, days, offset],
     queryFn: () => api.pbcioIndexCrossSection(market, category, days, 20, offset),
@@ -218,6 +225,7 @@ export function IndexCrossSection() {
       </div>
       <div className="mt-3">
         <IndexCoverageMatrix coverage={coverage.data} loading={coverage.isLoading} error={coverage.error}
+          sources={sources.data?.sources} sourcesLoading={sources.isLoading} sourcesError={sources.error}
           market={market} category={category}
           onSelect={(nextMarket, nextCategory) => {
             update({ market: nextMarket, category: nextCategory, symbol: '' })

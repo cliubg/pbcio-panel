@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { IndexAnalysis, IndexInputStatus, ResearchSource } from '@/lib/pbcioTypes'
+import { healthLabel, sourceHealth } from './sourceHealth'
 
 type DatasetKey = 'daily' | 'valuation' | 'bond'
 
@@ -27,14 +28,6 @@ function rowCountLabel(value: number | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toLocaleString('zh-CN')} 行` : ''
 }
 
-function healthLabel(status: unknown): string {
-  return ({ succeeded: '同步正常', partial: '同步部分完成', failed: '最近同步失败', running: '同步进行中', queued: '等待同步' } as Record<string, string>)[String(status || '')] || String(status || '')
-}
-
-function inputHealth(sources: ResearchSource[] | undefined, source: string, dataset: string) {
-  return sources?.find(item => item.name === source)?.health?.[dataset]
-}
-
 export function IndexDataSourceStatus({ data, symbol, sources: availableSources }: {
   data: IndexAnalysis
   symbol: string
@@ -57,7 +50,7 @@ export function IndexDataSourceStatus({ data, symbol, sources: availableSources 
           const count = rowCountLabel(input?.row_count)
           const nativeRepository = sources.includes('tsp')
           const source = nativeRepository ? '' : input?.source || sources[0] || ''
-          const health = inputHealth(availableSources, source, item.dataset)
+          const health = sourceHealth(availableSources, source, item.dataset)
           const healthStatus = String(health?.status || '')
           const status = available ? '已发布' : registered ? '来源已登记' : '缺口'
           const statusClass = available

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
-import type { IndexCoverage } from '@/lib/pbcioTypes'
+import type { IndexCoverage, ResearchSource } from '@/lib/pbcioTypes'
 import { Metrics, Notice } from '../ui'
+import { collectIndexSourceHealth, datasetLabel, healthLabel, type IndexSourceHealthEntry } from './sourceHealth'
 
 const MARKETS = [['CN', 'A股'], ['HK', '港股'], ['US', '美股']] as const
 const CATEGORIES = ['宽基', '行业', '主题'] as const
@@ -32,12 +33,95 @@ function valuationSourceLink(
   })
 }
 
+function sourceHealthLink(entry: IndexSourceHealthEntry): string {
+  return '/settings?' + new URLSearchParams({
+    tab: 'data-sources',
+    source_view: entry.source.name === 'tsp' ? 'market' : 'routing',
+    dataset: entry.dataset,
+    ...(entry.source.name ? { source: entry.source.name } : {}),
+  })
+}
+
+function SourceHealthSummary({ sources, loading, error }: {
+  sources?: ResearchSource[]
+  loading: boolean
+  error: unknown
+}) {
+  const entries = collectIndexSourceHealth(sources)
+  const healthy = entries.filter(entry => entry.status === 'succeeded').length
+  const issues = entries.filter(entry => ['failed', 'partial'].includes(entry.status))
+  const pending = entries.filter(entry => ['running', 'queued'].includes(entry.status)).length
+  const latestCheck = entries
+    .map(entry => String(entry.health.checked_at || ''))
+    .filter(Boolean)
+    .sort()
+    .at(-1)
+
+  return (
+    <section className="rounded-md border border-border bg-surface/60 p-2.5" aria-label="指数来源健康摘要">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h4 className="text-[11px] font-medium text-foreground">指数来源健康</h4>
+          <p className="mt-0.5 text-[9px] leading-4 text-secondary">来源健康回执描述最近一次同步，不等于目录覆盖或完整历史。</p>
+        </div>
+        {latestCheck && <span className="text-[9px] text-muted">最近检查 {latestCheck.slice(0, 16).replace('T', ' ')}</span>}
+      </div>
+      {error ? <Notice error={error} /> : loading ? (
+        <p className="mt-1 text-[10px] text-secondary">正在读取来源健康回执…</p>
+      ) : entries.length ? (
+        <>
+          <div className="mt-2 grid grid-cols-3 gap-1.5 text-[10px]">
+            <div className="rounded border border-success/20 bg-success/5 px-2 py-1.5">
+              <div className="text-success">正常</div>
+              <div className="mt-0.5 font-mono text-sm text-foreground">{healthy}</div>
+            </div>
+            <div className={`rounded border px-2 py-1.5 ${issues.length ? 'border-warning/30 bg-warning/5' : 'border-border bg-base/20'}`}>
+              <div className={issues.length ? 'text-warning' : 'text-secondary'}>需处理</div>
+              <div className="mt-0.5 font-mono text-sm text-foreground">{issues.length}</div>
+            </div>
+            <div className="rounded border border-border bg-base/20 px-2 py-1.5">
+              <div className="text-secondary">进行中</div>
+              <div className="mt-0.5 font-mono text-sm text-foreground">{pending}</div>
+            </div>
+          </div>
+          {issues.length > 0 && (
+            <div className="mt-2 divide-y divide-border/60 rounded border border-warning/20 bg-warning/5">
+              {issues.slice(0, 4).map(entry => (
+                <div key={entry.source.name + ':' + entry.dataset} className="px-2 py-1.5 text-[9px] leading-4">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-medium text-foreground">{entry.source.display_name || entry.source.name}</span>
+                    <span className="text-secondary">{datasetLabel(entry.dataset)}</span>
+                    <span className="text-warning">{healthLabel(entry.status)}</span>
+                    {typeof entry.health.job_id === 'string' && entry.health.job_id && (
+                      <Link className="text-accent underline" to={'/research/tasks?job=' + encodeURIComponent(entry.health.job_id)}>查看任务 ↗</Link>
+                    )}
+                    <Link className="text-accent underline" to={sourceHealthLink(entry)}>打开来源卡片 ↗</Link>
+                  </div>
+                  {typeof entry.health.error === 'string' && entry.health.error && (
+                    <div className="truncate text-secondary" title={entry.health.error}>{entry.health.error}</div>
+                  )}
+                </div>
+              ))}
+              {issues.length > 4 && <div className="px-2 py-1 text-[9px] text-muted">另有 {issues.length - 4} 条需处理回执，请在数据源管理中查看。</div>}
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="mt-1 text-[10px] leading-4 text-muted">尚无来源健康回执；覆盖数字仍来自已发布仓库，不代表最近一次同步状态。</p>
+      )}
+    </section>
+  )
+}
+
 export function IndexCoverageMatrix({
-  coverage, loading, error, market, category, onSelect,
+  coverage, loading, error, sources, sourcesLoading = false, sourcesError, market, category, onSelect,
 }: {
   coverage?: IndexCoverage
   loading: boolean
   error: unknown
+  sources?: ResearchSource[]
+  sourcesLoading?: boolean
+  sourcesError?: unknown
   market: string
   category: string
   onSelect: (market: string, category: string) => void
@@ -61,6 +145,7 @@ export function IndexCoverageMatrix({
             { label: '行情缺口', value: String(coverage.totals.missing_count), note: '逐项保留同步入口' },
             { label: '估值缺口', value: String(coverage.totals.valuation_missing_count ?? 0), note: '仅对有估值来源的市场提供入口' },
           ]} />
+          <SourceHealthSummary sources={sources} loading={sourcesLoading} error={sourcesError} />
           <div className="overflow-x-auto">
             <div className="grid min-w-[540px] grid-cols-[5rem_repeat(3,minmax(8rem,1fr))] gap-1.5">
               <div />
