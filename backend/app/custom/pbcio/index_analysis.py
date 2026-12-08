@@ -430,6 +430,57 @@ def cross_market_index_overview(
     }
 
 
+def index_cross_section(
+    rows_by_symbol: dict[str, list[dict[str, Any]]],
+    catalog_items: list[dict[str, Any]],
+    *,
+    market: str,
+    category: str,
+) -> dict[str, Any]:
+    """Summarize one index category without inventing values for missing series."""
+    items = []
+    missing = []
+    for entry in catalog_items:
+        symbol = str(entry.get("symbol") or "")
+        if not symbol:
+            continue
+        rows = rows_by_symbol.get(symbol, [])
+        points = _closes(rows)
+        if len(points) < 2:
+            missing.append({
+                "symbol": symbol,
+                "name": entry.get("name") or symbol,
+                "reason": "日线不足，无法计算区间收益和风险",
+            })
+            continue
+        metrics = trend_metrics(rows)
+        last = rows[-1]
+        items.append({
+            "symbol": symbol,
+            "name": entry.get("name") or symbol,
+            "market": market,
+            "source": last.get("source"),
+            "latest_date": points[-1][0],
+            "period_return_pct": round((points[-1][1] / points[0][1] - 1.0) * 100.0, 2),
+            "momentum_20d": metrics.get("momentum_20d"),
+            "volatility_20d": metrics.get("volatility_20d"),
+            "drawdown_52w": metrics.get("drawdown_52w"),
+            "observations": len(points),
+        })
+    items.sort(key=lambda item: (item["period_return_pct"], item["symbol"]), reverse=True)
+    return {
+        "available": bool(items),
+        "market": market,
+        "category": category,
+        "as_of": max((item["latest_date"] for item in items), default=None),
+        "available_count": len(items),
+        "requested_count": len(catalog_items),
+        "items": items,
+        "missing": missing,
+        "note": "同一类别内按区间价格变化排序；不同币种收益未做汇率换算，不构成跨市场买卖建议。",
+    }
+
+
 def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     points = _closes(rows)
     closes = [close for _, close in points]

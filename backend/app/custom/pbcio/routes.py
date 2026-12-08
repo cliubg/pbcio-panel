@@ -147,6 +147,17 @@ def index_market_overview(request: Request, days: int = Query(366, ge=30, le=200
     return _service(request).index_market_overview(days)
 
 
+@router.get("/index-cross-section")
+def index_cross_section(
+    request: Request,
+    market: str = Query("CN", pattern="^(CN|HK|US)$"),
+    category: str = Query("宽基", max_length=20),
+    days: int = Query(366, ge=30, le=2000),
+    limit: int = Query(20, ge=1, le=30),
+):
+    return _service(request).index_cross_section(market, category, days, limit)
+
+
 @router.get("/sources")
 def sources(request: Request):
     return _service(request).sources()

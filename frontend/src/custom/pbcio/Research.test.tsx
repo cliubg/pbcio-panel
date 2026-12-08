@@ -60,6 +60,9 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioIndexMarketOverview').mockResolvedValue({
     available: false, reason: '样本不足', markets: [], series: [], generation: 1,
   })
+  vi.spyOn(api, 'pbcioIndexCrossSection').mockResolvedValue({
+    available: false, market: 'CN', category: '宽基', available_count: 0, requested_count: 0, items: [], missing: [], generation: 1,
+  })
   vi.spyOn(api, 'pbcioQuantDashboard').mockResolvedValue({
     schema_version: 1, generated_at: '', formal_enabled: false, strategies: [],
     summary: {}, comparison: { available: false, series: [] }, notes: [],
@@ -152,6 +155,17 @@ it('shows a three-market broad index overview before drilling into a single inde
       { symbol: '标普500', price_basis: 'price_index', currency: 'USD', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 105.6 }] },
     ],
   })
+  vi.mocked(api.pbcioIndexCrossSection).mockResolvedValue({
+    available: true, market: 'CN', category: '宽基', as_of: '2026-12-08',
+    available_count: 2, requested_count: 2, universe_total: 7, scan_limit: 20, generation: 72,
+    range: { start: '2025-12-09', end: '2026-12-08', days: 366 },
+    items: [
+      { symbol: '000300.SH', name: '沪深300', market: 'CN', latest_date: '2026-12-08', period_return_pct: -13.15, momentum_20d: -1.12, volatility_20d: 18.31, drawdown_52w: -20.67, observations: 240 },
+      { symbol: '000016.SH', name: '上证50', market: 'CN', latest_date: '2026-12-08', period_return_pct: -9.2, momentum_20d: 0.4, volatility_20d: 14.2, drawdown_52w: -15.1, observations: 240 },
+    ],
+    missing: [],
+    note: '按区间价格变化排序。',
+  })
 
   await mount(<IndexResearch />, '/research/indices?market=CN')
 
@@ -164,6 +178,10 @@ it('shows a three-market broad index overview before drilling into a single inde
   expect(host.textContent).toContain('收益—风险象限')
   expect(host.textContent).toContain('区间收益领先')
   expect(host.textContent).toContain('标普500 · +5.49%')
+  expect(host.textContent).toContain('指数横截面')
+  expect(host.textContent).toContain('区间收益横截面')
+  expect(host.textContent).toContain('沪深300')
+  expect(host.textContent).toContain('-13.15%')
 })
 
 it('shows an actionable index-specific gap and the existing source update entry', async () => {

@@ -7,6 +7,7 @@ from app.custom.pbcio.index_analysis import (
     cross_market_index_overview,
     equity_risk_premium,
     fear_greed,
+    index_cross_section,
     trend_metrics,
 )
 
@@ -134,3 +135,17 @@ def test_cross_market_index_overview_names_a_missing_market_instead_of_filling_i
     by_name = {market["name"]: market for market in result["markets"]}
     assert by_name["恒生指数"]["available"] is False
     assert "日线" in by_name["恒生指数"]["reason"]
+
+
+def test_index_cross_section_sorts_returns_and_keeps_missing_items_explicit():
+    result = index_cross_section(
+        {"A.SH": daily_rows(30), "B.SH": daily_rows(30, rising=False)},
+        [{"symbol": "A.SH", "name": "A指数"}, {"symbol": "B.SH", "name": "B指数"}, {"symbol": "C.SH", "name": "C指数"}],
+        market="CN", category="行业",
+    )
+
+    assert result["available"] is True
+    assert [item["symbol"] for item in result["items"]] == ["A.SH", "B.SH"]
+    assert result["items"][0]["period_return_pct"] > 0
+    assert result["items"][1]["period_return_pct"] < 0
+    assert result["missing"] == [{"symbol": "C.SH", "name": "C指数", "reason": "日线不足，无法计算区间收益和风险"}]

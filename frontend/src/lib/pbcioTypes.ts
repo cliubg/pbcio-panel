@@ -244,6 +244,33 @@ export interface IndexRiskMatrix {
   generation: number
 }
 
+export interface IndexCrossSection {
+  available: boolean
+  market: 'CN' | 'HK' | 'US'
+  category: string
+  as_of?: string
+  available_count: number
+  requested_count: number
+  universe_total?: number
+  scan_limit?: number
+  range?: { start: string; end: string; days: number }
+  items: {
+    symbol: string
+    name: string
+    market: 'CN' | 'HK' | 'US'
+    source?: string
+    latest_date: string
+    period_return_pct: number
+    momentum_20d?: number
+    volatility_20d?: number
+    drawdown_52w?: number
+    observations: number
+  }[]
+  missing: { symbol: string; name: string; reason: string }[]
+  note?: string
+  generation?: number
+}
+
 export interface IndexMarketOverview {
   available: boolean
   reason?: string

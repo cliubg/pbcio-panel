@@ -1006,6 +1006,28 @@ class ResearchService:
             "generation": self.store.manifest()["generation"],
         }
 
+    def index_cross_section(self, market: str = "CN", category: str = "宽基", days: int = 366, limit: int = 20) -> dict:
+        from .index_analysis import index_cross_section
+        end = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        start = end - timedelta(days=days)
+        catalog = self.catalog(asset_type="index", market=market, category=category, limit=limit)
+        rows_by_symbol = {
+            item["symbol"]: self.observations(
+                "daily", item["symbol"], start=start.isoformat(), end=end.isoformat(), limit=100000,
+            ).get("rows") or []
+            for item in catalog.get("items", [])
+        }
+        result = index_cross_section(
+            rows_by_symbol, catalog.get("items", []), market=market, category=category,
+        )
+        result.update({
+            "range": {"start": start.isoformat(), "end": end.isoformat(), "days": days},
+            "universe_total": catalog.get("total", len(catalog.get("items", []))),
+            "scan_limit": limit,
+            "generation": self.store.manifest()["generation"],
+        })
+        return result
+
     def _observation_source(self, dataset: str, symbol: str, source: str = "") -> tuple[str, list[str]]:
         routes = self.config()["routes"]
         market_route = ""

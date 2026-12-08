@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '@/lib/api'
 import { ComparisonChart, Notice } from '../ui'
+import { IndexCrossSection } from './IndexCrossSection'
 
 function fmt(value: number | undefined, digits = 2): string {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '—'
@@ -96,7 +97,7 @@ export function IndexMarketOverview() {
   })
   const data = query.data
   const availableMarkets = data?.markets.filter(market => market.available) ?? []
-  return (
+  return <>
     <section className="rounded-card border border-border bg-surface p-4" aria-label="三地宽基总览">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -152,5 +153,6 @@ export function IndexMarketOverview() {
         </div>
       )}
     </section>
-  )
+    <IndexCrossSection />
+  </>
 }
