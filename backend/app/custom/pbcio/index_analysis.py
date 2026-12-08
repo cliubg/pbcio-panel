@@ -70,7 +70,13 @@ def _bond_series(rows: list[dict[str, Any]]) -> list[tuple[str, float]]:
     points = []
     for row in rows:
         term = row.get("term_years")
-        value = row.get("yield")
+        value = row.get("raw_value_percent")
+        if value is None:
+            raw = row.get("value")
+            if isinstance(raw, (int, float)):
+                value = raw * 100.0 if str(row.get("unit")) == "ratio" else raw
+        if value is None:
+            value = row.get("yield")
         day = str(row.get("date") or "")
         if not day or not isinstance(value, (int, float)):
             continue
@@ -238,11 +244,10 @@ def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def analyze(store, symbol: str, bond_market: str = "CN") -> dict[str, Any]:
-    daily = store.rows("daily", symbol=symbol, limit=100000)
-    valuation = store.rows("index_valuation", symbol=symbol, limit=100000)
-    bond_symbol = BOND_10Y.get(bond_market)
-    bond = store.rows("yield_curve", symbol=bond_symbol, limit=100000) if bond_symbol else []
+def analyze(
+    daily: list[dict[str, Any]], valuation: list[dict[str, Any]], bond: list[dict[str, Any]],
+    symbol: str, bond_market: str = "CN",
+) -> dict[str, Any]:
     sources = {
         "daily": sorted({str(row.get("source")) for row in daily if row.get("source")}),
         "valuation": sorted({str(row.get("source")) for row in valuation if row.get("source")}),
