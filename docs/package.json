@@ -1,0 +1,20 @@
+{
+  "name": "pbcio-documentation",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev . --host 127.0.0.1",
+    "build": "vitepress build .",
+    "preview": "vitepress preview . --host 127.0.0.1",
+    "check": "node scripts/check-site.mjs"
+  },
+  "devDependencies": {
+    "parse5": "7.3.0",
+    "vitepress": "1.6.4"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@9.10.0"
+}

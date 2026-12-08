@@ -14,6 +14,16 @@ import polars as pl
 
 from app.backtest.engine import BacktestEngine, MatcherConfig
 
+
+def test_desktop_and_independent_backtest_share_the_historical_matching_contract():
+    from app.backtest import engine
+    from tivelo_backtest.legacy import simulator
+
+    for name in ('MatcherConfig', 'SimulationOptions', 'TradeRecord', 'SimResult', '_apply_position_policy', '_resolve_signal_id'):
+        desktop = getattr(engine, name)
+        assert desktop is getattr(simulator, name)
+        assert desktop.__module__ == 'pbcio_host_core.simulation'
+
 # ---------------------------------------------------------------
 # 复用 portfolio 测试的最小面板/掩码构造
 # ---------------------------------------------------------------

@@ -1,6 +1,6 @@
 # 策略开发指南
 
-本文档是策略开发的完整参考。人类开发者参考它编写策略，AI 读取它生成策略代码。
+本文档是策略开发的完整参考。人类开发者参考它编写策略；AI 运行时使用同目录下的 `strategy-guide-compact.md` 精简指南生成策略代码。
 
 ## 1. 策略文件格式
 
@@ -35,11 +35,20 @@ META = {
     },
 
     # 策略参数 (只把用户可能调节的阈值放这里，公式常数不必参数化)
-    # 每个参数含 id/label/type/default/min/max/step；select 类型用 options
+    # type 支持: float / int / bool / select(带 options) / date(格式 "YYYY-MM-DD") / string(自由文本)
+    # float/int 可带 min/max/step；select 带 options: [{label, value}]；date/string 的 default 是字符串
+    #
+    # 可选 UI 元数据 (只影响参数面板展示, 不影响策略语义; 后端原样透传):
+    #   "group": "组名"                    — 相同组名的相邻参数归并为一节显示
+    #   "visible_if": {...}                — 级联显隐: {"param": "pid", "in": [值...]} 单条件,
+    #                                        或 {"all": [...]} / {"any": [...]} 递归组合;
+    #                                        in 值类型应与目标参数一致 (bool 用 True/False 而非字符串);
+    #                                        隐藏只是不渲染, 参数值仍按当前值随请求提交
+    #   "option_applies": {选项: {pid: 值}} — select 选中某选项时批量应用一组参数值 (如预设)
     "params": [
     ],
 
-    # 评分权重 (用于排序, 根据策略核心逻辑定制, 权重总和 = 1.0)
+    # 策略权重 (用于排序, 根据策略核心逻辑定制, 权重总和 = 1.0)
     "scoring": {
     },
 
@@ -59,10 +68,6 @@ STOP_LOSS = -0.05
 
 # 最长持有天数 (短线 5~20, 中线 20~60)
 MAX_HOLD_DAYS = 20
-
-# 提醒条件 (监控用)
-ALERTS = []
-
 
 # 策略规则（人类可读，逐条编号，至少 3 条）
 RULES = """
@@ -96,6 +101,8 @@ def filter(df: pl.DataFrame, params: dict) -> pl.Expr:
 - 任何需要多日数据才能计算的时序逻辑
 
 **不需要** `filter_history()` 的场景：只用当日指标列做比较（如 close > ma60、rsi_14 < 30）。
+
+策略必须显式声明唯一执行后端：普通表达式使用 `EXECUTION_BACKEND = "polars_expr"`，历史窗口使用 `EXECUTION_BACKEND = "python_history_legacy"`；不要同时定义 `filter()` 和 `filter_history()`。`META` 同时声明 `asset_types` 与 `timeframes`。
 
 ```python
 LOOKBACK_DAYS = 8  # 回看交易日数，根据策略需要设置
@@ -141,12 +148,39 @@ def filter_history(df: pl.DataFrame, params: dict) -> pl.DataFrame:
 - `LOOKBACK_DAYS` 决定引擎加载多少天的数据，设为策略逻辑需要的最大回看天数
 - 优先使用 Polars 的 `with_columns`、`over("symbol")`、`group_by`、`join`、`filter` 实现历史逻辑，避免把数据转成 Python list/dict 循环
 - 只有遇到表达式难以描述的复杂状态机时，才使用 `partition_by("symbol")` + `to_dicts()` 逐股票分析
-- **返回所有匹配行，不要过滤 `latest`**；选股引擎会自动取最新日，回测引擎需要全区间命中
+- **`to_dicts()` 逐行攒下的命中行重建 DataFrame 必须显式带 schema**：写 `pl.DataFrame(hits, schema=df.schema)`，**不能裸写 `pl.DataFrame(hits)`**。原因：从 dict 列表建表只扫描前 100 行推断列类型（默认 `infer_schema_length=100`），若某列在前 100 个命中行里全为 `None`，该列会被推断成 Null 类型，之后某行这一列出现数值时直接报 `ComputeError: could not append value ... to the builder`——是否触发取决于命中行的排列顺序，数据一变就可能复现，非常隐蔽；显式带 schema 同时保住 date/整型等原始列类型不被重新推断
+- **返回所有匹配行，不要过滤 `latest`**；策略引擎会自动取最新日，回测引擎需要全区间命中
 - 未声明 `filter_history()` 的策略走普通 `filter()` 路径，不受影响
+- **date 类型参数必须先转换再与 `date` 列比较**：params 里的 `"type": "date"` 参数从 JSON 传来是字符串（如 `"2024-01-01"`），而数据中 `date` 列是 Polars Date 类型，**不能直接比较**，否则报错。必须先转换：
+
+```python
+from datetime import date as _date
+anchor_raw = params.get("anchor_date", "2024-01-01")
+anchor_date = _date.fromisoformat(anchor_raw) if isinstance(anchor_raw, str) else anchor_raw
+# 之后才能: pl.col("date") == anchor_date  或  pl.col("date") > anchor_date
+```
+
+### 一分钟策略（minute_filter）
+
+分钟条件使用 `EXECUTION_BACKEND = "minute_filter"`、`META.asset_types = ["stock"]` 与 `META.timeframes = ["1m"]`，唯一入口为 `filter_minute_history(df, params) -> pl.DataFrame`。不要同时定义日线入口。
+
+- 输入为当日窗口，含 `symbol/datetime/open/high/low/close/volume/amount`，按 `symbol/datetime` 排序。`datetime` 为北京时间墙钟，成交量为手，成交额为元，价格使用仓库复权口径。
+- 每标的返回一行，至少包含 `symbol/close/last_datetime`。函数内可生成数值列用于 `META.scoring`，非空权重之和仍为 1。
+- 单分钟涨幅使用本根收盘相对上一根收盘；前 N 分钟均量用 `shift(1)` 后的滚动均值。窗口按标的、交易日和上下午会话隔离，数据缺口、根数不足或零基准不触发，实盘排除当前未完成分钟。
+- 需要日线条件时声明 `META.daily_history_bars`（1..250），入口增加 `*, daily=None`。日线字段不会自动出现在分钟帧中。
+- 单次运行读取本地分钟数据，回测需有相应历史覆盖。持续分钟策略提醒尚未接通策略监控中心，保存后不会自动开始监听。
+
+最小代码见 [AI 精简指南的分钟策略章节](strategy-guide-compact.md#minute_filter-分钟策略)，内置 AI 入口与边界见 [AI 策略迭代指南](../../../../docs/strategy-iteration.md#内置-ai-的策略能力与边界)。
 
 ## 3. 常用指标列（参考，可直接使用）
 
-以下列在数据中已预计算，可直接引用。**但如果这些列无法满足策略需求，可以不用，自行在 `filter_history()` 中基于 enriched 表的数据（已复权，含所有指标列和信号列）计算任何需要的字段。**
+以下列可直接引用。使用 `filter_history()` 或其他无法静态解析的 Python 逻辑时，必须声明最终依赖的公开字段，基础 OHLCV 和指标中间列不需要声明：
+
+```python
+REQUIRED_FEATURES = {"ma20", "momentum_20d", "vol_ratio_5d"}
+```
+
+未声明时回测会明确告警并暂时回退到全量特征计算。
 
 ### 通用列
 
@@ -202,6 +236,12 @@ def filter_history(df: pl.DataFrame, params: dict) -> pl.DataFrame:
 | momentum_5d / 10d / 20d / 30d / 60d | N日涨幅 |
 | annual_vol_20d | 20日年化波动率 |
 | high_60d, low_60d | 60日最高/最低价 |
+
+### 受控虚拟评分字段
+
+| 列名 | 说明 |
+|------|------|
+| ma20_bias | `close / ma20 - 1`，仅在内存中计算，不写入数据表 |
 
 ### 涨跌停
 
@@ -264,12 +304,12 @@ def filter_history(df: pl.DataFrame, params: dict) -> pl.DataFrame:
 1. `filter()` 必须返回 `pl.Expr` (用 `&` `|` 组合布尔表达式)；`filter_history()` 返回筛选后的 `DataFrame`
 2. 信号列使用 `.fill_null(False)` 处理空值
 3. 用户可能调节的数值阈值通过 `params` 暴露；公式常数、固定窗口边界、一次性内部变量不必强行参数化
-4. `scoring` 权重总和必须为 1.0
+4. `scoring` 只能使用上述真实数值字段或受控虚拟字段 `ma20_bias`，权重总和必须为 1.0；不要使用条件名称或信号列作为评分字段
 5. 遵循 A 股 T+1 规则 (当日买入次日才能卖出)
-6. 只允许 `import polars as pl`，禁止 import 其他模块
+6. Polars 策略允许 `import polars as pl` 和 `from datetime import date/datetime`；矩阵策略只允许 NumPy 和 `app.backtest.matrix` 协议/算子
 7. 禁止使用 `open()`, `exec()`, `eval()`, `os`, `sys`, `subprocess`
 8. **贴合用户需求优先**：第3/4节的指标列和信号列仅供参考，能用则用；如果用户需求需要自定义计算（如"前高""上次涨停价""N日内某个事件后X天"），直接在 `filter_history()` 中自行设计和计算，不需要局限于已有列
-9. `filter_history()` 中优先用 Polars 向量化语法；仅在复杂状态机无法清晰表达时，才用 `partition_by("symbol")` 逐股票分析
+9. `filter_history()` 中优先用 Polars 向量化语法；仅在复杂状态机无法清晰表达时，才用 `partition_by("symbol")` 逐股票分析；`to_dicts()` 逐行分析的命中行必须以 `pl.DataFrame(hits, schema=df.schema)` 重建，禁止裸 `pl.DataFrame(hits)`（dict 推断类型漂移，见第 2 节关键要点）
 
 ## 7. 策略示例
 
@@ -307,7 +347,6 @@ ENTRY_SIGNALS = ["signal_broken_board_recovery"]
 EXIT_SIGNALS = ["signal_ma20_breakdown"]
 STOP_LOSS = -0.05
 MAX_HOLD_DAYS = 10
-ALERTS = [{"field": "signal_broken_board_recovery", "message": "反包信号"}]
 
 RULES = """
 1. 前一交易日为阴线，且跌幅不小于设定阈值

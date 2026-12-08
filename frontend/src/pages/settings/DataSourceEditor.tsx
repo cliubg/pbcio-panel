@@ -1,15 +1,16 @@
 import { useState, useEffect, useRef } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
-import { KeyRound, Play, Plus, Save, Trash2, X, Zap, Check } from 'lucide-react'
+import { KeyRound, Play, Plus, Save, Trash2, X, Zap, Check, ChevronDown } from 'lucide-react'
 import { api, type CustomSourceConfig, type DatasetConfig } from '@/lib/api'
+import { PBCIO_REPOSITORY_URL } from '@/lib/updateCheck'
 import { toast } from '@/components/Toast'
 
 // 暗色适配的标准输入框样式 (与 AI 页统一, bg-base 在暗色下为深色, 不会白底白字)
 const INPUT_CLS =
   'w-full h-9 px-2.5 rounded-lg bg-base border-0 ring-1 ring-border/40 text-xs text-foreground placeholder:text-muted/30 focus:outline-none focus:ring-2 focus:ring-accent/40 transition-shadow'
 
-const DATASETS = ['daily', 'adj_factor', 'realtime', 'minute'] as const
+const DATASETS = ['daily', 'adj_factor', 'realtime', 'minute', 'depth5', 'full_minute', 'financial'] as const
 type DatasetKey = typeof DATASETS[number]
 
 const DATASET_LABEL: Record<DatasetKey, string> = {
@@ -17,14 +18,61 @@ const DATASET_LABEL: Record<DatasetKey, string> = {
   adj_factor: '除权因子',
   realtime: '实时行情',
   minute: '分钟K',
+  depth5: '五档盘口',
+  full_minute: '全量分钟',
+  financial: '财务数据',
 }
+
+// 财务 canonical 全列 (与前端财务页 FIELD_DEFS / fuyao provider 映射对齐)。
+// 一个 financial 配置覆盖全部五表 (metrics/income/balance_sheet/cash_flow/shares),
+// 上游每个外部字段分别映射到其所属表的 canonical 列。
+const FINANCIAL_ALL_FIELDS = [
+  // 报告期骨架 (五表通用)
+  'symbol', 'period_end', 'announce_date',
+  // metrics: 核心指标 (pct 百分点制: 12.3 表示 12.3%)
+  'eps_basic', 'eps_diluted', 'bps', 'ocfps', 'roe', 'roe_diluted', 'roa',
+  'gross_margin', 'net_margin', 'debt_to_asset_ratio', 'revenue_yoy',
+  'net_income_yoy', 'operating_cash_to_revenue', 'inventory_turnover',
+  // income: 利润表
+  'revenue', 'operating_cost', 'operating_profit', 'selling_expense',
+  'admin_expense', 'rd_expense', 'financial_expense', 'non_operating_income',
+  'non_operating_expense', 'total_profit', 'income_tax', 'net_income',
+  'net_income_attributable', 'net_income_deducted', 'basic_eps', 'diluted_eps',
+  // balance_sheet: 资产负债表
+  'total_assets', 'total_current_assets', 'total_non_current_assets',
+  'cash_and_equivalents', 'accounts_receivable', 'inventory', 'fixed_assets',
+  'intangible_assets', 'goodwill', 'total_liabilities', 'total_current_liabilities',
+  'total_non_current_liabilities', 'short_term_borrowing', 'long_term_borrowing',
+  'accounts_payable', 'total_equity', 'equity_attributable', 'retained_earnings',
+  'minority_interest',
+  // cash_flow: 现金流量表
+  'net_operating_cash_flow', 'net_investing_cash_flow', 'net_financing_cash_flow',
+  'capex', 'net_cash_change',
+  // shares: 股本 (换手率历史股本用)
+  'total_shares', 'float_shares',
+] as const
 
 const TARGET_FIELDS: Record<DatasetKey, string[]> = {
   daily: ['symbol', 'date', 'open', 'high', 'low', 'close', 'volume', 'amount'],
   adj_factor: ['symbol', 'trade_date', 'ex_factor'],
   realtime: ['symbol', 'name', 'last_price', 'prev_close', 'open', 'high', 'low', 'volume', 'amount', 'change_pct', 'change_amount', 'amplitude', 'turnover_rate', 'timestamp', 'session'],
   minute: ['symbol', 'datetime', 'open', 'high', 'low', 'close', 'volume', 'amount'],
+  depth5: ['symbol', 'asks', 'bids'],
+  full_minute: ['symbol', 'datetime', 'open', 'high', 'low', 'close', 'volume', 'amount'],
+  // 财务只预填骨架三列, 具体指标从"添加映射"下拉按表选择 (全预填 60 行太长)
+  financial: ['symbol', 'period_end', 'announce_date'],
 }
+
+// 财务的映射下拉选项 = 五表 canonical 全列 (预填只给骨架, 下拉覆盖全部)
+const TARGET_OPTIONS: Record<DatasetKey, string[]> = {
+  ...Object.fromEntries(
+    (['daily', 'adj_factor', 'realtime', 'minute', 'depth5', 'full_minute'] as DatasetKey[]).map(
+      k => [k, TARGET_FIELDS[k]],
+    ),
+  ),
+  adj_factor: [...TARGET_FIELDS.adj_factor, 'event_status'],
+  financial: [...FINANCIAL_ALL_FIELDS],
+} as Record<DatasetKey, string[]>
 
 // 内部字段的中文说明 (下拉选项展示用)
 const FIELD_LABELS: Record<string, string> = {
@@ -39,15 +87,114 @@ const FIELD_LABELS: Record<string, string> = {
   amount: '成交额 (元)',
   trade_date: '除权日期 (YYYY-MM-DD)',
   ex_factor: '复权因子',
+  event_status: '除权事件状态（event / no_events）',
   name: '股票名称',
   last_price: '最新价',
   prev_close: '昨收价',
   change_pct: '涨跌幅 (小数 0.0366=3.66%)',
   change_amount: '涨跌额',
   amplitude: '振幅 (小数)',
-  turnover_rate: '换手率 (小数)',
+  turnover_rate: '换手率 (小数 0.05=5%)',
   timestamp: '时间戳',
   session: '交易时段',
+  asks: '卖五档 [[价,量]×5] (量:手)',
+  bids: '买五档 [[价,量]×5] (量:手)',
+  // 财务骨架
+  period_end: '报告期 (YYYY-MM-DD)',
+  announce_date: '公告日期 (YYYY-MM-DD)',
+  // 财务 metrics
+  eps_basic: '基本每股收益 EPS',
+  eps_diluted: '稀释每股收益 EPS',
+  bps: '每股净资产 BPS',
+  ocfps: '每股经营现金流',
+  roe: '净资产收益率 ROE (%)',
+  roe_diluted: '稀释 ROE (%)',
+  roa: '总资产收益率 ROA (%)',
+  gross_margin: '销售毛利率 (%)',
+  net_margin: '销售净利率 (%)',
+  debt_to_asset_ratio: '资产负债率 (%)',
+  revenue_yoy: '营收同比增长 (%)',
+  net_income_yoy: '净利润同比增长 (%)',
+  operating_cash_to_revenue: '经营现金/营收 (%)',
+  inventory_turnover: '存货周转率',
+  // 财务 income (金额:元)
+  revenue: '营业收入 (元)',
+  operating_cost: '营业成本 (元)',
+  operating_profit: '营业利润 (元)',
+  selling_expense: '销售费用 (元)',
+  admin_expense: '管理费用 (元)',
+  rd_expense: '研发费用 (元)',
+  financial_expense: '财务费用 (元)',
+  non_operating_income: '营业外收入 (元)',
+  non_operating_expense: '营业外支出 (元)',
+  total_profit: '利润总额 (元)',
+  income_tax: '所得税 (元)',
+  net_income: '净利润 (元)',
+  net_income_attributable: '归母净利润 (元)',
+  net_income_deducted: '扣非净利润 (元)',
+  basic_eps: '基本每股收益 (元)',
+  diluted_eps: '稀释每股收益 (元)',
+  // 财务 balance_sheet (金额:元)
+  total_assets: '资产总计 (元)',
+  total_current_assets: '流动资产合计 (元)',
+  total_non_current_assets: '非流动资产合计 (元)',
+  cash_and_equivalents: '货币资金 (元)',
+  accounts_receivable: '应收账款 (元)',
+  inventory: '存货 (元)',
+  fixed_assets: '固定资产 (元)',
+  intangible_assets: '无形资产 (元)',
+  goodwill: '商誉 (元)',
+  total_liabilities: '负债合计 (元)',
+  total_current_liabilities: '流动负债合计 (元)',
+  total_non_current_liabilities: '非流动负债合计 (元)',
+  short_term_borrowing: '短期借款 (元)',
+  long_term_borrowing: '长期借款 (元)',
+  accounts_payable: '应付账款 (元)',
+  total_equity: '所有者权益合计 (元)',
+  equity_attributable: '归母所有者权益 (元)',
+  retained_earnings: '未分配利润 (元)',
+  minority_interest: '少数股东权益 (元)',
+  // 财务 cash_flow (金额:元)
+  net_operating_cash_flow: '经营现金流净额 (元)',
+  net_investing_cash_flow: '投资现金流净额 (元)',
+  net_financing_cash_flow: '筹资现金流净额 (元)',
+  capex: '固定资产/无形资产投资 (元)',
+  net_cash_change: '现金净增加额 (元)',
+  // 财务 shares (股)
+  total_shares: '总股本 (股)',
+  float_shares: '流通股本 (股)',
+}
+
+function normalizeConfig(config: CustomSourceConfig): CustomSourceConfig {
+  return {
+    ...config,
+    name: config.name.toLowerCase().trim(),
+    display_name: config.display_name.trim() || config.name.toLowerCase().trim(),
+    datasets: Object.fromEntries(
+      Object.entries(config.datasets).map(([key, dataset]) => {
+        const normalized = { ...dataset }
+        if (key === 'realtime') {
+          delete normalized.symbols_param
+          delete normalized.start_param
+          delete normalized.end_param
+        }
+        // 五档/财务为逐批快照: 只注入代码参数(财务另注入 table 表名), 起止时间不参与请求
+        if (key === 'depth5' || key === 'financial') {
+          delete normalized.start_param
+          delete normalized.end_param
+        }
+        return [
+          key,
+          {
+            ...normalized,
+            field_map: Object.fromEntries(
+              Object.entries(dataset.field_map).filter(([source]) => !source.startsWith('__pending_'))
+            ),
+          },
+        ]
+      })
+    ),
+  }
 }
 
 function emptyConfig(): CustomSourceConfig {
@@ -96,25 +243,16 @@ export function DataSourceEditor({
         if (!ds.url.trim()) {
           throw new Error(`数据集「${DATASET_LABEL[key as DatasetKey] || key}」未填写接口 URL`)
         }
+        if (
+          ds.timeout != null &&
+          (!Number.isFinite(ds.timeout) || ds.timeout <= 0 || ds.timeout > 300)
+        ) {
+          throw new Error(
+            `数据集「${DATASET_LABEL[key as DatasetKey] || key}」超时必须在 0 到 300 秒之间`
+          )
+        }
       }
-      // 提交时去掉 field_map 里的 __pending_ 临时 key (未填外部字段名的草稿行)
-      const cleaned: CustomSourceConfig = {
-        ...config,
-        name: config.name.toLowerCase().trim(),
-        display_name: config.display_name.trim() || config.name.toLowerCase().trim(),
-        datasets: Object.fromEntries(
-          Object.entries(config.datasets).map(([k, ds]) => [
-            k,
-            {
-              ...ds,
-              field_map: Object.fromEntries(
-                Object.entries(ds.field_map).filter(([src]) => !src.startsWith('__pending_'))
-              ),
-            },
-          ])
-        ),
-      }
-      return api.saveDataSource(cleaned)
+      return api.saveDataSource(normalizeConfig(config))
     },
     onSuccess: () => {
       toast(isNew ? '数据源已创建' : '数据源已更新', 'success')
@@ -174,15 +312,15 @@ export function DataSourceEditor({
           {!isNew && !isActive && config.name.trim() && (
             <button
               onClick={() => onActivate(config.name.toLowerCase().trim())}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-btn bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 transition-colors"
             >
-              <Zap className="h-3 w-3" /> 切换为当前
+              <Zap className="h-3.5 w-3.5" /> 切换为当前数据源
             </button>
           )}
           {!isNew && onDelete && (
             <button
               onClick={onDelete}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-btn text-xs text-muted hover:text-danger hover:bg-danger/10 transition-colors"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-btn text-xs text-muted hover:text-danger hover:bg-danger/10 transition-colors"
             >
               <Trash2 className="h-3 w-3" /> 删除
             </button>
@@ -268,6 +406,7 @@ export function DataSourceEditor({
           <div className="p-5">
             <DatasetDetail
               key={activeTab}
+              config={config}
               datasetKey={activeTab}
               cfg={config.datasets[activeTab]}
               providerName={config.name.toLowerCase().trim() || existingName || ''}
@@ -303,6 +442,7 @@ export function DataSourceEditor({
 }
 
 function DatasetDetail({
+  config,
   datasetKey,
   cfg,
   providerName,
@@ -310,6 +450,7 @@ function DatasetDetail({
   onFieldMap,
   onToggle,
 }: {
+  config: CustomSourceConfig
   datasetKey: DatasetKey
   cfg?: DatasetConfig
   providerName: string
@@ -319,11 +460,19 @@ function DatasetDetail({
 }) {
   const enabled = !!cfg
   const [testSymbols, setTestSymbols] = useState('000001.SZ,600000.SH')
+  const [showParams, setShowParams] = useState(false)
+  // realtime 为全市场快照不注入任何参数; depth5/financial 逐批注入代码参数但无起止时间
+  const showSymbolsParam = datasetKey !== 'realtime'
+  const showTimeParams = datasetKey !== 'realtime' && datasetKey !== 'depth5' && datasetKey !== 'financial'
   const test = useMutation({
     mutationFn: () => api.testDataSource(
       providerName,
       datasetKey,
       testSymbols.split(/[,\s]+/).map(s => s.trim()).filter(Boolean),
+      normalizeConfig({
+        ...config,
+        datasets: cfg ? { [datasetKey]: cfg } : {},
+      }),
     ),
   })
 
@@ -368,7 +517,7 @@ function DatasetDetail({
               </Field>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
               <Field label="批量">
                 <input
                   value={cfg.batch ?? ''}
@@ -385,6 +534,19 @@ function DatasetDetail({
                   className={`${INPUT_CLS} w-full`}
                 />
               </Field>
+              <Field label="超时">
+                <input
+                  type="number"
+                  min="0.1"
+                  max="300"
+                  step="any"
+                  value={cfg.timeout ?? ''}
+                  onChange={e => onUpdate({ timeout: e.target.value ? Number(e.target.value) : null })}
+                  onWheel={e => e.currentTarget.blur()}
+                  placeholder="30"
+                  className={`${INPUT_CLS} w-full`}
+                />
+              </Field>
               <Field label="响应路径">
                 <input
                   value={cfg.response_path}
@@ -395,11 +557,149 @@ function DatasetDetail({
               </Field>
             </div>
 
+            {datasetKey === 'daily' && (
+              <Field label="日线研究口径">
+                <select
+                  aria-label="日线研究口径"
+                  className={INPUT_CLS}
+                  value={cfg.research_profile ?? ''}
+                  onChange={e => onUpdate({ research_profile: e.target.value ? 'cn.equity.regular.raw.lot100.v1' : null })}
+                >
+                  <option value="">未声明</option>
+                  <option value="cn.equity.regular.raw.lot100.v1">沪深 A 股常规竞价 · 未复权 · 手 / 元</option>
+                </select>
+                <p className="mt-1 text-xs text-muted">选择前请核对上游日线。此口径包含收盘竞价，每手 100 股，成交额以人民币元计。</p>
+              </Field>
+            )}
+
+            {datasetKey === 'minute' && (
+              <Field label="分钟研究口径">
+                <select
+                  aria-label="分钟研究口径"
+                  aria-describedby="minute-research-help"
+                  className={INPUT_CLS}
+                  value={cfg.research_profile ?? ''}
+                  onChange={e => onUpdate({ research_profile: (e.target.value || null) as DatasetConfig['research_profile'] })}
+                >
+                  <option value="">未声明</option>
+                  <option value="cn.equity.regular.1m.raw.lot100.start.v1">时间戳为分钟开始（首根 09:30）</option>
+                  <option value="cn.equity.regular.1m.raw.lot100.end.v1">时间戳为分钟结束（首根 09:31）</option>
+                </select>
+                <p id="minute-research-help" className="mt-1 text-xs text-muted">仅用于沪深股票的未复权 1 分钟线。时间为北京时间，映射后的成交量以手计，每手 100 股。成交额以人民币元计，缺失可留空。</p>
+              </Field>
+            )}
+
+            {datasetKey === 'adj_factor' && (
+              <Field label="除权因子研究口径">
+                <select
+                  aria-label="除权因子研究口径"
+                  className={INPUT_CLS}
+                  value={cfg.research_profile ?? ''}
+                  onChange={e => onUpdate({ research_profile: e.target.value ? 'cn.equity.ex-factor.events.v1' : null })}
+                >
+                  <option value="">未声明</option>
+                  <option value="cn.equity.ex-factor.events.v1">沪深 A 股 · 单次除权前价 / 除权后价</option>
+                </select>
+                <p className="mt-1 text-xs text-muted">每次请求须返回区间内完整的除权事件。供应商能确认无事件时，可映射 event_status 为 no_events。</p>
+              </Field>
+            )}
+
+            {/* 请求参数字段映射 — 折叠区 */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowParams(v => !v)}
+                className="w-full flex items-center gap-1.5 mb-2"
+              >
+                <span className="text-[10px] uppercase tracking-widest text-muted">请求参数字段映射</span>
+                <ChevronDown className={`h-3 w-3 text-muted transition-transform ${showParams ? 'rotate-180' : ''}`} />
+              </button>
+              <div className="text-[10px] text-muted/50 mb-1.5">
+                改外部接口的参数名（留空用默认）
+              </div>
+              {datasetKey === 'financial' && (
+                <div className="text-[10px] text-muted/50 mb-1.5">
+                  一个财务配置覆盖全部五表；请求时自动附带 <span className="font-mono">table</span> 参数
+                  (metrics/income/balance_sheet/cash_flow/shares)，上游据此返回对应表数据。
+                  shares 表额外附带 <span className="font-mono">latest</span> 参数（当期/历史）。
+                </div>
+              )}
+              <AnimatePresence initial={false}>
+                {showParams && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.15 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                      {showSymbolsParam && (
+                        <Field label="代码参数">
+                          <input
+                            value={cfg.symbols_param ?? ''}
+                            onChange={e => onUpdate({ symbols_param: e.target.value || undefined })}
+                            placeholder="symbols"
+                            className={`${INPUT_CLS} w-full`}
+                          />
+                        </Field>
+                      )}
+                      {showTimeParams && (
+                        <>
+                          <Field label="起始时间参数">
+                            <input
+                              value={cfg.start_param ?? ''}
+                              onChange={e => onUpdate({ start_param: e.target.value || undefined })}
+                              placeholder="start_time"
+                              className={`${INPUT_CLS} w-full`}
+                            />
+                          </Field>
+                          <Field label="结束时间参数">
+                            <input
+                              value={cfg.end_param ?? ''}
+                              onChange={e => onUpdate({ end_param: e.target.value || undefined })}
+                              placeholder="end_time"
+                              className={`${INPUT_CLS} w-full`}
+                            />
+                          </Field>
+                        </>
+                      )}
+                      {(datasetKey === 'minute' || datasetKey === 'full_minute') && (
+                        <>
+                          <Field label="资产类型参数">
+                            <input
+                              value={cfg.asset_type_param ?? ''}
+                              onChange={e => onUpdate({ asset_type_param: e.target.value || null })}
+                              placeholder="asset_type"
+                              className={`${INPUT_CLS} w-full`}
+                            />
+                          </Field>
+                          <Field label="周期参数">
+                            <input
+                              value={cfg.freq_param ?? ''}
+                              onChange={e => onUpdate({ freq_param: e.target.value || null })}
+                              placeholder="period"
+                              className={`${INPUT_CLS} w-full`}
+                            />
+                          </Field>
+                        </>
+                      )}
+                      {datasetKey === 'realtime' && (
+                        <div className="col-span-full text-[10px] text-muted/50">
+                          实时行情为全市场快照接口，不逐标的拉取，无需配置请求参数名。
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
             <div>
               <div className="flex items-center justify-between mb-2">
-                <div className="text-[10px] uppercase tracking-widest text-muted">字段映射</div>
+                <div className="text-[10px] uppercase tracking-widest text-muted">响应参数字段映射</div>
                 <a
-                  href="https://github.com/shy3130/tickflow-stock-panel/blob/main/docs/custom-data-source.md#用-ai-生成映射配置"
+                  href={`${PBCIO_REPOSITORY_URL}/blob/main/docs/custom-data-source.md#用-ai-生成映射配置`}
                   target="_blank"
                   rel="noreferrer"
                   className="text-[10px] text-accent/70 hover:text-accent hover:underline"
@@ -414,6 +714,7 @@ function DatasetDetail({
                 key={datasetKey}
                 fieldMap={cfg.field_map}
                 targets={TARGET_FIELDS[datasetKey]}
+                options={TARGET_OPTIONS[datasetKey]}
                 onChange={onFieldMap}
               />
             </div>
@@ -432,7 +733,7 @@ function DatasetDetail({
                 />
                 <button
                   onClick={() => test.mutate()}
-                  disabled={test.isPending || !cfg.url || !providerName}
+                  disabled={test.isPending || !cfg.url}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-btn bg-elevated text-secondary hover:text-foreground text-xs disabled:opacity-40 transition-colors"
                 >
                   {test.isPending ? '测试中...' : '测试'}
@@ -476,12 +777,16 @@ function DatasetDetail({
 function FieldMapEditor({
   fieldMap,
   targets,
+  options,
   onChange,
 }: {
   fieldMap: Record<string, string>
   targets: string[]
+  // 下拉可选列; 缺省 = targets。财务预填仅骨架三列, 下拉给五表全列。
+  options?: string[]
   onChange: (fm: Record<string, string>) => void
 }) {
+  const choices = options ?? targets
   // 内部用数组维护行的稳定身份, 避免 Record 在编辑空行时 key 漂移导致输入框失焦
   const [rows, setRows] = useState<Array<{ src: string; target: string; id: number }>>(() => {
     const entries = Object.entries(fieldMap)
@@ -551,12 +856,12 @@ function FieldMapEditor({
           />
           <span className="text-muted/50 text-[10px]">→</span>
           <select
-            value={targets.includes(row.target) ? row.target : ''}
+            value={choices.includes(row.target) ? row.target : ''}
             onChange={e => updateRow(row.id, { target: e.target.value })}
-            className={`${INPUT_CLS} text-xs ${row.target && !targets.includes(row.target) ? 'text-warning' : ''}`}
+            className={`${INPUT_CLS} text-xs ${row.target && !choices.includes(row.target) ? 'text-warning' : ''}`}
           >
             <option value="">{row.target || '(选择)'}</option>
-            {targets.map(t => (
+            {choices.map(t => (
               <option key={t} value={t}>
                 {t}（{FIELD_LABELS[t] || t}）
               </option>

@@ -5,11 +5,14 @@ import {
   Database, Settings2, Send, Wand2, Minimize2, History,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { copyText } from '@/lib/clipboard'
+import { toast } from '@/components/Toast'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import {
   type ActiveTask, type HistoryReport,
   minimizeDialog, closeDialog, startAnalysis,
 } from '@/lib/aiReportStore'
+import { useDialogBackdrop } from '@/lib/useDialogBackdrop'
 
 interface Props {
   /** 当前展示的任务;活跃任务或历史报告 */
@@ -69,12 +72,17 @@ export function AiAnalysisDialog({ task, mode, minimized }: Props) {
 
   const handleCopy = async () => {
     if (!content) return
-    try {
-      await navigator.clipboard.writeText(content)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch { /* ignore */ }
+    const success = await copyText(content)
+    if (!success) {
+      toast('复制失败,请手动选择文本', 'error')
+      return
+    }
+    setCopied(true)
+    toast('已复制到剪贴板', 'success')
+    setTimeout(() => setCopied(false), 2000)
   }
+
+  const backdrop = useDialogBackdrop(closeDialog, () => !isWorking)
 
   if (!open) return null
 
@@ -85,7 +93,7 @@ export function AiAnalysisDialog({ task, mode, minimized }: Props) {
       <motion.div
         initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-        onClick={e => { if (e.target === e.currentTarget && !isWorking) closeDialog() }}
+        {...backdrop}
       >
         <motion.div
           initial={{ opacity: 0, scale: 0.96, y: 12 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: 12 }}
@@ -177,7 +185,7 @@ export function AiAnalysisDialog({ task, mode, minimized }: Props) {
                 <div className="text-sm font-medium text-foreground">分析失败</div>
                 <div className="text-xs text-secondary text-center max-w-md px-4">{error}</div>
                 {error.includes('AI') && (
-                  <button onClick={() => { window.location.href = '/settings?tab=ai' }}
+                  <button onClick={() => { window.location.href = `${import.meta.env.BASE_URL}settings?tab=ai` }}
                     className="mt-1 inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-elevated border border-border text-xs text-secondary hover:text-foreground transition-colors">
                     <Settings2 className="h-3.5 w-3.5" /> 去配置 AI
                   </button>

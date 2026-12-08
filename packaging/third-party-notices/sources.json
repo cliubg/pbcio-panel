@@ -1,0 +1,26 @@
+{
+  "fancy-canvas": {
+    "version": "2.1.0",
+    "file": "fancy-canvas-2.1.0-LICENSE",
+    "sha256": "52d2ba0c8f8f4532bd524358d679693ff3dd9e40c56fe0c0c63061ed0733aa18",
+    "source": "https://github.com/tradingview/fancy-canvas/blob/7ece7601f05b624496f485cee65789ad691427df/LICENSE"
+  },
+  "proxy-tools": {
+    "version": "0.1.0",
+    "file": "proxy-tools-0.1.0-LICENSE.txt",
+    "sha256": "a428fb8a2e762af3eb0a6edbbb88e9b42ccfee80fd9b423958bcacf9b9abbfe4",
+    "source": "https://github.com/jtushman/proxy_tools/blob/77369e4d321ed7b10d7b6e4885d7fe7a7ec2dfb7/LICENSE.txt"
+  },
+  "pyobjc-core": {
+    "version": "12.2.1",
+    "file": "pyobjc-12.2.1-License.txt",
+    "sha256": "0ca04b07928d4872b9d9bb22187ca0426dd8bfab08f26eada0999a71dc81aaff",
+    "source": "https://github.com/ronaldoussoren/pyobjc/blob/v12.2.1/pyobjc-core/License.txt"
+  },
+  "pyobjc-framework-uniformtypeidentifiers": {
+    "version": "12.2.1",
+    "file": "pyobjc-12.2.1-License.txt",
+    "sha256": "0ca04b07928d4872b9d9bb22187ca0426dd8bfab08f26eada0999a71dc81aaff",
+    "source": "https://github.com/ronaldoussoren/pyobjc/blob/v12.2.1/pyobjc-framework-UniformTypeIdentifiers/License.txt"
+  }
+}

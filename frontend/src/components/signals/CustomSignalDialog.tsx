@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Plus, Save, X } from 'lucide-react'
-import { api, type CustomSignal, type CustomSignalCondition } from '@/lib/api'
+import { Loader2, Save, Sparkles, X } from 'lucide-react'
+import { api, type CustomSignal } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { useDialogBackdrop } from '@/lib/useDialogBackdrop'
+import { ConditionEditor } from './ConditionEditor'
 
 interface Props {
   open: boolean
@@ -15,25 +17,67 @@ interface Props {
 
 const emptySignal = (kind: CustomSignal['kind'] = 'exit'): CustomSignal => ({
   id: '', name: '', kind, enabled: true,
-  conditions: [{ left: 'close', op: '>', right: 'field:ma20' }],
+  conditions: [{ left: 'close', op: '>', right: 'field:ma20', leftDays: 0, rightDays: 0 }],
 })
 
 export function CustomSignalDialog({ open, signal, defaultKind = 'exit', onClose, onSaved }: Props) {
   const qc = useQueryClient()
+  const backdrop = useDialogBackdrop(onClose)
   const options = useQuery({ queryKey: QK.customSignalsOptions, queryFn: api.customSignalsOptions, enabled: open })
 
   const [draft, setDraft] = useState<CustomSignal>(() => emptySignal(defaultKind))
   const [error, setError] = useState('')
 
+  // AI 生成条件
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiDesc, setAiDesc] = useState('')
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState('')
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null)
+  const checkedAi = useRef(false)
+
   const fields = options.data?.fields ?? []
+  const groups = options.data?.groups
+  const maxDays = options.data?.maxDays ?? 60
   const operators = options.data?.operators ?? ['>', '>=', '<', '<=', '==', '!=']
+  const stringFields = options.data?.stringFields ?? []
+  const stringOperators = options.data?.stringOperators ?? ['contains', '==', '!=']
   const editing = !!signal
 
   useEffect(() => {
     if (!open) return
     setDraft(signal ? { ...signal, conditions: signal.conditions.map(c => ({ ...c })) } : emptySignal(defaultKind))
     setError('')
+    setAiOpen(false); setAiDesc(''); setAiError(''); setAiLoading(false)
   }, [open, signal, defaultKind])
+
+  // 打开时检查一次 AI 是否已配置（复用策略构建器逻辑）
+  useEffect(() => {
+    if (!open || checkedAi.current) return
+    checkedAi.current = true
+    api.strategyAiStatus()
+      .then(s => setAiConfigured(s.configured))
+      .catch(() => setAiConfigured(false))
+  }, [open])
+
+  const generateByAI = async () => {
+    const desc = aiDesc.trim()
+    if (!desc) { setAiError('请先描述信号思路'); return }
+    setAiLoading(true)
+    setAiError('')
+    try {
+      const res = await api.customSignalsAiGenerate(desc)
+      setDraft(d => ({
+        ...d,
+        name: d.name.trim() ? d.name : res.name,
+        conditions: res.conditions.map(c => ({ ...c, leftDays: c.leftDays ?? 0, rightDays: c.rightDays ?? 0 })),
+      }))
+    } catch (err: any) {
+      setAiError(String(err?.message ?? err))
+    } finally {
+      setAiLoading(false)
+    }
+  }
 
   const save = useMutation({
     mutationFn: () => {
@@ -55,11 +99,8 @@ export function CustomSignalDialog({ open, signal, defaultKind = 'exit', onClose
     onError: err => setError(String((err as any)?.message ?? err)),
   })
 
-  const updateCond = (idx: number, patch: Partial<CustomSignalCondition>) => {
-    setDraft(d => ({ ...d, conditions: d.conditions.map((c, i) => i === idx ? { ...c, ...patch } : c) }))
-  }
-  const addCond = () => setDraft(d => ({ ...d, conditions: [...d.conditions, { left: 'close', op: '>', right: '0' }] }))
-  const removeCond = (idx: number) => setDraft(d => ({ ...d, conditions: d.conditions.filter((_, i) => i !== idx) }))
+  const updateConditions = (conditions: CustomSignal['conditions']) =>
+    setDraft(d => ({ ...d, conditions }))
 
   return (
     <AnimatePresence>
@@ -69,7 +110,7 @@ export function CustomSignalDialog({ open, signal, defaultKind = 'exit', onClose
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
-          onClick={onClose}
+          {...backdrop}
         >
           <motion.div
             role="dialog"
@@ -110,39 +151,65 @@ export function CustomSignalDialog({ open, signal, defaultKind = 'exit', onClose
                 <label className="space-y-1.5">
                   <span className="text-[11px] text-muted">类型</span>
                   <select value={draft.kind} onChange={e => setDraft(d => ({ ...d, kind: e.target.value as CustomSignal['kind'] }))} className="h-9 w-full rounded-btn border border-border bg-base px-3 text-xs text-foreground">
-                    <option value="entry">买入</option>
-                    <option value="exit">卖出</option>
-                    <option value="both">买卖通用</option>
+                    <option value="entry">入场</option>
+                    <option value="exit">出场</option>
+                    <option value="both">出入通用</option>
                   </select>
                 </label>
               </div>
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-muted">条件（多条件为「且」关系）</span>
-                  <button onClick={addCond} className="inline-flex items-center gap-1 text-[11px] text-accent hover:text-accent/80 cursor-pointer">
-                    <Plus className="h-3 w-3" />添加条件
-                  </button>
-                </div>
-                <div className="space-y-2 rounded-card border border-border/70 bg-base/50 p-3">
-                  {draft.conditions.map((c, i) => (
-                    <div key={i} className="flex items-center gap-1.5">
-                      <span className="text-[10px] text-muted/60 w-6 text-right shrink-0">{i === 0 ? '当' : '且'}</span>
-                      <select value={c.left} onChange={e => updateCond(i, { left: e.target.value })} className="w-32 h-7 px-1.5 rounded bg-base border border-border text-[11px] text-foreground focus:outline-none focus:border-accent/50">
-                        {fields.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
-                      </select>
-                      <select value={c.op} onChange={e => updateCond(i, { op: e.target.value })} className="w-12 h-7 px-1 rounded bg-base border border-border text-[11px] font-mono text-foreground text-center focus:outline-none focus:border-accent/50">
-                        {operators.map(op => <option key={op} value={op}>{op}</option>)}
-                      </select>
-                      <RightValueInput cond={c} fields={fields} onChange={v => updateCond(i, { right: v })} />
-                      {draft.conditions.length > 1 && (
-                        <button onClick={() => removeCond(i)} className="p-1 rounded text-muted hover:text-danger hover:bg-danger/10 cursor-pointer">
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
+                <ConditionEditor
+                  conditions={draft.conditions}
+                  onChange={updateConditions}
+                  options={{ fields, groups, stringFields, operators, stringOperators, maxDays }}
+                  headerExtra={
+                    <button
+                      onClick={() => setAiOpen(o => !o)}
+                      className={`inline-flex items-center gap-1 text-[11px] cursor-pointer transition-colors ${aiOpen ? 'text-amber-400' : 'text-amber-400/80 hover:text-amber-400'}`}
+                    >
+                      <Sparkles className="h-3 w-3" />AI 生成条件
+                    </button>
+                  }
+                />
+                {aiOpen && (
+                  <div className="rounded-card border border-amber-400/30 bg-amber-400/5 p-3 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      <span className="text-[11px] text-amber-300">描述信号思路，AI 将生成条件组合</span>
                     </div>
-                  ))}
-                </div>
+                    {aiConfigured === false ? (
+                      <div className="text-xs text-amber-400/80">
+                        AI 未配置，无法生成信号。{' '}
+                        <a href={`${import.meta.env.BASE_URL}settings?tab=ai`} className="underline hover:text-amber-300">去设置页配置 API Key</a>
+                      </div>
+                    ) : (
+                      <>
+                        <textarea
+                          value={aiDesc}
+                          onChange={e => setAiDesc(e.target.value)}
+                          placeholder="例如：收盘价回踩20日均线，且量比≥2 放量"
+                          rows={2}
+                          className="w-full rounded-btn border border-border bg-base px-3 py-2 text-xs text-foreground focus:outline-none focus:border-amber-400/50 resize-none"
+                        />
+                        {aiError && <div className="text-xs text-danger">{aiError}</div>}
+                        <div className="flex justify-end">
+                          <button
+                            onClick={generateByAI}
+                            disabled={aiLoading}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-amber-500/90 text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+                          >
+                            {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                            {aiLoading ? '生成中…' : '生成条件'}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+                <p className="text-[10px] text-muted/60 px-1">
+                  每个操作数左侧的 <span className="text-foreground/70">最新</span> 按钮可点击切换为「前N日」(取 N 个交易日前的值)。例:收盘价(最新) &gt; 收盘价(前1日) = 上涨。带偏移的条件仅盘后/回测生效, 盘中实时跳过。
+                </p>
               </div>
 
               {error && <div className="rounded-btn border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger">{error}</div>}
@@ -150,7 +217,7 @@ export function CustomSignalDialog({ open, signal, defaultKind = 'exit', onClose
 
             <div className="flex justify-end gap-2 border-t border-border/50 px-5 py-4">
               <button onClick={onClose} className="px-4 py-1.5 rounded-btn bg-elevated text-secondary text-xs">取消</button>
-              <button onClick={() => save.mutate()} disabled={save.isPending} className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-btn bg-amber-500/90 text-base text-xs font-medium disabled:opacity-50">
+              <button onClick={() => save.mutate()} disabled={save.isPending} className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-btn bg-amber-500/90 text-white text-xs font-medium disabled:opacity-50">
                 <Save className="h-3.5 w-3.5" />保存
               </button>
             </div>
@@ -158,33 +225,5 @@ export function CustomSignalDialog({ open, signal, defaultKind = 'exit', onClose
         </motion.div>
       )}
     </AnimatePresence>
-  )
-}
-
-function RightValueInput({ cond, fields, onChange }: { cond: CustomSignalCondition; fields: { key: string; label: string }[]; onChange: (v: string) => void }) {
-  const isField = cond.right.startsWith('field:')
-  const fieldValue = isField ? cond.right.slice(6) : ''
-  const numValue = isField ? '' : cond.right
-
-  return (
-    <div className="flex items-center gap-1">
-      {isField ? (
-        <>
-          <select value={fieldValue} onChange={e => onChange(`field:${e.target.value}`)} className="w-32 h-7 px-1.5 rounded bg-base border border-border text-[11px] text-foreground focus:outline-none focus:border-accent/50">
-            {fields.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
-          </select>
-          <button onClick={() => onChange('0')} title="切换为数字" className="p-0.5 rounded text-muted hover:text-accent cursor-pointer">
-            <ArrowRight className="h-3 w-3 rotate-90" />
-          </button>
-        </>
-      ) : (
-        <>
-          <input type="number" value={numValue} onChange={e => onChange(e.target.value)} step="any" className="w-24 h-7 px-1.5 rounded bg-base border border-border text-[11px] font-mono text-foreground text-center focus:outline-none focus:border-accent/50" />
-          <button onClick={() => onChange('field:close')} title="切换为字段" className="p-0.5 rounded text-muted hover:text-accent cursor-pointer">
-            <ArrowRight className="h-3 w-3 -rotate-90" />
-          </button>
-        </>
-      )}
-    </div>
   )
 }

@@ -11,7 +11,10 @@ quote_service,depth_service}` 的依赖改为显式参数。
 """
 from __future__ import annotations
 
+import copy
+import json
 import math
+import os
 import re
 from datetime import date
 from typing import Any
@@ -19,19 +22,12 @@ from typing import Any
 import polars as pl
 
 from app.services.ext_data import ExtConfig, ExtConfigStore
+from app.services.index_const import CORE_INDEX_NAMES, CORE_INDEX_SYMBOLS
 from app.services.screener import ScreenerService
 
 # ================================================================
-# 常量(与 overview.py 保持同步;复盘复盘仅 A 股核心指数)
+# 常量(核心指数清单单一权威: app.services.index_const)
 # ================================================================
-
-CORE_INDEX_NAMES = {
-    "000001.SH": "上证指数",
-    "399001.SZ": "深证成指",
-    "399006.SZ": "创业板指",
-    "000680.SH": "科创综指",
-}
-CORE_INDEX_SYMBOLS = tuple(CORE_INDEX_NAMES.keys())
 
 _DIMENSION_SEP = re.compile(r"[、,，;；|/\s]+")
 
@@ -63,7 +59,7 @@ def _json_safe(value: Any) -> Any:
 def _board(symbol: str) -> str:
     if symbol.endswith(".BJ"):
         return "北交所"
-    if symbol.startswith(("300", "301")):
+    if symbol.startswith(("300", "301", "302")):
         return "创业板"
     if symbol.startswith(("688", "689")):
         return "科创板"
@@ -74,10 +70,9 @@ def _board(symbol: str) -> str:
     return "其他"
 
 
-def _score(value: float, low: float, high: float) -> int:
-    if high <= low:
-        return 50
-    return max(0, min(100, round((value - low) / (high - low) * 100)))
+# 注: 原 _score(value, low, high) 已迁至 app.services.emotion_score.score_of ——
+# 情绪评分的区间与权重现由用户可配置, 归一化函数须与配置同处一个模块。
+# regime_builder 保留同名实现 (其区间是 A 股分位数校准的另一套口径, 不共用)。
 
 
 # ================================================================
@@ -181,15 +176,35 @@ def _ext_files(data_dir, config: ExtConfig) -> list[str]:
     return [str(p) for p in sorted(base.glob("*.parquet")) if p.is_file()]
 
 
+# (文件集+mtime 签名, 维度字段) → 解析结果缓存 — 总览每次重建都重读 ext parquet,
+# 与 api/screener._load_ext_value_maps 同模式; 新导入/覆盖文件因 mtime 变化自动失效
+_EXT_ROWS_CACHE: dict[tuple, list[dict]] = {}
+_EXT_ROWS_CACHE_MAX = 64
+
+
 def _read_ext_rows(data_dir, config: ExtConfig, dimension_field: str) -> list[dict]:
     files = _ext_files(data_dir, config)
     if not files:
         return []
     try:
-        df = pl.read_parquet(files, hive_partitioning=True)
+        sig = (
+            tuple((f, os.stat(f).st_mtime_ns) for f in files),
+            config.mode,
+            json.dumps(config.symbol_map, sort_keys=True, default=str),
+            json.dumps(config.code_map, sort_keys=True, default=str),
+            dimension_field,
+        )
+    except OSError:
+        sig = None
+    if sig is not None:
+        cached = _EXT_ROWS_CACHE.get(sig)
+        if cached is not None:
+            return copy.deepcopy(cached)
+    try:
+        df = pl.read_parquet(files, glob=False, hive_partitioning=True)
     except TypeError:
         try:
-            df = pl.read_parquet(files)
+            df = pl.read_parquet(files, glob=False)
         except Exception:  # noqa: BLE001
             return []
     except Exception:  # noqa: BLE001
@@ -210,13 +225,22 @@ def _read_ext_rows(data_dir, config: ExtConfig, dimension_field: str) -> list[di
     for col in [dimension_field, *symbol_cols]:
         if col in df.columns and col not in cols:
             cols.append(col)
-    return df.select(cols).to_dicts()
+    rows = df.select(cols).to_dicts()
+    if sig is not None:
+        if len(_EXT_ROWS_CACHE) >= _EXT_ROWS_CACHE_MAX:
+            _EXT_ROWS_CACHE.clear()
+        _EXT_ROWS_CACHE[sig] = rows
+    return copy.deepcopy(rows)
 
 
 def _dimension_values(raw: Any) -> list[str]:
     if raw is None:
         return []
-    values = [v.strip() for v in _DIMENSION_SEP.split(str(raw).strip()) if v.strip()]
+    values = [
+        v.strip()
+        for v in _DIMENSION_SEP.split(str(raw).strip())
+        if v.strip() and v.strip().casefold() not in {"nan", "none", "null"}
+    ]
     return values
 
 
@@ -240,6 +264,16 @@ def _symbol_keys(row: dict, config: ExtConfig) -> list[str]:
     return keys
 
 
+def _leader_sort_key(row: dict) -> float:
+    """领涨股排序键: 缺涨跌幅的成分股排最后。
+
+    0.00% 是有效涨跌幅, 不能与"无行情"合并成同一个哨兵值 —— 板块整体下跌时
+    平盘股就是领涨股。
+    """
+    value = _finite(row.get("change_pct"))
+    return value if value is not None else float("-inf")
+
+
 def _dimension_rank(rows: list[dict], repo, kind: str, limit: int = 5, level: int | None = None) -> dict:
     if not rows:
         return {"leading": [], "lagging": []}
@@ -254,10 +288,12 @@ def _dimension_rank(rows: list[dict], repo, kind: str, limit: int = 5, level: in
 
     store = ExtConfigStore(repo.store.data_dir)
     groups: dict[str, dict[str, dict]] = {}
+    group_source: dict[str, str] = {}  # 组名 → 首个命中的扩展字段 "configId.field" (看板成分股弹窗用)
     for config in store.load_all():
         field = _dimension_field(config, kind)
         if not field:
             continue
+        source_field = f"{config.id}.{field}"
         for ext_row in _read_ext_rows(repo.store.data_dir, config, field):
             quote = None
             for key in _symbol_keys(ext_row, config):
@@ -273,6 +309,7 @@ def _dimension_rank(rows: list[dict], repo, kind: str, limit: int = 5, level: in
                     parts = value.split("-")
                     value = parts[level - 1] if level <= len(parts) else parts[-1]
                 groups.setdefault(value, {})[symbol] = quote
+                group_source.setdefault(value, source_field)
 
     items = []
     for name, by_symbol in groups.items():
@@ -281,7 +318,7 @@ def _dimension_rank(rows: list[dict], repo, kind: str, limit: int = 5, level: in
         changes = [v for v in changes if v is not None]
         if not changes:
             continue
-        leader = max(stocks, key=lambda s: _finite(s.get("change_pct")) or -999)
+        leader = max(stocks, key=_leader_sort_key)
         items.append({
             "name": name,
             "count": len(stocks),
@@ -289,6 +326,7 @@ def _dimension_rank(rows: list[dict], repo, kind: str, limit: int = 5, level: in
             "up_count": sum(1 for v in changes if v > 0),
             "down_count": sum(1 for v in changes if v < 0),
             "amount": sum(_finite(s.get("amount")) or 0 for s in stocks),
+            "source_field": group_source.get(name),
             "leader": {
                 "symbol": leader.get("symbol"),
                 "name": leader.get("name"),
@@ -367,9 +405,12 @@ def build_market_overview(
         as_of: 指定日期,None 则取最新有数据日。
     """
     svc = ScreenerService(repo)
+    # 调用方未指定日期时视为"最新"请求: 指数行情走实时缓存 (quote_service),
+    # 其余装配仍以解析出的真实日期为准。显式指定日期(历史复盘)时才回退数据库。
+    explicit_as_of = as_of is not None
     as_of = as_of or svc.latest_date()
     status = _quote_status(quote_service)
-    indices = _index_quotes(repo, quote_service, as_of)
+    indices = _index_quotes(repo, quote_service, None if not explicit_as_of else as_of)
 
     if not as_of:
         return {
@@ -483,11 +524,26 @@ def build_market_overview(
         b["up_pct"] = b["up"] / count * 100
 
     tiers_map: dict[int, int] = {}
+    tiers_stocks: dict[int, list] = {}
     for r in rows:
         n = int(_finite(r.get("consecutive_limit_ups")) or 0)
         if n > 0:
             tiers_map[n] = tiers_map.get(n, 0) + 1
-    tiers = [{"boards": k, "count": v} for k, v in sorted(tiers_map.items(), key=lambda item: -item[0])]
+            sym = str(r.get("symbol") or "")
+            if sym:
+                tiers_stocks.setdefault(n, []).append({
+                    "symbol": sym,
+                    "name": r.get("name") or "",
+                    "amount": _finite(r.get("amount")) or 0.0,
+                })
+    tiers = [
+        {
+            "boards": k,
+            "count": v,
+            "stocks": sorted(tiers_stocks.get(k, []), key=lambda x: x["amount"], reverse=True)[:5],
+        }
+        for k, v in sorted(tiers_map.items(), key=lambda item: -item[0])
+    ]
 
     index_changes = [_finite(r.get("change_pct")) for r in indices]
     index_changes = [v for v in index_changes if v is not None]
@@ -507,27 +563,33 @@ def build_market_overview(
     mainline_items = [*concept_rank["leading"][:3], *industry_rank["leading"][:3]]
     mainline_avg = max([_finite(item.get("avg_pct")) or 0 for item in mainline_items], default=0)
     mainline_cover_pct = max([(_finite(item.get("count")) or 0) / total * 100 for item in mainline_items], default=0) if total else 0
-    mainline_score = round(_score(mainline_avg, -0.005, 0.03) * 0.65 + _score(mainline_cover_pct, 1, 12) * 0.35) if mainline_items else 50
 
-    radar = [
-        {"key": "index", "label": "指数", "value": _score(avg_index_pct, -2.5, 2.5)},
-        {"key": "profit", "label": "赚钱", "value": round(_score(up_pct, 20, 80) * 0.45 + _score(avg_pct, -0.02, 0.02) * 0.25 + _score(median_pct, -0.02, 0.02) * 0.20 + _score(strong_diff_pct, -8, 8) * 0.10)},
-        {"key": "money", "label": "量能", "value": round(_score(avg_vol_ratio, 0.6, 1.8) * 0.70 + _score(high_vol_pct, 2, 12) * 0.30)},
-        {"key": "speculation", "label": "投机", "value": round(_score(limit_up, 5, 90) * 0.25 + _score(seal_rate, 30, 85) * 0.35 + _score(max_boards, 1, 8) * 0.25 + _score(tier2_count, 0, 30) * 0.15)},
-        {"key": "resilience", "label": "抗跌", "value": 100 - round(_score(down_pct, 20, 80) * 0.55 + _score(strong_down_pct, 1, 12) * 0.45)},
-        {"key": "mainline", "label": "主线", "value": mainline_score},
-    ]
-    emotion_score = round(sum(r["value"] for r in radar) / len(radar)) if radar else 50
-    if emotion_score >= 70:
-        emotion_label = "强势"
-    elif emotion_score >= 55:
-        emotion_label = "偏暖"
-    elif emotion_score >= 45:
-        emotion_label = "震荡"
-    elif emotion_score >= 30:
-        emotion_label = "偏冷"
-    else:
-        emotion_label = "冰点"
+    # 情绪评分 (维度/权重/区间/档位) 走可配置口径: 定义在 app.services.emotion_score,
+    # 用户可在看板「情绪雷达」卡片上改权重与区间。指标名即该模块的 term.key。
+    from app.services import preferences
+    from app.services.emotion_score import compute as compute_emotion
+
+    emotion = compute_emotion({
+        "avg_index_pct": avg_index_pct,
+        "up_pct": up_pct,
+        "avg_pct": avg_pct,
+        "median_pct": median_pct,
+        "strong_diff_pct": strong_diff_pct,
+        "avg_vol_ratio": avg_vol_ratio,
+        "high_vol_pct": high_vol_pct,
+        "limit_up": limit_up,
+        "seal_rate": seal_rate,
+        "max_boards": max_boards,
+        "tier2_count": tier2_count,
+        "down_pct": down_pct,
+        "strong_down_pct": strong_down_pct,
+        # 主线仅在有条目时才有意义: 无条目时该维度取中性 50 (与历史实现一致)
+        **({"mainline_avg": mainline_avg, "mainline_cover_pct": mainline_cover_pct} if mainline_items else {}),
+    }, preferences.get_emotion_score_config())
+
+    radar = emotion["radar"]
+    emotion_score = emotion["score"]
+    emotion_label = emotion["label"]
 
     return _json_safe({
         "as_of": str(as_of),

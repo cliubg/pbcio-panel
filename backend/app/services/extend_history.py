@@ -20,8 +20,13 @@ import logging
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
+from app.parquet import parquet_glob
 from app.services import kline_sync
 from app.services.pipeline_jobs import job_store
+from app.tickflow.adjustment_coverage import (
+    acknowledge_adjustment_rebuild,
+    pending_adjustment_rebuild,
+)
 from app.tickflow.capabilities import Cap, CapabilitySet
 from app.tickflow.repository import KlineRepository
 
@@ -37,54 +42,46 @@ def _invalidate(table: str | None = None) -> None:
     invalidate_data_cache(table)
 
 
-def _resolve_universe(capset: CapabilitySet) -> list[str]:
-    """解析标的池 — 与 daily_pipeline 独立的副本。"""
-    if capset.has(Cap.KLINE_DAILY_BATCH):
-        try:
-            from app.tickflow.pools import get_pool
-            all_a = get_pool("CN_Equity_A", refresh=True)
-            if all_a:
-                return sorted(all_a)
-        except Exception as e:
-            logger.warning("CN_Equity_A pool unavailable: %s", e)
+def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
+    """解析标的池 — 与 daily_pipeline 同口径: instruments 维表 + 自选 (单一来源)。
 
-    from app.tickflow.pools import DEMO_SYMBOLS, get_pool as _get_pool
-    from app.config import settings
+    不再拉 CN_Equity_A 池 (含 SW1 聚合兜底); 维表由盘后管道同步维护。
+    repo 传入时过滤自选里的指数 symbol (指数日K走独立存储)。
+    """
     from pathlib import Path
+
     import polars as pl
-    base: set[str] = set(DEMO_SYMBOLS)
-    base.update(_get_pool("watchlist"))
-    d = Path(settings.data_dir)
-    inst_path = d / "instruments" / "instruments.parquet"
+
+    from app.config import settings
+    from app.tickflow.pools import get_pool
+
+    base: set[str] = set(get_pool("watchlist"))
+    inst_path = Path(settings.data_dir) / "instruments" / "instruments.parquet"
     if inst_path.exists():
         try:
-            inst = pl.read_parquet(inst_path, columns=["symbol"])
+            inst = pl.read_parquet(inst_path, glob=False, columns=["symbol"])
             base.update(inst["symbol"].to_list())
-        except Exception as e:
-            logger.warning("instruments supplement failed: %s", e)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("instruments 维表读取失败, 标的池仅剩自选: %s", e)
+    if repo is not None:
+        base -= set(repo.get_index_symbol_set())
     return sorted(base)
 
 
 def _refresh_single_view(repo: KlineRepository, name: str) -> None:
     """刷新单个 DuckDB 视图。"""
-    d = repo.store.data_dir.as_posix()
+    d = repo.store.data_dir
     paths = {
-        "kline_daily": f"{d}/kline_daily/**/*.parquet",
-        "kline_enriched": f"{d}/kline_daily_enriched/**/*.parquet",
-        "kline_minute": f"{d}/kline_minute/**/*.parquet",
-        "adj_factor": f"{d}/adj_factor/**/*.parquet",
-        "instruments": f"{d}/instruments/**/*.parquet",
+        "kline_daily": parquet_glob(d / "kline_daily"),
+        "kline_enriched": parquet_glob(d / "kline_daily_enriched"),
+        "kline_minute": parquet_glob(d / "kline_minute"),
+        "adj_factor": parquet_glob(d / "adj_factor"),
+        "instruments": parquet_glob(d / "instruments"),
     }
     path = paths.get(name)
     if not path:
         return
-    try:
-        repo.db.execute(
-            f"CREATE OR REPLACE VIEW {name} AS "
-            f"SELECT * FROM read_parquet('{path}', union_by_name=true)"
-        )
-    except Exception as e:
-        logger.warning("refresh view %s failed: %s", name, e)
+    repo.refresh_view(name, path)
 
 
 def compute_offset(value: int, unit: str) -> timedelta:
@@ -131,7 +128,7 @@ def run_extend_history(
 
     # 2. 解析标的池
     emit("extend_history", 5, "解析标的池…")
-    universe = _resolve_universe(capset)
+    universe = _resolve_universe(capset, repo)
     if not universe:
         return {"error": "标的池为空"}
     emit("extend_history", 8, f"标的池: {len(universe)} 只")
@@ -167,8 +164,6 @@ def run_extend_history(
 
     from app.services import preferences as _prefs
     adj_provider = _prefs.get_adj_factor_provider()
-    if adj_provider == "same_as_daily":
-        adj_provider = _prefs.get_daily_data_provider()
     can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
     if can_sync_adj:
         emit("extend_history", 48, f"获取除权因子 [{adj_start_str} ~ {adj_end_str}]…")
@@ -196,6 +191,8 @@ def run_extend_history(
     logger.info("extend_history: full enriched rebuild start")
 
     from app.indicators.pipeline import run_pipeline
+    adjustment_path = repo.store.data_dir / "adj_factor" / "all.parquet"
+    pending_rebuild = pending_adjustment_rebuild(adjustment_path)
     written_enriched = run_pipeline()
 
     enriched_dir = repo.store.data_dir / "kline_daily_enriched"
@@ -211,6 +208,7 @@ def run_extend_history(
     _refresh_single_view(repo, "kline_enriched")
     _refresh_single_view(repo, "adj_factor")
     _invalidate(None)
+    acknowledge_adjustment_rebuild(adjustment_path, pending_rebuild)
 
     # 7. 统计结果
     daily_dir = repo.store.data_dir / "kline_daily"

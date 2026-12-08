@@ -1,12 +1,13 @@
-import { useRef, useMemo, useEffect } from 'react'
+import { useRef, useMemo, useEffect, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
-import { Loader2, CheckCircle2, XCircle } from 'lucide-react'
+import { Clock, Loader2, CheckCircle2, XCircle } from 'lucide-react'
 import { formatDuration, formatLogTime } from '@/lib/format'
 import { Pill } from './StatCard'
 import type { PipelineJob } from '@/lib/api'
 
 export const STAGE_LABELS: Record<string, string> = {
   init: '初始化',
+  integrity_check: '日K数据自检',
   resolve_universe: '解析标的池',
   sync_instruments: '同步个股维表',
   sync_daily: '同步日 K',
@@ -65,7 +66,13 @@ export function ActiveJobCard({ job }: { job: PipelineJob }) {
     succeeded: { icon: CheckCircle2, color: 'text-bear',     label: '完成',   spinning: false, border: 'border-bear/30',   bg: 'bg-bear/5' },
     failed:    { icon: XCircle,     color: 'text-danger',   label: '失败',   spinning: false, border: 'border-danger/40', bg: 'bg-danger/5' },
   } as const
-  const meta = statusMap[job.status]
+  const followup = job.result?.adj_followup
+  const awaiting = followup?.status === 'waiting'
+  const exhausted = followup?.status === 'retry_limit'
+  const meta = awaiting || exhausted
+    ? { icon: Clock, label: awaiting ? '等待下次复核' : '已达复核次数上限', color: 'text-warning',
+        spinning: false, border: 'border-warning/35', bg: 'bg-warning/5' }
+    : statusMap[job.status]
   const Icon = meta.icon
   const isDone = job.status === 'succeeded' || job.status === 'failed'
   const stageLabel = isDone ? meta.label : (STAGE_LABELS[job.stage] ?? job.stage)
@@ -86,7 +93,7 @@ export function ActiveJobCard({ job }: { job: PipelineJob }) {
         </div>
         {!isDone && (
           <div className="font-mono text-2xl font-bold tracking-tight">
-            {job.progress}<span className="text-base text-muted">%</span>
+            {job.progress}<span className="text-[16px] leading-6 text-muted">%</span>
           </div>
         )}
       </div>
@@ -115,19 +122,58 @@ export function ActiveJobCard({ job }: { job: PipelineJob }) {
         const skipped = new Set(job.result.skipped_stages ?? [])
         const cell = (stage: string | null, v: string) =>
           stage && skipped.has(stage) ? '跳过' : v
+        // 按结果里实际存在的字段渲染: 独立除权因子同步没有日K/分钟K字段, 不显示 "0 天"
+        const pills: { label: string; value: string; detail?: ReactNode }[] = []
+        if (job.result.universe_size != null) pills.push({ label: '标的池', value: String(job.result.universe_size) })
+        if (job.result.daily_days != null) pills.push({ label: '日 K', value: cell(null, `${job.result.daily_days} 天`) })
+        if (job.result.adj_factor_symbols != null) pills.push({ label: '除权因子变更', value: cell('sync_adj', `${job.result.adj_factor_symbols} 只`) })
+        const coverage = job.result.adj_coverage
+        if (coverage) pills.push({
+          label: '除权区间核验',
+          value: coverage.through ? `${coverage.confirmed_symbols}/${coverage.requested_symbols} 只` : '待核实',
+          detail: coverage.start && coverage.through && <>
+            <time className="whitespace-nowrap" dateTime={coverage.start}>{coverage.start}</time>
+            <span>至</span>
+            <time className="whitespace-nowrap" dateTime={coverage.through}>{coverage.through}</time>
+          </>,
+        })
+        if (followup) pills.push({
+          label: `盘后复核 · ${followup.target_date}`,
+          value: followup.status === 'complete' ? '已核实' : followup.remaining_symbols
+            ? `${followup.remaining_symbols} 只待核`
+            : `${followup.pending_indicator_symbols} 只待重算`,
+          detail: followup.next_retry_at && <time dateTime={followup.next_retry_at}>
+            下次约 {new Date(followup.next_retry_at).toLocaleString('zh-CN', {
+              month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai',
+            })}
+          </time>,
+        })
+        if (job.result.enriched_days != null) pills.push({ label: 'enriched', value: cell(null, `${job.result.enriched_days} 行`) })
+        if (job.result.remaining_gaps != null) pills.push({ label: '剩余缺口', value: `${job.result.remaining_gaps} 条` })
+        if (job.result.minute_added != null) {
+          pills.push({ label: '新增分钟', value: `${job.result.minute_added} 根` })
+        } else if (job.result.minute_rows != null) {
+          pills.push({ label: job.result.requested_gaps != null ? '新增分钟K' : '分钟K', value: cell('sync_minute', `${job.result.minute_rows} 行`) })
+        }
+        if (job.result.minute_updated != null) pills.push({ label: '更新分钟', value: `${job.result.minute_updated} 根` })
+        if (job.result.minute_received != null) pills.push({ label: '上游有效分钟', value: `${job.result.minute_received} 根` })
+        if (job.result.minute_missing != null) pills.push({ label: '预计仍缺', value: `${job.result.minute_missing} 根` })
+        if (pills.length === 0) return null
         return (
           <div className="mt-3 grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-            <Pill label="标的池" value={job.result.universe_size ?? '—'} />
-            <Pill label="日 K" value={cell(null, `${job.result.daily_days ?? 0} 天`)} />
-            <Pill label="除权因子" value={cell('sync_adj', `${job.result.adj_factor_symbols ?? 0} 只`)} />
-            <Pill label="enriched" value={cell(null, `${job.result.enriched_days ?? 0} 行`)} />
-            <Pill label="分钟K" value={cell('sync_minute', `${job.result.minute_rows ?? 0} 行`)} />
+            {pills.map(p => <Pill key={p.label} {...p} />)}
           </div>
         )
       })()}
       {job.status === 'failed' && job.error && (
         <div className="mt-3 rounded-btn border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
           {job.error}
+          {job.error.includes('超时自动取消') && (
+            <div className="mt-1 text-[10px] text-muted">
+              判定依据是「无进度」而非总时长, 任务只要仍在推进就不会被中断;
+              若网络环境较慢可在 设置 → 网络设置 中调大停滞阈值。
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -30,6 +30,8 @@ node_modules/
 # ===== Vite =====
 frontend/dist/
 frontend/.vite/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
 backend/static/
 backend/app/static/
 
@@ -60,11 +62,23 @@ backend/.env
 # ===== User-derived prompts =====
 backend/user_prompts/
 
-# ===== Browser automation =====
+# ===== Local verification artifacts =====
 .playwright-mcp/
+.playwright-cli/
+.impeccable/
+.v2c/
+/MagicMock/
+/backend/MagicMock/
+
+# ===== Tivelo Pro local installation material =====
+/tivelo-pro-dynamic/
+tivelo-pro-dynamic*.zip
+tivelo_pro_dynamic*.whl
+*.lic
 
 # ===== AI IDE =====
 .trae/
+.zcode/
 
 # ===== TypeScript build cache =====
 frontend/tsconfig*.tsbuildinfo
@@ -86,11 +100,15 @@ docs/zhihu/
 
 # ===== 用户自定义策略(私有,不开源) =====
 data/strategies/custom/
+backend/mlruns/
+backend/mlartifacts/
 
 # ===== 临时 / 调试产物 =====
 backend._recheck*.py
 backend/_verify*.py
 backend/_desktop_run.log
+reports/tickflow_pro_probe/
+.cursor/debug-*.log
 
 # ===== 打包产物 (本地构建的安装包,不入库) =====
 backend/TickFlowStockPanel-win-x64.zip
@@ -105,3 +123,7 @@ packaging/installed_run.log
 TickFlowStockPanel.app/
 TickFlowStockPanel-macos*.dmg
 TickFlowStockPanel-macos*.zip
+reports/cursor_tickflow_pro_rate_limit_p0.bundle
+
+# 协议变更工作文档 (含贡献者个人信息, 自述不入库 — CONTRIBUTING §8/§14.4)
+relicensing/

@@ -1,0 +1,112 @@
+"""Thin workbench routes for content-locked research DAGs."""
+
+from fastapi import APIRouter, HTTPException, Request
+from tivelo_contracts.errors import TiveloError
+
+from app.api import engine_job_records
+from app.api.engine_job_records import manager
+from app.services.engine_jobs.models import JobRequest
+from app.services.engine_jobs.price_variants import SavePriceVariant, save_price_variant
+from app.services.engine_jobs.schedule_models import ScheduleRequest
+from app.services.engine_jobs.snapshot_query import read_snapshot_summary
+from app.snapshot_refs import DataDigest
+
+execution_router = APIRouter(prefix=engine_job_records.PREFIX, tags=["engine-jobs"])
+
+
+def invoke(operation):
+    try:
+        return engine_job_records.invoke(operation)
+    except TiveloError as exc:
+        raise HTTPException(
+            409, detail={"code": str(exc.code), "message": "引擎制品校验失败"}
+        ) from exc
+
+
+@execution_router.get("/schema")
+def schema():
+    return JobRequest.model_json_schema()
+
+
+@execution_router.get("/inputs")
+def inputs(request: Request):
+    from app.services.engine_jobs.catalog import input_catalog
+
+    return invoke(lambda: input_catalog(manager(request).store))
+
+
+@execution_router.get("/price-views")
+def price_views(request: Request):
+    from tivelo_extensions.store import EnginePackageStore
+
+    from app.backtest.dynamic_daily import PRO_PROVIDER, supports_ordinary_replay
+
+    def choices():
+        views = EnginePackageStore(manager(request).store.data_dir).price_choices()
+        for choice in views:
+            if choice["provider_id"] == PRO_PROVIDER:
+                choice["ordinary_backtest"] = supports_ordinary_replay(choice.get("version"))
+        return views
+
+    return invoke(choices)
+
+
+@execution_router.post("/inputs/price-variants")
+def save_variant(request: Request, body: SavePriceVariant):
+    return invoke(lambda: save_price_variant(manager(request).store, body))
+
+
+@execution_router.get("/schedules/schema")
+def schedule_schema():
+    return ScheduleRequest.model_json_schema()
+
+
+@execution_router.get("/schedules/calendar-presets")
+def schedule_calendar_presets():
+    from app.services.engine_jobs.schedule_calendar import calendar_choices
+
+    return invoke(lambda: {"items": calendar_choices()})
+
+
+@execution_router.post("/schedules")
+def create_schedule(request: Request, body: ScheduleRequest):
+    return invoke(lambda: manager(request).create_schedule(body))
+
+
+@execution_router.get("/schedules/{schedule_id}/calendar")
+def schedule_calendar(request: Request, schedule_id: str):
+    return invoke(lambda: manager(request).schedule_store().calendar(schedule_id).model_dump(mode="json"))
+
+
+@execution_router.post("/preview")
+def preview(request: Request, body: JobRequest):
+    return invoke(lambda: manager(request).preview(body))
+
+
+@execution_router.post("")
+def submit(request: Request, body: JobRequest, expected_plan_id: DataDigest | None = None):
+    service = manager(request)
+    return invoke(lambda: service.submit(body, expected_plan_id=expected_plan_id))
+
+
+@execution_router.post("/{job_id}/cancel")
+def cancel(request: Request, job_id: str):
+    return invoke(lambda: engine_job_records.job_executor(request, job_id).cancel(job_id))
+
+
+@execution_router.post("/{job_id}/retry")
+def retry(request: Request, job_id: str):
+    return invoke(lambda: engine_job_records.job_executor(request, job_id).retry(job_id))
+
+
+@execution_router.get("/{job_id}/snapshots/{node_id}")
+def snapshot(request: Request, job_id: str, node_id: str):
+    return invoke(lambda: read_snapshot_summary(
+        engine_job_records.archive_store(request), job_id, node_id,
+        engine_available=getattr(request.app.state, "engine_job_manager", None) is not None,
+    ))
+
+
+router = APIRouter()
+router.include_router(execution_router)
+router.include_router(engine_job_records.router)

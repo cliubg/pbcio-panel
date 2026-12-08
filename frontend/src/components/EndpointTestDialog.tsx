@@ -5,6 +5,7 @@ import { Wifi, Play, Loader2, X, Check, Crown } from 'lucide-react'
 import { api, type EndpointItem } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { EXPERT_RANK, tierRank } from '@/lib/capability-labels'
+import { useDialogBackdrop } from '@/lib/useDialogBackdrop'
 
 interface EpResult {
   ok: boolean
@@ -18,6 +19,7 @@ interface EpResult {
 
 export function EndpointTestDialog({ hasKey, tierLabel, currentEndpoint, onClose }: { hasKey: boolean; tierLabel: string; currentEndpoint: string; onClose: () => void }) {
   const qc = useQueryClient()
+  const backdrop = useDialogBackdrop(onClose)
   const [results, setResults] = useState<Record<string, EpResult | null>>({})
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [switching, setSwitching] = useState<string | null>(null)
@@ -78,7 +80,7 @@ export function EndpointTestDialog({ hasKey, tierLabel, currentEndpoint, onClose
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-          onClick={onClose}
+          {...backdrop}
         />
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 12 }}
@@ -165,7 +167,6 @@ function EpRow({ ep, result, testing, isCurrent, isFree, canUsePremium, switchin
   onApply: (url: string) => void
 }) {
   const isError = result && !result.ok
-  const canApply = result?.ok && !testing && !isCurrent
   const isPremium = ep.premium === true
   const median = result?.median_ms
 
@@ -238,7 +239,8 @@ function EpRow({ ep, result, testing, isCurrent, isFree, canUsePremium, switchin
         </div>
       </div>
 
-      {/* 应用按钮区域 —— Free 模式不可用任何付费端点；专线端点需 Expert+ */}
+      {/* 应用按钮区域 —— 打开即可应用(测速只是参考,不作为可用性门槛);
+          Free 模式不可用任何付费端点;专线端点需 Expert+ */}
       {isFree ? null : (isPremium && !canUsePremium) ? (
         // 专线端点:需 Expert 及以上套餐权限,当前套餐不足,不可应用
         <span
@@ -248,16 +250,17 @@ function EpRow({ ep, result, testing, isCurrent, isFree, canUsePremium, switchin
           <Crown className="h-3 w-3" />
           Expert+
         </span>
-      ) : canApply ? (
+      ) : isCurrent ? null : (
         <button
           onClick={() => onApply(ep.url)}
           disabled={switching !== null}
+          title="切换到此端点"
           className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-btn text-[11px] font-medium bg-accent/15 text-accent hover:bg-accent/25 disabled:opacity-50 transition-colors mt-0.5"
         >
           {switching === ep.url ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
           应用
         </button>
-      ) : null}
+      )}
     </div>
   )
 }

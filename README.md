@@ -1,249 +1,71 @@
+# PBCIO 私人银行投研工作台
 
-<div align="center">
+PBCIO 把市场研究、资产比较、策略检验和数据更新放在同一套本地工作台。它基于 TSP v0.4.3，保留现有 A 股、回测和监控功能，再将股票、债券、外汇、商品和境内公募基金纳入统一的入口。Mac 窗口与浏览器可使用同一后台、数据目录、自选和策略台账。
 
-# 📈 A股智能量化工作台
+**首个正式版本 0.1.0。** 范围不含美股个股与六套策略；v1.0.0 为后续完整目标。`custom/quant-workbench` 提供开发候选和对应文档。[安装与首次运行](docs/guide/quick-start.md) · [使用指南](docs/guide/navigation.md) · [版本与发布状态](docs/guide/releases.md)
 
-[![声明:个人开源](https://img.shields.io/badge/⚠️_声明-个人开源_非_TickFlow_官方项目-green?style=for-the-badge&labelColor=red)](https://github.com/shy3130/tickflow-stock-panel)
+## 你可以在这里做什么
 
+| 工作领域 | 用途 |
+| :--- | :--- |
+| 总览 | 查看市场环境、异动，以及研究与更新任务的最新状态 |
+| 资产研究 | 研究 A 股和美股个股、三地指数、股指期货贴水、债券曲线与信用利差、外汇、商品及公募基金 |
+| 策略研究 | 保留因子、回测、监控与模拟功能，接入本机策略的信号、回放、模型版本和运行记录 |
+| 数据管理 | 从原 TSP 数据源面板配置、测试、选择和同步来源，维护增量任务与回执 |
 
+研究页面展示适用的来源、日期、单位和价格口径。AI 助手可基于当前对象和同一数据快照回答问题，适用动作沿用工作台确认设置。覆盖范围和验收状态见[功能与验收范围](docs/guide/scope.md)。
 
-**自托管、零运维的 A 股「选股 + 监控 + 回测」量化工作台**
+从「设置 → 数据源」可以在证监会基金电子披露卡片里测试连接、同步指定估值日或基金份额，并管理定时更新。任务回执列出披露数量、入库数量和待核记录。见[公募净值同步](docs/guide/funds.md#从电子披露同步净值)。
 
-**面向个人散户与量化爱好者而生**
+## 快速开始
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Python](https://img.shields.io/badge/Python-≥3.11-blue.svg)](https://www.python.org/)
-[![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://react.dev/)
-[![Data: TickFlow](https://img.shields.io/badge/Data-TickFlow-00b386.svg)](https://tickflow.org/auth/register?ref=V3KDKGXPEA)
-[![Deploy: Docker](https://img.shields.io/badge/Deploy-Docker-2496ed.svg)](./Dockerfile)
-[![GitHub stars](https://img.shields.io/github/stars/shy3130/tickflow-stock-panel?style=social)](https://github.com/shy3130/tickflow-stock-panel/stargazers)
-
-</div>
-
-<div align="center">
-  
-
-
-**[快速开始](#-快速开始)** · **[核心功能](#-核心功能)** · **[配置](#️-配置)** · **[完整文档](#-完整文档)**
-
-</div>
-
-
----
-
-
-
-**本项目个人开源，基于 [TickFlow](https://tickflow.org/auth/register?ref=V3KDKGXPEA) 数据源，非 [TickFlow](https://tickflow.org/auth/register?ref=V3KDKGXPEA) 官方项目。仅供学习研究使用，与 TickFlow 官方无任何隶属或合作关系。** 
-
-
-**明确不做**:不对标同花顺 / 通达信,不内置「AI 荐股 / 涨停预测」。
-
-> ⚠️ 考虑到 tickflow 数据源没有人气/资金流向等个性化数据,我将开放自有的第三方数据以供大佬们研究使用,包括但不限于当前内置的 ths 概念/ths 行业(后续更新在这里)。
-
-> 有更多想法,或提交建议/意见的道友可以邮件到 415333856@qq.com,Q 群 109338242。
-
-觉得有用可以点个 Star,蟹蟹 🌹
-
----
-
-## ✨ 核心功能
-
-| 模块             | 一句话                                                                 | 详见                              |
-| :--------------- | :--------------------------------------------------------------------- | :-------------------------------- |
-| 🔍 **选股引擎**   | 18 个内置策略 + 自定义信号 + AI 生成 + 代码迁移,Polars 毫秒级扫全 A 股 | [strategy.md](./docs/strategy.md) |
-| 📊 **指标流水线** | MA/EMA/MACD/RSI/KDJ/布林/量比等,一次扫表落盘 enriched Parquet          | [features.md](./docs/features.md) |
-| 🧪 **回测引擎**   | 三种模式(个股/策略组合/自由信号),T+1/手续费/滑点/止损,SSE 流式进度     | [features.md](./docs/features.md) |
-| 📡 **监控中心**   | 四类监控(策略/个股信号/价格/异动),多条件 AND/OR + 飞书推送             | [features.md](./docs/features.md) |
-| 📈 **个股分析**   | 9 类关键价位 + AI 四维分析(技术/基本面/财务/消息面)                    | [features.md](./docs/features.md) |
-| 🏆 **连板梯队**   | 连板层级统计 + 概念涨幅轮动 + 盘后 AI 复盘 + 炸板/翘板预警             | [features.md](./docs/features.md) |
-| 🧰 **数据扩展**   | TickFlow 多源 + 第三方接入(接口/推送/CSV/JSON)同台分析                   | [features.md](./docs/features.md) |
-
-
-
-
-
-<details>
-<summary><b>📦 主要页面与功能</b></summary>
-
-**📊 行情总览**
-- **看板** Dashboard — 市场情绪评分 + 涨跌/成交额榜单 + 概念领涨领跌 + 大盘异动事件流,一日全貌
-- **自选** Watchlist — 自选股池,表格/卡片双视图,换手/量比/RSI 等实时指标
-- **指数** Indices — 沪深指数浏览与同步
-
-**🔍 选股与回测**
-- **策略** Screener — Polars 毫秒级扫描全 A 股,18 个内置策略卡片 + 自定义条件
-- **回测** Backtest — 两种模式:
-  - **因子回测** — IC/IR、分层收益、多空组合,先筛掉无效指标
-  - **策略回测** — 净值曲线、回撤、夏普、胜率,支持 T+1/手续费/滑点/止损,SSE 流式进度
-
-**📈 个股与板块分析**
-- **个股分析** Stock Analysis (Beta) — 日K + 9 类关键价位 + AI 四维分析(技术/基本面/财务/消息面)
-- **财务分析** Financials — 利润表/资负表/现金流/关键指标 + AI 解读
-- **概念分析** Concept Analysis — ths 概念涨幅轮动矩阵 + 领涨/领跌主线 + 个股穿透
-- **行业分析** Industry Analysis — 行业分层涨幅轮动 + 领涨/领跌主线 + 成分股
-- **连板梯队** Limit Up Ladder — 连板层级统计 + 概念/行业分布 + 封单监控(可切换连跌梯队)
-
-**🔔 监控与复盘**
-- **监控中心** Monitor — 策略/个股信号/价格/异动四类规则,盘中实时弹窗 + 触发记录持久化
-- **复盘** Review (Beta) — 盘后 AI 自动生成市场复盘,可定时执行、推送飞书、下载 Markdown
-
-**🗄️ 数据与扩展**
-- **数据** Data — 本地数据画像与同步状态(维表/日K/除权/Enriched/指数/ETF/分钟K/财务),盘后管道与历史扩展
-- **扩展分析** (动态菜单) — 把任意第三方/扩展数据字段配成一级菜单,与内置数据同台分析
-- **设置** Settings — TickFlow Key 与订阅档位、AI 接口、实时监控、扩展页面、信号库、菜单与系统设置
-
-</details>
-
-
----
-
-## 📸 界面预览
-
-<table>
-  <tr>
-    <td width="50%" align="center"><b>看板 Dashboard</b></td>
-    <td width="50%" align="center"><b>策略 Screener</b></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="./screenshots/dashboard.png" alt="看板页面"></td>
-    <td width="50%"><img src="./screenshots/screener.png" alt="策略页"></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><b>回测 Backtest</b></td>
-    <td width="50%" align="center"><b>监控中心 Monitor</b></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="./screenshots/backtest.png" alt="回测页"></td>
-    <td width="50%"><img src="./screenshots/monitor.png" alt="监控中心"></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><b>连板梯队 Limit Ladder</b></td>
-    <td width="50%" align="center"><b>概念分析 Concept</b></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="./screenshots/limit-ladder.png" alt="连板梯队页"></td>
-    <td width="50%"><img src="./screenshots/concept-analysis.png" alt="概念分析"></td>
-  </tr>
-</table>
-
-<div align="center">
-
-### 📸 [查看更多界面截图 »](./screenshots/README.md)
-
-</div>
-
-
----
-
-
-
-
-## 🚀 快速开始
-
-> 前置依赖:Python ≥ 3.11 · Node ≥ 20 · [`uv`](https://docs.astral.sh/uv/) · `pnpm`(`npm i -g pnpm`)
-
-### 方式 A:Dev 模式(二次开发推荐)
+当前请使用源码方式验证。需要 Python 3.11 或以上、Node.js 20 或以上、uv 和 pnpm 9。
 
 ```bash
-cp .env.example .env       # 按需填 TICKFLOW_API_KEY(留空 = None 模式)
-./dev.sh                   # Windows: .\dev.ps1
+git clone --branch custom/quant-workbench https://github.com/cliubg/pbcio-panel.git
+cd pbcio-panel/frontend
+pnpm install --frozen-lockfile
+pnpm build
+cd ../backend
+uv sync --frozen --no-default-groups
+DATA_DIR="$HOME/pbcio-data" uv run --no-sync python -m uvicorn app.main:app --host 127.0.0.1 --port 3018
 ```
 
-自动检查 / 下载依赖、释放端口、同时起前后端。后端 → <http://localhost:3018> · 前端 → <http://localhost:3011>。
+Git 克隆遇到网络错误时，可[下载开发分支源码 ZIP](https://codeload.github.com/cliubg/pbcio-panel/zip/refs/heads/custom/quant-workbench)。解压后进入 `frontend`，继续构建和启动步骤。
 
-### 方式 B:Docker(部署最省心)
+打开 [本机工作台](http://127.0.0.1:3018)，从「设置 → 数据源」打开来源卡片，保存配置并测试连接。同步一段历史后，在对应研究页查看结果。适用于 Windows 的命令、端口占用和现有数据说明见[安装与首次运行](docs/guide/quick-start.md)。银行工作使用请先核对[许可与数据权益](docs/guide/licenses.md)。
+
+在 macOS 上可按[构建工作台候选](docs/guide/development.md#构建和验证)生成安装镜像和构建检验记录。
+
+## 文档
+
+| 任务 | 入口 |
+| :--- | :--- |
+| 找到以前的页面，开始一次研究 | [导航与常用流程](docs/guide/navigation.md) · [功能范围](docs/guide/scope.md) |
+| 研究市场和标的 | [股票与财报](docs/guide/stocks.md) · [指数和基差](docs/guide/indices.md) · [债券、汇率与商品](docs/guide/multi-asset.md) · [公募基金](docs/guide/funds.md) |
+| 回放、跟踪和使用 AI | [策略研究](docs/guide/strategies.md) · [AI 助手](docs/guide/ai.md) |
+| 管理数据和日常更新 | [配置数据源](docs/guide/data-sources.md) · [同步与自动更新](docs/guide/updates.md) · [运行配置](docs/guide/configuration.md) |
+| 安装、维护与排查 | [升级、备份与恢复](docs/guide/maintenance.md) · [常见问题](docs/guide/faq.md) · [版本与下载](docs/guide/releases.md) |
+| 开发与扩展 | [架构与开发](docs/guide/development.md) · [现行技术契约](docs/README.md) · [贡献指南](CONTRIBUTING.md) |
+
+## 独立说明网站
+
+说明网站由 `docs/guide/` 的同一套文档生成，提供目录和中文搜索。在仓库根目录运行以下命令可本机预览。
 
 ```bash
-cp .env.example .env
-docker compose up --build
-# 打开 http://localhost:3018
+cd docs
+pnpm install --frozen-lockfile
+pnpm build
+pnpm check
+pnpm preview
 ```
 
-镜像已内置 **stock-sdk** 数据源插件(Node 运行时 + 依赖),开箱即用。
+打开终端显示的本机地址，路径为 `/pbcio-panel/`。默认预览入口为 [http://127.0.0.1:4173/pbcio-panel/](http://127.0.0.1:4173/pbcio-panel/)。公开说明站随正式版发布，进度见[版本与发布状态](docs/guide/releases.md)。
 
-> 📖 Docker 进阶、GitHub Actions 自构建、老 CPU 兼容、访问密码设置等见 [docs/deployment.md](./docs/deployment.md)。
+<a id="license"></a>
 
-### 跑起来后的第一次使用
+## 上游、许可与数据权益
 
-1. **设置 → 凭据与能力** → 点 **重新检测**,确认档位标签
-2. **设置** → **立即跑盘后管道**:拉日 K + 计算 enriched 表(None / Free 走 free-api,当日数据盘后 1-2 小时可用)
-3. **自选**页加标的 → **选股**页点策略卡片扫描 / 配自定义信号
-4. **回测**页选策略 + 区间 → 看净值 / 夏普 / 交易明细(SSE 实时进度)
-5. **监控中心**配规则,盘中实时弹窗 + 持久化记录
+PBCIO 基于 [Tick Stock Panel](https://github.com/shy3130/tick-stock-panel)，保留上游作者署名、版权和许可。根目录 [LICENSE](LICENSE) 以及各组件的 `LICENSE`、`LICENSE-MIT`、`NOTICE` 适用于各自对应范围。Tivelo 含非商业许可组件，候选版的银行工作用途仍待核验。见[许可与数据权益](docs/guide/licenses.md)。
 
----
-
-## ⚙️ 配置
-
-所有配置从根目录 `.env` 读取(复制 `.env.example` 开始),也可在面板 **设置** 页修改。最常用的三项:
-
-```ini
-TICKFLOW_API_KEY=              # 留空 = None 模式(历史日K免费);填 Key 解锁更多
-AI_API_KEY=                    # 留空 = 关闭 AI;填 Key 启用策略生成
-PORT=3018                      # 服务端口
-```
-
-> 📖 完整配置项(数据源档位、AI、服务、密码、老 CPU 兼容)见 [docs/configuration.md](./docs/configuration.md)。
-
----
-
-## 🏗️ 技术栈
-
-| 层           | 选型                                                                                              |
-| :----------- | :------------------------------------------------------------------------------------------------ |
-| **后端**     | FastAPI · Pydantic v2 · APScheduler · sse-starlette                                               |
-| **数据**     | Polars(计算)· DuckDB(查询)· Parquet(存储)                                                         |
-| **回测**     | vectorbt(全项目唯一 pandas 边界)                                                                  |
-| **数据源**   | [TickFlow](https://tickflow.org/auth/register?ref=V3KDKGXPEA) 官方 SDK · 其他数据源后续迭代实装   |
-| **AI**(可选) | OpenAI 兼容接口(DeepSeek / 通义 / Ollama 等)                                                      |
-| **前端**     | React 18 · Vite · TypeScript · Tailwind · Tanstack Query · Lightweight Charts · ECharts · dnd-kit |
-| **部署**     | Docker 两阶段构建,前端 dist 拷进后端镜像,**单容器**                                               |
-
----
-
-## 🗺️ 路线图
-
-| Phase  | 内容                                                               | 状态 |
-| :----- | :----------------------------------------------------------------- | :--- |
-| 0-1    | 仓库骨架 · FastAPI 壳 · 能力探测 · K 线同步与分析页                | ✅    |
-| 2-3    | Polars enriched 流水线 · Screener · vectorbt 回测(T+1/手续费/止损) | ✅    |
-| 4-5    | 监控引擎 · 四类监控规则 · 实时 SSE 推送 · 持久化记录               | ✅    |
-| 6      | 个股分析(专用日 K + 9 类关键价位 + AI 四维分析)                    | ✅    |
-| **v2** | Webhook 推送(QMT/掘金下单)· 板块异动 · 早晚报 · 更多扩展           | 🚧    |
-
----
-
-## 📚 完整文档
-
-| 文档                                                                                               | 内容                                                                 |
-| :------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
-| [docs/deployment.md](./docs/deployment.md)                                                         | 部署方式(Dev / Docker / GH Actions)、老 CPU 兼容、更新代码、访问密码 |
-| [docs/configuration.md](./docs/configuration.md)                                                   | 所有 `.env` 配置项详解(数据源、AI、服务、密码、数据目录)             |
-| [docs/features.md](./docs/features.md)                                                             | 各功能模块详细说明(选股/指标/回测/监控/个股分析/数据扩展)            |
-| [docs/custom-data-source.md](./docs/custom-data-source.md)                                         | 自定义数据源接入、YAML 配置与 mock 联调示例                         |
-| [docs/strategy.md](./docs/strategy.md)                                                             | 策略体系(18 内置策略 + 三种扩展方式 + 文件结构)                      |
-| [backend/app/strategy/prompts/strategy-guide.md](./backend/app/strategy/prompts/strategy-guide.md) | 策略开发完整规范(AI 生成与手写)                                      |
-
-fork同时请点个star哦,欢迎 Issue 和 PR。
-
----
-
-## 💬 交流群
-
-欢迎加入交流群,讨论使用问题、功能建议或量化策略。
-
-<img src="./community-qr-code.jpg" alt="交流群二维码" width="240" />
-
----
-
-## ⚠️ 免责声明
-
-本项目仅供**学习与量化研究**,**不构成任何投资建议**。回测结果不代表未来收益。A 股有风险,入市需谨慎。数据准确性以数据源 TickFlow 官方为准。
-
-## 📄 License
-
-[MIT](./LICENSE) © tickflow-stock-panel contributors · 本项目依赖 [TickFlow](https://tickflow.org/auth/register?ref=V3KDKGXPEA) 提供数据服务,使用前请遵守其服务条款。
-
-## 社区
-
-本开源项目已链接并认可 [LINUX DO 社区](https://linux.do)。
+公开仓库提供通用源码、测试和文档。密钥、私有策略、训练模型、真实持仓及研究记录保存在使用者的运行环境。数据源的调用、留存与使用遵循各提供方的授权范围。

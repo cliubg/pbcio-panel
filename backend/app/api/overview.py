@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 import time
+from concurrent.futures import Future
 from datetime import date
 from typing import Any
 
@@ -11,6 +13,7 @@ import polars as pl
 from fastapi import APIRouter, Request
 
 from app.services.ext_data import ExtConfig, ExtConfigStore
+from app.services.index_const import CORE_INDEX_NAMES, CORE_INDEX_SYMBOLS
 from app.services.screener import ScreenerService
 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
@@ -19,6 +22,11 @@ _CACHE_TTL = 5.0
 _cache: dict[str, Any] | None = None
 _cache_key: str | None = None
 _cache_ts: float = 0.0
+# 缓存跨线程读写锁: market_overview 在 FastAPI 线程池读, invalidate 在数据刷新线程清,
+# 无锁会读到撕裂/过期状态。用模块级 Lock 守护 check-then-set 与 clear。
+_cache_lock = threading.Lock()
+_cache_generation = 0
+_inflight: dict[tuple[int, str], Future] = {}
 
 
 def invalidate_overview_cache() -> None:
@@ -26,19 +34,13 @@ def invalidate_overview_cache() -> None:
 
     清除数据后调用, 避免看板在 TTL 窗口内继续返回旧的聚合结果。
     """
-    global _cache, _cache_key, _cache_ts
-    _cache = None
-    _cache_key = None
-    _cache_ts = 0.0
+    global _cache, _cache_key, _cache_ts, _cache_generation
+    with _cache_lock:
+        _cache = None
+        _cache_key = None
+        _cache_ts = 0.0
+        _cache_generation += 1
 
-
-CORE_INDEX_NAMES = {
-    "000001.SH": "上证指数",
-    "399001.SZ": "深证成指",
-    "399006.SZ": "创业板指",
-    "000680.SH": "科创综指",
-}
-CORE_INDEX_SYMBOLS = tuple(CORE_INDEX_NAMES.keys())
 
 _DIMENSION_SEP = re.compile(r"[、,，;；|/\s]+")
 
@@ -67,10 +69,10 @@ def _read_ext_rows(data_dir, config: ExtConfig, dimension_field: str) -> list[di
     if not files:
         return []
     try:
-        df = pl.read_parquet(files, hive_partitioning=True)
+        df = pl.read_parquet(files, glob=False, hive_partitioning=True)
     except TypeError:
         try:
-            df = pl.read_parquet(files)
+            df = pl.read_parquet(files, glob=False)
         except Exception:  # noqa: BLE001
             return []
     except Exception:  # noqa: BLE001
@@ -205,7 +207,7 @@ def _json_safe(value: Any) -> Any:
 def _board(symbol: str) -> str:
     if symbol.endswith(".BJ"):
         return "北交所"
-    if symbol.startswith(("300", "301")):
+    if symbol.startswith(("300", "301", "302")):
         return "创业板"
     if symbol.startswith(("688", "689")):
         return "科创板"
@@ -218,6 +220,10 @@ def _board(symbol: str) -> str:
 
 def _score(value: float, low: float, high: float) -> int:
     if high <= low:
+        return 50
+    if not math.isfinite(value):
+        # 非有限输入不可映射: 取中性 50, 不得让 round(inf)/round(nan) 抛异常打断 API 计算
+        # (与 app/services/regime_builder.py 的同名实现保持一致)
         return 50
     return max(0, min(100, round((value - low) / (high - low) * 100)))
 
@@ -361,12 +367,35 @@ def _build_overview(request: Request, as_of: date | None = None) -> dict:
 def market_overview(request: Request, as_of: date | None = None):
     """总览页单次请求聚合数据，避免前端拉全市场明细后再计算。"""
     global _cache, _cache_key, _cache_ts
-    now = time.time()
+    now = time.monotonic()
     cache_key = as_of.isoformat() if as_of else "latest"
-    if _cache is not None and _cache_key == cache_key and (now - _cache_ts) < _CACHE_TTL:
-        return _cache
-    data = _build_overview(request, as_of)
-    _cache = data
-    _cache_key = cache_key
-    _cache_ts = now
+    # 读缓存持锁, 避免与 invalidate 的 clear 竞态读到撕裂状态
+    with _cache_lock:
+        if _cache is not None and _cache_key == cache_key and (now - _cache_ts) < _CACHE_TTL:
+            return _cache
+        generation = _cache_generation
+        flight_key = (generation, cache_key)
+        flight = _inflight.get(flight_key)
+        leader = flight is None
+        if leader:
+            flight = Future()
+            _inflight[flight_key] = flight
+    if not leader:
+        return flight.result()
+    # Both computation and follower waits stay outside the cache lock.
+    try:
+        data = _build_overview(request, as_of)
+    except BaseException as exc:
+        with _cache_lock:
+            _inflight.pop(flight_key, None)
+        flight.set_exception(exc)
+        raise
+    with _cache_lock:
+        # A refresh may have invalidated this build while it was running.
+        if generation == _cache_generation:
+            _cache = data
+            _cache_key = cache_key
+            _cache_ts = now
+        _inflight.pop(flight_key, None)
+    flight.set_result(data)
     return data

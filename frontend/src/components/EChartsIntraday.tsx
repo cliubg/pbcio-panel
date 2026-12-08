@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import * as echarts from 'echarts'
-import type { ECharts, EChartsOption } from 'echarts'
-import type { MinuteKlineRow } from '@/lib/api'
+import * as echarts from '@/lib/echartsRuntime'
+import type { ECharts, EChartsOption } from '@/lib/echartsRuntime'
+import type { MinuteKlineRow, PriceLimitInfo } from '@/lib/api'
+import { computeIntradayAverage, formatMinuteTime, FULL_DAY_TIMES, summarizeMinutes, getLimitPrices, type DailySummary } from '@/lib/intraday-chart'
 import { useChartTheme, type ChartTheme } from '@/lib/theme'
+import { pricePrecision } from '@/lib/format'
+import { intradayScale } from '@/lib/intraday-scale'
 
 type YMode = 'adaptive' | 'limit'
 
@@ -16,37 +19,23 @@ const THEME = {
 }
 
 interface Props {
+  assetType?: 'stock' | 'etf' | 'index'
   data: MinuteKlineRow[]
   height?: number
   prevClose?: number
   date?: string
-  symbol?: string
+  dailySummary?: DailySummary
+  priceLimit?: PriceLimitInfo
   onPriceHover?: (price: number | null) => void
+  onPriceDoubleClick?: (price: number, currentPrice: number) => void
+  currentPrice?: number
+  priceLines?: { value: number; label?: string; color?: string }[]
   showLimitLines?: boolean
   showAvgLine?: boolean
 }
 
-function fmtTime(dt: string): string {
-  const match = dt.match(/(\d{2}):(\d{2})/)
-  if (!match) return dt.slice(11, 16)
-  const h = (parseInt(match[1]) + 8) % 24
-  return `${String(h).padStart(2, '0')}:${match[2]}`
-}
-
-function computeAvgPrice(data: MinuteKlineRow[]): number[] {
-  // 分时均线 = 累计成交额 / 累计成交量(手→股)
-  const result: number[] = []
-  let sumAmt = 0
-  let sumVol = 0
-  for (const d of data) {
-    sumAmt += d.amount
-    sumVol += d.volume * 100
-    result.push(sumVol > 0 ? sumAmt / sumVol : d.close)
-  }
-  return result
-}
-
-function fmtAmt(v: number): string {
+function fmtAmt(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—'
   if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)}亿`
   if (v >= 10_000) return `${(v / 10_000).toFixed(0)}万`
   return v.toFixed(0)
@@ -56,57 +45,9 @@ function isValidPrice(v: number | null | undefined): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0
 }
 
-/** 生成全天分时时间刻度 9:30 ~ 11:30, 13:00 ~ 15:00, 每分钟一个点 (共242个) */
-function generateFullDayTimes(): string[] {
-  const times: string[] = []
-  // 上午 9:30 ~ 11:30 (121 分钟)
-  for (let h = 9; h <= 11; h++) {
-    const startM = h === 9 ? 30 : 0
-    const endM = h === 11 ? 30 : 59
-    for (let m = startM; m <= endM; m++) {
-      times.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`)
-    }
-  }
-  // 下午 13:00 ~ 15:00 (121 分钟)
-  for (let h = 13; h <= 15; h++) {
-    const endM = h === 15 ? 0 : 59
-    for (let m = 0; m <= endM; m++) {
-      times.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`)
-    }
-  }
-  return times
-}
-
-const FULL_DAY_TIMES = generateFullDayTimes()
-
-/** 根据 symbol 判断涨跌停幅度 (创业板/科创板 ±20%, 北交所 ±30%, 其余 ±10%) */
-function getLimitPct(symbol?: string): number {
-  if (!symbol) return 0.10
-  if (symbol.endsWith('.BJ')) return 0.30                                  // 北交所
-  if (symbol.startsWith('300') || symbol.startsWith('301')) return 0.20  // 创业板
-  if (symbol.startsWith('688') || symbol.startsWith('689')) return 0.20  // 科创板
-  return 0.10
-}
-
-/** 计算实际涨跌停价 (四舍五入到2位小数) 和实际涨跌停幅度 */
-function getLimitPrices(prevClose: number, symbol?: string): {
-  limitUp: number      // 涨停价 (四舍五入)
-  limitDown: number    // 跌停价 (四舍五入)
-  upPct: number        // 实际涨停幅度 (如 9.97)
-  downPct: number      // 实际跌停幅度 (如 -9.97)
-} {
-  const pct = getLimitPct(symbol)
-  const rawUp = prevClose * (1 + pct)
-  const rawDown = prevClose * (1 - pct)
-  // A股涨跌停价四舍五入到分 (2位小数)
-  const limitUp = Math.round(rawUp * 100) / 100
-  const limitDown = Math.round(rawDown * 100) / 100
-  const upPct = (limitUp - prevClose) / prevClose * 100
-  const downPct = (limitDown - prevClose) / prevClose * 100
-  return { limitUp, limitDown, upPct, downPct }
-}
-
-function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgPrices: number[], lineColor: string, areaColor: string, yMode: YMode, ct: ChartTheme, symbol?: string, showLimitLines = true, showAvgLine = true): EChartsOption {
+function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgPrices: (number | null)[], lineColor: string, areaColor: string, yMode: YMode, ct: ChartTheme, priceLimit?: PriceLimitInfo, showLimitLines = true, showAvgLine = true, priceLines: Props['priceLines'] = [], assetType?: Props['assetType']): EChartsOption {
+  const digits = pricePrecision(assetType)
+  const limitLinesActive = assetType !== 'index' && showLimitLines && !priceLimit?.no_limit
   // 将数据映射到全天时间轴上的正确位置
   const timeIndexMap = new Map(FULL_DAY_TIMES.map((t, i) => [t, i]))
   const closes = new Array(FULL_DAY_TIMES.length).fill(null) as (number | null)[]
@@ -116,8 +57,11 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
   const volumes = new Array(FULL_DAY_TIMES.length).fill(null) as (any | null)[]
 
   const volNeutral = 'rgba(161,161,170,0.5)'
+  // 量柱着色基准: 前一分钟 close; 第一根用昨收。
+  // 不用 row.open — 部分分钟源历史日无真实 open(为 null), close-vs-open 会全偏。
+  let prevRef: number | null = prevClose ?? null
   for (let i = 0; i < data.length; i++) {
-    const timeKey = fmtTime(data[i].datetime)
+    const timeKey = formatMinuteTime(data[i].datetime)
     const idx = timeIndexMap.get(timeKey)
     if (idx !== undefined) {
       closes[idx] = data[i].close
@@ -127,9 +71,16 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
       volumes[idx] = {
         value: data[i].volume,
         itemStyle: {
-          color: data[i].close > data[i].open ? THEME.volUp : data[i].close < data[i].open ? THEME.volDown : volNeutral,
+          color: prevRef == null
+            ? volNeutral
+            : data[i].close > prevRef
+              ? THEME.volUp
+              : data[i].close < prevRef
+                ? THEME.volDown
+                : volNeutral,
         },
       }
+      prevRef = data[i].close
     }
   }
 
@@ -153,60 +104,41 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
       symbol: 'none',
     })
   }
+  for (const line of priceLines) {
+    if (!Number.isFinite(line.value) || line.value <= 0) continue
+    markLineData.push({
+      yAxis: line.value,
+      lineStyle: { color: line.color ?? ct.text, type: 'dashed', width: 1, opacity: 0.92 },
+      label: {
+        show: !!line.label,
+        formatter: line.label ?? '',
+        position: 'insideEndTop',
+        color: line.color ?? ct.text,
+        backgroundColor: ct.tooltipBg,
+        borderRadius: 4,
+        padding: [2, 6],
+        fontSize: 10,
+        fontFamily: 'JetBrains Mono, monospace',
+      },
+      symbol: 'none',
+    })
+  }
 
-  let yMin: number | undefined
-  let yMax: number | undefined
-  let maxDiff = 0
-  if (isValidPrice(prevClose) && data.length > 0) {
-    const priceArrays = showAvgLine ? [closes, highs, lows, avgData] : [closes, highs, lows]
-    for (const arr of priceArrays) {
-      for (const v of arr) {
-        if (!isValidPrice(v)) continue
-        const diff = Math.abs(v - prevClose)
-        if (diff > maxDiff) maxDiff = diff
-      }
-    }
-
-    if (showLimitLines && yMode === 'limit') {
-      const { limitUp, limitDown } = getLimitPrices(prevClose, symbol)
-      const limitDiffUp = limitUp - prevClose
-      const limitDiffDown = prevClose - limitDown
-      const limitDiff = Math.max(limitDiffUp, limitDiffDown)
-      // 涨跌停模式: Y 轴按实际涨跌停价
-      maxDiff = limitDiff
-      yMin = prevClose - maxDiff
-      yMax = prevClose + maxDiff
-      // 加 markLine 标注涨停价和跌停价 (仅虚线, 不显示文字)
-      markLineData.push(
-        {
-          yAxis: limitUp,
-          lineStyle: { color: 'rgba(199,64,64,0.4)', type: 'dashed', width: 1 },
-          label: { show: false },
-          symbol: 'none',
-        },
-        {
-          yAxis: limitDown,
-          lineStyle: { color: 'rgba(45,155,101,0.4)', type: 'dashed', width: 1 },
-          label: { show: false },
-          symbol: 'none',
-        },
-      )
-    } else {
-      // 自适应模式: Y 轴按实际涨跌幅对称, 但不超出实际涨跌停范围
-      if (showLimitLines) {
-        const { limitUp, limitDown } = getLimitPrices(prevClose, symbol)
-        const limitDiff = Math.max(limitUp - prevClose, prevClose - limitDown)
-        maxDiff = Math.min(maxDiff, limitDiff)
-      }
-      if (!showLimitLines && maxDiff > 0) {
-        maxDiff *= 1.1
-      }
-      // 至少保证一个可视范围 (防止数据平时 maxDiff=0)。指数不使用涨跌停范围，最小范围要更紧，否则低波动指数会被压成横线。
-      const minDiff = showLimitLines ? prevClose * 0.01 : prevClose * 0.001
-      if (maxDiff < minDiff) maxDiff = minDiff
-      yMin = prevClose - maxDiff
-      yMax = prevClose + maxDiff
-    }
+  const limits = limitLinesActive && isValidPrice(prevClose) ? getLimitPrices(prevClose, priceLimit, assetType) : undefined
+  const mode = limits ? yMode : 'adaptive'
+  const scale = intradayScale([
+    ...closes, ...highs, ...lows,
+    ...(mode === 'limit' && limits ? [limits.limitDown, limits.limitUp] : []),
+  ], prevClose, digits, limits ? { min: limits.limitDown, max: limits.limitUp } : undefined, mode)
+  const yMin = scale?.range.min
+  const yMax = scale?.range.max
+  const interval = scale ? (scale.range.max - scale.range.min)
+    / (scale.range.max - scale.range.min < 10 ** -digits * 4 ? 2 : 4) : undefined
+  if (mode === 'limit' && limits) {
+    markLineData.push(
+      { yAxis: limits.limitUp, lineStyle: { color: 'rgba(199,64,64,0.4)', type: 'dashed', width: 1 }, label: { show: false }, symbol: 'none' },
+      { yAxis: limits.limitDown, lineStyle: { color: 'rgba(45,155,101,0.4)', type: 'dashed', width: 1 }, label: { show: false }, symbol: 'none' },
+    )
   }
 
   // x 轴标签: 9:30, 10:30, 11:30/13:00, 14:00, 15:00
@@ -251,8 +183,8 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
       link: [{ xAxisIndex: 'all' }],
     },
     grid: [
-      { left: 60, right: 55, top: 24, bottom: '28%' },
-      { left: 60, right: 55, top: '74%', bottom: 20 },
+      { left: 60, right: 55, top: 24, bottom: '34%' },
+      { left: 60, right: 55, top: '69%', bottom: 20 },
     ],
     xAxis: [
       {
@@ -306,7 +238,8 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
         type: 'value',
         min: yMin,
         max: yMax,
-        interval: maxDiff || undefined,
+        scale: true,
+        interval,
         splitArea: { show: false },
         axisLine: { show: false },
         axisTick: { show: false },
@@ -315,7 +248,7 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
           label: {
             formatter: (params: any) => {
               const v = params.value
-              return typeof v === 'number' ? v.toFixed(2) : ''
+              return typeof v === 'number' ? v.toFixed(digits) : ''
             },
           },
         },
@@ -323,7 +256,7 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
           color: ct.text,
           fontSize: 10,
           fontFamily: 'JetBrains Mono, monospace',
-          formatter: (v: number) => v.toFixed(2),
+          formatter: (v: number) => v.toFixed(digits),
         },
       },
       {
@@ -341,7 +274,7 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
         gridIndex: 0,
         min: yMin,
         max: yMax,
-        interval: maxDiff || undefined,
+        interval,
         splitArea: { show: false },
         axisLine: { show: false },
         axisTick: { show: false },
@@ -404,22 +337,44 @@ function buildOption(data: MinuteKlineRow[], prevClose: number | undefined, avgP
   }
 }
 
-export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, onPriceHover, showLimitLines = true, showAvgLine = true }: Props) {
+export function EChartsIntraday({
+  data,
+  assetType,
+  height = 320,
+  prevClose,
+  date,
+  dailySummary,
+  priceLimit,
+  onPriceHover,
+  onPriceDoubleClick,
+  currentPrice,
+  priceLines,
+  showLimitLines = true,
+  showAvgLine = true,
+}: Props) {
+  const digits = pricePrecision(assetType)
+  const averageVisible = showAvgLine && assetType !== 'index'
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<ECharts | null>(null)
   const roRef = useRef<ResizeObserver | null>(null)
   const moRef = useRef<MutationObserver | null>(null)
+  const priceDoubleClickHandlerRef = useRef<((event: { offsetX: number; offsetY: number }) => void) | null>(null)
   const dataRef = useRef(data)
   dataRef.current = data
+  const currentPriceRef = useRef(currentPrice)
+  currentPriceRef.current = currentPrice
   const onPriceHoverRef = useRef(onPriceHover)
   onPriceHoverRef.current = onPriceHover
+  const onPriceDoubleClickRef = useRef(onPriceDoubleClick)
+  onPriceDoubleClickRef.current = onPriceDoubleClick
   // 全日索引 → 数据数组索引 的映射 (ref 避免重建 chart)
   const fullDayToDataIdx = useRef<Map<number, number>>(new Map())
 
-  const [infoIdx, setInfoIdx] = useState(data.length - 1)
+  const [infoIdx, setInfoIdx] = useState(-1)
   const [yMode, setYMode] = useState<YMode>('adaptive')
   const ct = useChartTheme()
-  const avgPrices = useMemo(() => computeAvgPrice(data), [data])
+  const avgPrices = useMemo(() => computeIntradayAverage(data, assetType), [data, assetType])
+  const summary = useMemo(() => summarizeMinutes(data), [data])
 
   // 分时线颜色：基于最新价 vs 昨收
   const lastClose = data.length > 0 ? data[data.length - 1].close : null
@@ -429,8 +384,8 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
   const areaFill = lineIsFlat ? 'rgba(180,180,190,0.40)' : lineIsUp ? 'rgba(199,64,64,0.40)' : 'rgba(34,197,94,0.40)'
 
   useEffect(() => {
-    setInfoIdx(data.length - 1)
-  }, [data.length])
+    setInfoIdx(-1)
+  }, [date])
 
   useEffect(() => {
     const el = containerRef.current
@@ -460,6 +415,7 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
         const axesInfo = event.axesInfo
         if (!axesInfo) return
         for (const info of Object.values(axesInfo)) {
+          if ((info as any)?.axisDim !== 'x') continue
           const val = (info as any)?.value
           if (val == null) continue
           const fullDayIdx = typeof val === 'number' ? val : -1
@@ -469,6 +425,8 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
             const d = dataRef.current
             if (dataIdx >= 0 && dataIdx < d.length) {
               onPriceHoverRef.current?.(d[dataIdx].close)
+            } else {
+              onPriceHoverRef.current?.(null)
             }
             return
           }
@@ -476,8 +434,22 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
       })
 
       chart.on('globalout', () => {
+        setInfoIdx(-1)
         onPriceHoverRef.current?.(null)
       })
+
+      const handlePriceDoubleClick = (event: { offsetX: number; offsetY: number }) => {
+        const pixel: [number, number] = [event.offsetX, event.offsetY]
+        if (!chart!.containPixel({ gridIndex: 0 }, pixel)) return
+        const coordinate = chart!.convertFromPixel({ xAxisIndex: 0, yAxisIndex: 0 }, pixel)
+        const clickedPrice = Array.isArray(coordinate) ? Number(coordinate[1]) : NaN
+        const latestPrice = currentPriceRef.current ?? dataRef.current[dataRef.current.length - 1]?.close
+        if (Number.isFinite(clickedPrice) && clickedPrice > 0 && Number.isFinite(latestPrice) && latestPrice > 0) {
+          onPriceDoubleClickRef.current?.(clickedPrice, latestPrice)
+        }
+      }
+      priceDoubleClickHandlerRef.current = handlePriceDoubleClick
+      chart.getZr().on('dblclick', handlePriceDoubleClick)
     }
 
     if (data.length > 0) {
@@ -485,7 +457,7 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
       const timeIndexMap = new Map(FULL_DAY_TIMES.map((t, i) => [t, i]))
       const mapping = new Map<number, number>()
       for (let i = 0; i < data.length; i++) {
-        const timeKey = fmtTime(data[i].datetime)
+        const timeKey = formatMinuteTime(data[i].datetime)
         const fullDayIdx = timeIndexMap.get(timeKey)
         if (fullDayIdx !== undefined) {
           mapping.set(fullDayIdx, i)
@@ -493,16 +465,20 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
       }
       fullDayToDataIdx.current = mapping
 
-      chart.setOption(buildOption(data, prevClose, avgPrices, lineColor, areaFill, yMode, ct, symbol, showLimitLines, showAvgLine), true)
+      chart.setOption(buildOption(data, prevClose, avgPrices, lineColor, areaFill, yMode, ct, priceLimit, showLimitLines, averageVisible, priceLines, assetType), true)
     } else {
+      fullDayToDataIdx.current = new Map()
       chart.clear()
     }
-  }, [data, prevClose, height, lineColor, areaFill, yMode, ct, symbol, showLimitLines, showAvgLine])
+  }, [data, prevClose, height, lineColor, areaFill, yMode, ct, priceLimit, showLimitLines, averageVisible, priceLines, assetType])
 
   useEffect(() => {
     return () => {
       chartRef.current?.off('updateAxisPointer')
       chartRef.current?.off('globalout')
+      if (priceDoubleClickHandlerRef.current) {
+        chartRef.current?.getZr().off('dblclick', priceDoubleClickHandlerRef.current)
+      }
       moRef.current?.disconnect()
       roRef.current?.disconnect()
       chartRef.current?.dispose()
@@ -512,8 +488,11 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
     }
   }, [])
 
-  const d = infoIdx >= 0 && infoIdx < data.length ? data[infoIdx] : null
-  const avg = d != null ? avgPrices[infoIdx] : null
+  const hovered = infoIdx >= 0 && infoIdx < data.length ? data[infoIdx] : null
+  const d = hovered ?? summary
+  const daily = dailySummary?.date === date ? dailySummary : undefined
+  const ohlc = hovered ?? daily ?? summary
+  const avg = d != null ? avgPrices[hovered ? infoIdx : data.length - 1] : null
   const chg = d && prevClose != null ? d.close - prevClose : null
   const isUp = chg != null ? chg > 0 : true
   const isFlat = chg != null ? chg === 0 : false
@@ -522,7 +501,7 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
   return (
     <div className="w-full">
       {/* 按钮行: 切换式按钮组, 居右 */}
-      {showLimitLines && <div className="flex items-center justify-end px-1 pb-0.5">
+      {showLimitLines && assetType !== 'index' && <div className="flex items-center justify-end px-1 pb-0.5">
         <div className="inline-flex items-center rounded bg-elevated overflow-hidden">
           <button
             onClick={() => setYMode('adaptive')}
@@ -549,37 +528,38 @@ export function EChartsIntraday({ data, height = 320, prevClose, date, symbol, o
       </div>}
       <div style={{ backgroundColor: ct.infoBarBg }}>
         {/* 第一行: 日期 + OHLC */}
-        <div className="flex items-center gap-x-2 px-2 font-mono text-[11px] select-none flex-wrap" style={{ height: 20 }}>
+        <div className="flex items-center gap-x-2 px-2 font-mono text-[11px] select-none flex-wrap" style={{ minHeight: 20 }}>
           {!d && <span className="text-muted">—</span>}
-          {d && (
+          {ohlc && (
             <>
               {date && <span className="text-muted">{date}</span>}
+              <span className="text-muted">{hovered ? `${formatMinuteTime(hovered.datetime)} 分钟` : daily ? '日K（前复权）' : '分时汇总'}</span>
               <span className="text-muted">开</span>
-              <span style={{ color: priceClr }}>{d.open.toFixed(2)}</span>
+              <span style={{ color: priceClr }}>{ohlc.open != null ? ohlc.open.toFixed(digits) : '—'}</span>
               <span className="text-muted">高</span>
-              <span style={{ color: priceClr }}>{d.high.toFixed(2)}</span>
+              <span style={{ color: priceClr }}>{ohlc.high.toFixed(digits)}</span>
               <span className="text-muted">低</span>
-              <span style={{ color: priceClr }}>{d.low.toFixed(2)}</span>
+              <span style={{ color: priceClr }}>{ohlc.low.toFixed(digits)}</span>
               <span className="text-muted">收</span>
-              <span style={{ color: priceClr }} className="font-semibold">{d.close.toFixed(2)}</span>
+              <span style={{ color: priceClr }} className="font-semibold">{ohlc.close.toFixed(digits)}</span>
             </>
           )}
         </div>
         {/* 第二行: 价格+均价+量+额 */}
-        <div className="flex items-center gap-x-4 px-2 font-mono text-[11px] select-none" style={{ height: 20 }}>
+        <div className="flex flex-wrap items-center gap-x-2 px-2 font-mono text-[11px] select-none" style={{ minHeight: 20 }}>
           {d && (
             <>
               <span className="flex items-center gap-x-1">
                 <span style={{ display: 'inline-block', width: 14, height: 2, background: priceClr }} />
-                <span style={{ color: priceClr }}>{d.close.toFixed(2)}</span>
+                <span style={{ color: priceClr }}>{d.close.toFixed(digits)}</span>
               </span>
-              {showAvgLine && <span className="flex items-center gap-x-1">
+              {averageVisible && <span className="flex items-center gap-x-1">
                 <span style={{ display: 'inline-block', width: 14, height: 2, background: THEME.avgLine }} />
-                <span style={{ color: THEME.avgLine }}>{avg?.toFixed(2)}</span>
+                <span style={{ color: THEME.avgLine }}>{avg != null ? avg.toFixed(digits) : '—'}</span>
               </span>}
-              <span className="text-muted">量</span>
+              <span className="text-muted">{hovered ? '量' : '累计量'}</span>
               <span className="text-secondary">{d.volume.toFixed(0)}</span>
-              <span className="text-muted">额</span>
+              <span className="text-muted">{hovered ? '额' : '累计额'}</span>
               <span className="text-secondary">{fmtAmt(d.amount)}</span>
             </>
           )}

@@ -4,6 +4,7 @@ import { Loader2, Search, AlertTriangle, CheckCircle2, XCircle, FlaskConical, Ac
 import { PageHeader } from '@/components/PageHeader'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { QK } from '@/lib/queryKeys'
 import { resetBadge } from '@/lib/monitorBadge'
 
 // ── 分钟K探测 (迁移自 MinuteDataProbe) ─────────────────
@@ -95,7 +96,7 @@ function MinuteProbePanel() {
         <button
           onClick={runProbe}
           disabled={loading || !symbol.trim()}
-          className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-base hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
+          className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
         >
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
           {loading ? '探测中…' : '开始探测'}
@@ -216,7 +217,7 @@ function SeedPanel() {
     mutationFn: () => api.monitorRuleSeed(),
     onSuccess: (data) => {
       setMsg(`已生成 ${data.generated} 条监控规则`)
-      qc.invalidateQueries({ queryKey: ['monitor-rules'] })
+      qc.invalidateQueries({ queryKey: QK.monitorRules })
       setTimeout(() => setMsg(''), 4000)
     },
     onError: () => {
@@ -262,7 +263,7 @@ function SeedPanel() {
           <button
             onClick={() => seedMut.mutate()}
             disabled={seedMut.isPending}
-            className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-base hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
           >
             {seedMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FlaskConical className="h-4 w-4" />}
             生成演示数据
@@ -294,7 +295,7 @@ function SeedPanel() {
           <button
             onClick={() => ruleSeedMut.mutate()}
             disabled={ruleSeedMut.isPending}
-            className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-base hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
           >
             {ruleSeedMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FlaskConical className="h-4 w-4" />}
             生成演示规则
@@ -358,7 +359,7 @@ function LadderTestPanel() {
         <button
           onClick={() => testMut.mutate()}
           disabled={testMut.isPending}
-          className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-base hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
+          className="flex items-center gap-1.5 rounded-btn bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer"
         >
           {testMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bell className="h-4 w-4" />}
           模拟触发

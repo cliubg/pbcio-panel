@@ -1,0 +1,52 @@
+Copyright (c) 2026 tick-stock-panel contributors
+
+This compatibility package uses material from the MIT-licensed Tick Stock Panel
+tree 9975dc6a72a614937ca68e3245e8a77385cda067. The original LICENSE is included.
+
+Origin by module:
+- provider_base.py: backend/app/data_providers/base.py
+- normalizer.py: backend/app/data_providers/normalizer.py
+- custom_http/config.py and custom_http/mapper.py: declaration parsing and field
+  transforms from backend/app/data_providers/custom (original blobs
+  75c5dba26582d0c4e05ce436dc79ecaf811201ff and 4a7bb0f5f0bb097996e12eae2237994494cfcadc).
+- custom_http/transport.py: PBCIO implementation of bounded observations,
+  credential redaction and typed failures. Declaration semantics are based on
+  backend/app/data_providers/custom/provider.py (blob c95809abac7edf015be0217f44b3ee31f4811459).
+- fuyao_history.py: authentication, HTTP envelopes and raw history from
+  backend/app/plugins/fuyao/client.py (blob c928bbe12f167b70c97d53fa4bd2ffe20fbc0945),
+  with explicit response validation, exact numbers and retry information
+- tdx_runtime.py: native library setup and error parsing from
+  backend/app/plugins/tdxquant/client.py (blob 798480de8b378503c05238440b252c1f118e23d9),
+  with private credential files, rate limits and minute timestamps
+- pacing.py: RequestPacer from backend/app/data_providers/minute_stream.py
+- frame.py: halt rules from backend/app/indicators/pipeline.py
+- position_sizing.py: backend/app/backtest/position_sizing.py
+- simulation.py: matching types, fees, signal identity, sizing, minute fill rules,
+  cross-sectional ranks and statistics from backend/app/backtest/engine.py
+- legacy_execution.py: matching and accounting methods from
+  backend/app/backtest/engine.py (blob 269ace41af01a8aab381f5a7c122d6edb191c5ea),
+  with PBCIO adaptations for prepared inputs, raw-price conversion, cent precision,
+  and final-curve reconciliation
+- market_matrix.py: matrix types and assembly from backend/app/backtest/matrix.py
+  (blob d838a885cf063aca89b6ad317fcc2a8b19b9dc7d), with PBCIO adapters for
+  exchange-specific price limits and the prepared price scale
+- minute_exit.py: minute exit signals and reference price from
+  backend/app/backtest/minute_trigger.py (blob a91efd576d0434b11730c48dd9d260bfbab45349)
+- matrix_features.py: typed built-in features and job-local cache from
+  backend/app/backtest/matrix.py (blob d838a885cf063aca89b6ad317fcc2a8b19b9dc7d),
+  with an injected feature resolver and raw-quote inputs for turnover and VWAP ratios
+- quote_factors.py: Polars VWAP bias and float-market-value expressions from
+  backend/app/strategy/scoring.py (blob 8c995c0a824f8a4b5cab4bee51c48c676cad7c1d),
+  with the same raw-quote selection as the PBCIO matrix path
+- numba_runtime.py: backend/app/backtest/numba_runtime.py, unchanged from the MIT tree
+- matrix_ops.py: shift, cache keys, division and rolling reduction from backend/app/backtest/matrix.py
+- optimizer.py: parameter grids and objective scoring from backend/app/backtest/optimizer.py,
+  with objective and trade-count checks from backend/app/backtest/guards.py
+- minute_basis.py: raw-price marker and anchor bounds from backend/app/services/minute_adjust.py
+- market_time.py: backend/app/market_time.py
+- price_limits.py: backend/app/price_limits.py, unchanged from the MIT tree
+- daily_validation.py: daily validation from backend/app/services/data_integrity.py
+- repository_state.py: marker and integrity reads from backend/app/enriched_generation.py
+  and backend/app/services/daily_health.py
+
+The package does not change licensing for any separate Tivelo component.
