@@ -45,11 +45,11 @@ function dashboardRows(rows: QuantDashboardStrategy[]): ResearchRow[] {
       ...row,
       latest_label: [modeLabel[String(latest.mode)] || latest.mode, statusLabel(String(latest.status || ''))]
         .filter(Boolean).join(' · ') || '尚无运行',
-      latest_time: shortTime(latest.finished_at || latest.created_at),
+      latest_time: latest.finished_at || latest.created_at || '',
       schedule_label: row.schedule?.enabled === true
         ? `${String(row.schedule.hour ?? 23).padStart(2, '0')}:${String(row.schedule.minute ?? 5).padStart(2, '0')}`
         : '已暂停',
-      next_label: shortTime(row.next_daily_at),
+      next_label: row.next_daily_at || '',
       signal_label: top.symbol
         ? `${String(top.symbol)}${typeof top.weight === 'number' ? ' · ' + (top.weight * 100).toFixed(2) + '%' : ''}`
         : '—',
