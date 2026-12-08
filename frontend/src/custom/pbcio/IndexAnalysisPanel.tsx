@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { api } from '@/lib/api'
 import type { IndexAnalysis } from '@/lib/pbcioTypes'
 import { ErpCard } from './index-analysis/ErpCard'
+import { DrawdownAnalysisCard } from './index-analysis/DrawdownAnalysisCard'
 import { FearGreedCard } from './index-analysis/FearGreedCard'
 import { MonthlyReturnHeatmap } from './index-analysis/MonthlyReturnHeatmap'
 import { RelativeStrengthCard } from './index-analysis/RelativeStrengthCard'
@@ -154,6 +155,7 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
                   <MetricCard label="相对 20 日均线" value={data.metrics.ma20_deviation} unit="%" tone={(data.metrics.ma20_deviation ?? 0) >= 0 ? 'text-bull' : 'text-bear'} />
                 </div>
                 <TrendRiskCard metrics={data.metrics} />
+                <DrawdownAnalysisCard data={data.drawdown} />
               </div>
             ) : <Notice empty={data.metrics?.reason || '趋势与风险数据不足'} />}
           </section>

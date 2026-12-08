@@ -6,6 +6,7 @@ from app.custom.pbcio.index_analysis import (
     analyze,
     cross_market_erp,
     cross_market_index_overview,
+    drawdown_analysis,
     equity_risk_premium,
     fear_greed,
     index_cross_section,
@@ -64,6 +65,62 @@ def test_trend_metrics_report_momentum_and_drawdown():
     assert len(result["history"]) == 100
     assert result["history"][-1]["date"] == result["as_of"]
     assert result["history"][-1]["momentum_20d"] == result["momentum_20d"]
+
+
+def test_drawdown_analysis_reports_peak_trough_and_recovery():
+    rows = [
+        {"date": "2025-01-01", "close": 100.0},
+        {"date": "2025-01-02", "close": 120.0},
+        {"date": "2025-01-03", "close": 90.0},
+        {"date": "2025-01-06", "close": 100.0},
+        {"date": "2025-01-07", "close": 130.0},
+        {"date": "2025-01-08", "close": 117.0},
+        {"date": "2025-01-09", "close": 104.0},
+        {"date": "2025-01-10", "close": 130.0},
+    ]
+
+    result = drawdown_analysis(rows)
+
+    assert result["available"] is True
+    assert result["current_drawdown_pct"] == 0.0
+    assert result["max_drawdown_pct"] == -25.0
+    assert result["max_drawdown_peak_date"] == "2025-01-02"
+    assert result["max_drawdown_trough_date"] == "2025-01-03"
+    assert result["max_drawdown_recovery_date"] == "2025-01-07"
+    assert result["max_drawdown_recovery_observations"] == 3
+    assert result["max_drawdown_recovery_calendar_days"] == 5
+    assert result["longest_underwater"]["start_date"] == "2025-01-02"
+    assert result["longest_underwater"]["end_date"] == "2025-01-07"
+    assert result["longest_underwater"]["ongoing"] is False
+
+
+def test_drawdown_analysis_keeps_an_ongoing_underwater_period():
+    rows = [
+        {"date": "2025-01-01", "close": 100.0},
+        {"date": "2025-01-02", "close": 120.0},
+        {"date": "2025-01-03", "close": 90.0},
+        {"date": "2025-01-06", "close": 95.0},
+        {"date": "2025-01-07", "close": 92.0},
+    ]
+
+    result = drawdown_analysis(rows)
+
+    assert result["current_drawdown_pct"] == pytest.approx(-23.33)
+    assert result["current_peak_date"] == "2025-01-02"
+    assert result["current_underwater_days"] == 5
+    assert result["max_drawdown_recovery_date"] is None
+    assert result["longest_underwater"]["ongoing"] is True
+    assert result["longest_underwater"]["end_date"] == "2025-01-07"
+
+
+def test_drawdown_analysis_handles_a_series_without_a_drawdown():
+    result = drawdown_analysis(daily_rows(20))
+
+    assert result["current_drawdown_pct"] == 0.0
+    assert result["max_drawdown_pct"] == 0.0
+    assert result["max_drawdown_recovery_date"] is None
+    assert result["longest_underwater"] is None
+    assert all(point["drawdown_pct"] == 0.0 for point in result["series"])
 
 
 def test_monthly_returns_preserve_missing_months_and_year_to_date():
@@ -141,6 +198,8 @@ def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
 
     assert result["monthly_returns"]["available"] is True
     assert result["monthly_returns"]["as_of"] == result["metrics"]["as_of"]
+    assert result["drawdown"]["available"] is True
+    assert result["drawdown"]["as_of"] == result["metrics"]["as_of"]
     assert result["sources"]["daily"] == []
 
 

@@ -436,6 +436,31 @@ export interface IndexTrendMetrics {
   }[]
 }
 
+export interface IndexDrawdownAnalysis {
+  available: boolean
+  reason?: string
+  as_of?: string
+  observations?: number
+  current_drawdown_pct?: number
+  current_peak_date?: string
+  current_underwater_days?: number | null
+  max_drawdown_pct?: number
+  max_drawdown_peak_date?: string
+  max_drawdown_trough_date?: string
+  max_drawdown_recovery_date?: string | null
+  max_drawdown_recovery_observations?: number | null
+  max_drawdown_recovery_calendar_days?: number | null
+  longest_underwater?: {
+    start_date: string
+    end_date: string
+    observations: number
+    calendar_days: number | null
+    ongoing: boolean
+  } | null
+  series?: { date: string; drawdown_pct: number }[]
+  note?: string
+}
+
 export interface IndexMonthlyReturns {
   available: boolean
   reason?: string
@@ -484,6 +509,7 @@ export interface IndexAnalysis {
   fear_greed: FearGreedResult
   erp: ErpResult
   metrics: IndexTrendMetrics
+  drawdown?: IndexDrawdownAnalysis
   monthly_returns?: IndexMonthlyReturns
   sources: { daily: string[]; valuation: string[]; bond: string[] }
 }

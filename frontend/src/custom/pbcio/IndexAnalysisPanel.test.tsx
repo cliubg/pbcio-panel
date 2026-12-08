@@ -44,6 +44,30 @@ beforeEach(() => {
         { date: '2026-12-08', momentum_20d: 1.5, volatility_20d: 18.9, drawdown_52w: -8.2, rsi_14: 47.7, ma20_deviation: 0.3 },
       ],
     },
+    drawdown: {
+      available: true,
+      as_of: '2026-12-08',
+      observations: 1924,
+      current_drawdown_pct: -18.4,
+      current_peak_date: '2024-10-08',
+      current_underwater_days: 791,
+      max_drawdown_pct: -45.6,
+      max_drawdown_peak_date: '2021-02-10',
+      max_drawdown_trough_date: '2024-09-13',
+      max_drawdown_recovery_date: null,
+      max_drawdown_recovery_observations: null,
+      max_drawdown_recovery_calendar_days: null,
+      longest_underwater: {
+        start_date: '2021-02-10', end_date: '2026-12-08', observations: 1409,
+        calendar_days: 2127, ongoing: true,
+      },
+      series: [
+        { date: '2023-10-27', drawdown_pct: -38.66 },
+        { date: '2025-04-07', drawdown_pct: -24.1 },
+        { date: '2026-12-08', drawdown_pct: -18.4 },
+      ],
+      note: '回撤按全历史已发布收盘相对此前峰值的跌幅计算。',
+    },
     monthly_returns: {
       available: true,
       as_of: '2026-12-08',
@@ -144,6 +168,11 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('2.40')
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('20 日动量')
+  expect(host.textContent).toContain('回撤与修复')
+  expect(host.textContent).toContain('最大回撤')
+  expect(host.textContent).toContain('最长水下期')
+  expect(host.querySelector('[aria-label="指数回撤分析"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label*="指数水下回撤曲线"]')).not.toBeNull()
   expect(host.textContent).toContain('月度收益热力图')
   expect(host.textContent).toContain('近三年累计')
   expect(host.textContent).toContain('2026年7月 · +8.60%')

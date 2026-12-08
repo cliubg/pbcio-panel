@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from datetime import date
 from itertools import pairwise
 from statistics import mean, median, pstdev
 from typing import Any
@@ -645,6 +646,106 @@ def _max_drawdown(closes: list[float]) -> float | None:
     return worst * 100.0
 
 
+def drawdown_analysis(rows: list[dict[str, Any]], history_limit: int = 756) -> dict[str, Any]:
+    """Describe all-history drawdown depth, recovery and underwater duration."""
+    points = _closes(rows)
+    if len(points) < 2:
+        return {"available": False, "reason": "至少需要两个已发布交易日才能分析回撤"}
+    closes = [close for _, close in points]
+    peak_price = closes[0]
+    peak_index = 0
+    underwater_start: int | None = None
+    longest: dict[str, Any] | None = None
+    max_drawdown = 0.0
+    max_peak_index = 0
+    max_trough_index = 0
+    drawdowns = []
+
+    def finish_underwater(end_index: int) -> None:
+        nonlocal longest
+        if underwater_start is None:
+            return
+        duration = end_index - underwater_start
+        if longest is None or duration > longest["observations"]:
+            longest = {
+                "start_index": underwater_start,
+                "end_index": end_index,
+                "observations": duration,
+                "ongoing": end_index == len(points) - 1 and closes[-1] < peak_price,
+            }
+
+    for index, (_, close) in enumerate(points):
+        if close >= peak_price:
+            if underwater_start is not None:
+                finish_underwater(index)
+            peak_price = close
+            peak_index = index
+            underwater_start = None
+            drawdown = 0.0
+        else:
+            if underwater_start is None:
+                underwater_start = peak_index
+            drawdown = (close / peak_price - 1.0) * 100.0
+            if drawdown < max_drawdown:
+                max_drawdown = drawdown
+                max_peak_index = peak_index
+                max_trough_index = index
+        drawdowns.append({"date": points[index][0], "drawdown_pct": round(drawdown, 2)})
+    if underwater_start is not None:
+        finish_underwater(len(points) - 1)
+
+    recovery_index = None
+    if max_drawdown < 0:
+        recovery_index = next(
+            (
+                index for index in range(max_trough_index + 1, len(points))
+                if closes[index] >= closes[max_peak_index]
+            ),
+            None,
+        )
+
+    def calendar_days(start: int, end: int) -> int | None:
+        try:
+            return (date.fromisoformat(points[end][0]) - date.fromisoformat(points[start][0])).days
+        except ValueError:
+            return None
+
+    current_drawdown = (
+        (closes[-1] / closes[peak_index] - 1.0) * 100.0
+        if closes[-1] < closes[peak_index] else 0.0
+    )
+    longest_payload = None
+    if longest is not None:
+        start_index = longest["start_index"]
+        end_index = longest["end_index"]
+        longest_payload = {
+            "start_date": points[start_index][0],
+            "end_date": points[end_index][0],
+            "observations": longest["observations"],
+            "calendar_days": calendar_days(start_index, end_index),
+            "ongoing": longest["ongoing"],
+        }
+    return {
+        "available": True,
+        "as_of": points[-1][0],
+        "observations": len(points),
+        "current_drawdown_pct": round(current_drawdown, 2),
+        "current_peak_date": points[peak_index][0],
+        "current_underwater_days": calendar_days(peak_index, len(points) - 1) if current_drawdown < 0 else 0,
+        "max_drawdown_pct": round(max_drawdown, 2),
+        "max_drawdown_peak_date": points[max_peak_index][0],
+        "max_drawdown_trough_date": points[max_trough_index][0],
+        "max_drawdown_recovery_date": points[recovery_index][0] if recovery_index is not None else None,
+        "max_drawdown_recovery_observations": recovery_index - max_peak_index if recovery_index is not None else None,
+        "max_drawdown_recovery_calendar_days": (
+            calendar_days(max_peak_index, recovery_index) if recovery_index is not None else None
+        ),
+        "longest_underwater": longest_payload,
+        "series": drawdowns[-max(1, history_limit):],
+        "note": "回撤按全历史已发布收盘相对此前峰值的跌幅计算；修复日为收盘重新达到原峰值的首个发布日。水下期按峰值日至修复日计算，未修复时截至最新发布日。",
+    }
+
+
 def _next_month(key: str) -> str:
     year, month = (int(part) for part in key.split("-", 1))
     return f"{year + 1}-01" if month == 12 else f"{year}-{month + 1:02d}"
@@ -884,7 +985,8 @@ def analyze(
         "symbol": symbol, "bond_market": bond_market,
         "fear_greed": fear_greed(daily, bond),
         "erp": equity_risk_premium(valuation, bond),
-        "metrics": trend_metrics(daily), "monthly_returns": monthly_returns(daily), "sources": sources,
+        "metrics": trend_metrics(daily), "drawdown": drawdown_analysis(daily),
+        "monthly_returns": monthly_returns(daily), "sources": sources,
     }
     if not daily:
         result["metrics"] = {"available": False, "reason": "没有该指数的日线；请先在数据源同步指数日线"}
