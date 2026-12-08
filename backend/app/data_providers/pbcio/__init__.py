@@ -238,7 +238,7 @@ def provider_specs() -> list[dict[str, Any]]:
             [],
         ),
         "tickflow_free": (
-            "TickFlow 免费历史备源", "无需 Key 的美股、港股原标的日线；成交量额单位单独待核",
+            "TickFlow 免费历史备源", "按市场分批同步美股和港股日线，成交量和成交额单位待核",
             [],
         ),
         "ifind": (

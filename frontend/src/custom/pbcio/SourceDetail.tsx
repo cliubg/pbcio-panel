@@ -8,6 +8,7 @@ import type { ResearchJob } from '@/lib/pbcioTypes'
 import { Button, inputClass, initialDates, Notice, Records, actionError, usePageContext } from './ui'
 import { SourceRouting } from './SourceManagement'
 import { FundNavReceipt } from './FundNavReceipt'
+import { KlineBatchReceipt } from './KlineBatchReceipt'
 
 const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据', cancelled: '已取消' }
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
@@ -234,6 +235,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
       </div> : receipt && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm">
         <p>{receipt.status === 'dispatched' && !syncInProgress(receipt) ? '分批任务已结束' : STATUS[receipt.status] || receipt.status}{receipt.result?.rows_received != null && ' · 接收 ' + receipt.result.rows_received + ' 条'}</p>
         {officialFund && <FundNavReceipt metadata={receipt.result?.metadata} />}
+        {source.source_name === 'tickflow_free' && <KlineBatchReceipt metadata={receipt.result?.metadata} />}
         {receipt.error && <p className="text-danger">{receipt.error}</p>}
         <Link className="text-accent underline" to={detailPath(receipt.id)}>查看任务</Link>
       </div>}

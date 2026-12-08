@@ -333,6 +333,64 @@ def test_tickflow_us_date_uses_new_york_and_no_a_share_quantity_multiplier():
     assert row["price_basis"] == "raw"
 
 
+def test_tickflow_batches_separately_by_local_market_date_and_reports_omissions():
+    requested = [f"TEST{index}.US" for index in range(6)] + ["00001.HK", "00002.HK"]
+    missing = requested[2]
+    venue_start = {"US": 1796360400000, "HK": 1796313600000}
+    requests = []
+
+    def handler(request):
+        params = request.url.params
+        symbols = (params.get("symbols") or params["symbol"]).split(",")
+        market = symbols[0].split(".")[-1]
+        assert 1 <= len(symbols) <= 5 and all(symbol.endswith("." + market) for symbol in symbols)
+        assert int(params["start_time"]) == venue_start[market]
+        assert int(params["end_time"]) == venue_start[market] + 86400000 - 1
+        assert params["adjust"] == "forward"
+        bars = {"timestamp": [venue_start[market]], "open": [10], "high": [11], "low": [9], "close": [10.5]}
+        requests.append((request.url.path, symbols))
+        response = bars if len(symbols) == 1 else {symbol: bars for symbol in symbols if symbol != missing}
+        return httpx.Response(200, json={"data": response})
+
+    source = create_provider("tickflow_free", {"min_interval": 0}, client=client(handler))
+    result = source.fetch("daily", {"symbols": requested, "date": "2026-12-04", "adjustment": "forward"})
+
+    assert requests == [
+        ("/v1/klines/batch", requested[:5]),
+        ("/v1/klines", requested[5:6]),
+        ("/v1/klines/batch", requested[6:]),
+    ]
+    assert {row["symbol"] for row in result.rows} == set(requested) - {missing}
+    assert {row["date"] for row in result.rows} == {"2026-12-04"}
+    assert {row["price_basis"] for row in result.rows} == {"forward_adjusted"}
+    assert result.metadata["upstream_requests"] == 3
+    assert (result.metadata["returned_symbols"], result.metadata["requested_symbols"]) == (7, 8)
+    assert result.metadata["latest_trade_dates"] == {"US": "2026-12-04", "HK": "2026-12-04"}
+    assert result.metadata["partial"]
+    assert result.metadata["failed_symbols"] == [{"symbol": missing, "category": "no_data", "message": "来源未返回这个标的"}]
+
+
+def test_tickflow_unrequested_batch_symbol_is_a_source_error():
+    source = create_provider(
+        "tickflow_free", {"min_interval": 0},
+        client=client(lambda _request: httpx.Response(200, json={"data": {"OTHER.US": {}}})),
+    )
+    with pytest.raises(SourceError) as error:
+        source.fetch("daily", {"symbols": ["ONE.US", "TWO.US"]})
+    assert error.value.category == "identity"
+
+
+def test_tickflow_batch_surfaces_rate_limit_and_retry_time():
+    source = create_provider(
+        "tickflow_free", {"min_interval": 0, "retries": 0},
+        client=client(lambda _request: httpx.Response(429, headers={"Retry-After": "60"})),
+    )
+    with pytest.raises(SourceError) as error:
+        source.fetch("daily", {"symbols": ["ONE.US", "TWO.US"]})
+    assert error.value.category == "rate_limit"
+    assert error.value.retry_after == 60
+
+
 def test_official_directory_excludes_nonordinary_and_keeps_adr_reit():
     text = "\n".join((
         "Symbol|Security Name|Test Issue|ETF",
