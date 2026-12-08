@@ -57,6 +57,9 @@ def test_trend_metrics_report_momentum_and_drawdown():
     assert result["momentum_20d"] > 0
     assert result["rsi_14"] == 100.0
     assert result["drawdown_52w"] <= 0
+    assert len(result["history"]) == 100
+    assert result["history"][-1]["date"] == result["as_of"]
+    assert result["history"][-1]["momentum_20d"] == result["momentum_20d"]
 
 
 def test_cross_market_erp_compares_registered_broad_indices_with_two_bond_markets():

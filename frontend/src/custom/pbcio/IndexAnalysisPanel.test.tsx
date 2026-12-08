@@ -36,6 +36,11 @@ beforeEach(() => {
       available: true, as_of: '2026-12-08', observations: 300, close: 4013.84,
       momentum_20d: 1.5, momentum_60d: -2.1, volatility_20d: 18.9, rsi_14: 47.7,
       drawdown_52w: -8.2, ma20_deviation: 0.3, ma60_deviation: -4.1,
+      history: [
+        { date: '2026-11-03', momentum_20d: 2.4, volatility_20d: 16.2, drawdown_52w: -3.1, rsi_14: 55, ma20_deviation: 0.8 },
+        { date: '2026-11-20', momentum_20d: -0.8, volatility_20d: 19.4, drawdown_52w: -6.5, rsi_14: 46, ma20_deviation: -0.2 },
+        { date: '2026-12-08', momentum_20d: 1.5, volatility_20d: 18.9, drawdown_52w: -8.2, rsi_14: 47.7, ma20_deviation: 0.3 },
+      ],
     },
     sources: { daily: ['tsp'], valuation: ['csi'], bond: ['chinabond'] },
   })
@@ -62,4 +67,11 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('20 日动量')
   expect(host.querySelector('[aria-label="恐贪指数 62.5"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="股债收益差历史曲线"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label*="20日动量历史轨迹"]')).not.toBeNull()
+  const volatilityTab = [...host.querySelectorAll('button')].find(button => button.textContent === '20日波动')!
+  await act(async () => volatilityTab.click())
+  expect(host.querySelector('[aria-label*="20日年化波动历史轨迹"]')).not.toBeNull()
+  const drawdownTab = [...host.querySelectorAll('button')].find(button => button.textContent === '52周回撤')!
+  await act(async () => drawdownTab.click())
+  expect(host.querySelector('[aria-label*="52周回撤历史轨迹"]')).not.toBeNull()
 })

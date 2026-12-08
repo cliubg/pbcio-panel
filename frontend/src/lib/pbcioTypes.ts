@@ -291,6 +291,15 @@ export interface IndexTrendMetrics {
   drawdown_52w?: number
   ma20_deviation?: number
   ma60_deviation?: number
+  history?: {
+    date: string
+    momentum_20d: number
+    momentum_60d?: number | null
+    volatility_20d?: number | null
+    drawdown_52w: number
+    rsi_14?: number | null
+    ma20_deviation: number
+  }[]
 }
 
 export interface IndexAnalysis {

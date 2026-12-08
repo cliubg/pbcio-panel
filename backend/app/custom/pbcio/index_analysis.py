@@ -447,6 +447,21 @@ def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "ma20_deviation": (closes[-1] / mean(closes[-20:]) - 1.0) * 100.0 if len(closes) >= 20 else None,
         "ma60_deviation": (closes[-1] / mean(closes[-60:]) - 1.0) * 100.0 if len(closes) >= 60 else None,
     }
+    history = []
+    start = max(20, len(closes) - 126)
+    for index in range(start, len(closes)):
+        current = index + 1
+        high_52 = max(closes[max(0, index - 251):current])
+        history.append({
+            "date": points[index][0],
+            "momentum_20d": round((closes[index] / closes[index - 20] - 1.0) * 100.0, 2),
+            "momentum_60d": round((closes[index] / closes[index - 60] - 1.0) * 100.0, 2) if index >= 60 else None,
+            "volatility_20d": round(value, 2) if (value := _annualized_vol(closes[:current])) is not None else None,
+            "drawdown_52w": round((closes[index] / high_52 - 1.0) * 100.0, 2),
+            "rsi_14": round(value, 2) if (value := _rsi(closes[:current])) is not None else None,
+            "ma20_deviation": round((closes[index] / mean(closes[index - 19:current]) - 1.0) * 100.0, 2),
+        })
+    result["history"] = history
     for key in ("momentum_20d", "momentum_60d", "volatility_20d", "rsi_14", "drawdown_52w", "ma20_deviation", "ma60_deviation"):
         if result[key] is not None:
             result[key] = round(result[key], 2)

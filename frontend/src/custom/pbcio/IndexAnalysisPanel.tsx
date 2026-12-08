@@ -6,6 +6,7 @@ import type { IndexAnalysis } from '@/lib/pbcioTypes'
 import { ErpCard } from './index-analysis/ErpCard'
 import { FearGreedCard } from './index-analysis/FearGreedCard'
 import { RiskMatrix } from './index-analysis/RiskMatrix'
+import { TrendRiskCard } from './index-analysis/TrendRiskCard'
 import { Notice, Tabs } from './ui'
 
 function fmt(value: number | undefined, digits = 2): string {
@@ -120,13 +121,16 @@ export function IndexAnalysisPanel({ symbol, name }: { symbol: string; name?: st
               <span className="text-[10px] text-muted">{data.metrics?.available ? `${data.metrics.observations ?? '—'} 个观察日` : ''}</span>
             </div>
             {data.metrics?.available ? (
-              <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
-                <MetricCard label="20 日动量" value={data.metrics.momentum_20d} unit="%" tone={(data.metrics.momentum_20d ?? 0) >= 0 ? 'text-bull' : 'text-bear'} />
-                <MetricCard label="60 日动量" value={data.metrics.momentum_60d} unit="%" tone={(data.metrics.momentum_60d ?? 0) >= 0 ? 'text-bull' : 'text-bear'} />
-                <MetricCard label="20 日年化波动" value={data.metrics.volatility_20d} unit="%" />
-                <MetricCard label="52 周回撤" value={data.metrics.drawdown_52w} unit="%" tone="text-bear" />
-                <MetricCard label="RSI(14)" value={data.metrics.rsi_14} />
-                <MetricCard label="相对 20 日均线" value={data.metrics.ma20_deviation} unit="%" tone={(data.metrics.ma20_deviation ?? 0) >= 0 ? 'text-bull' : 'text-bear'} />
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+                  <MetricCard label="20 日动量" value={data.metrics.momentum_20d} unit="%" tone={(data.metrics.momentum_20d ?? 0) >= 0 ? 'text-bull' : 'text-bear'} />
+                  <MetricCard label="60 日动量" value={data.metrics.momentum_60d} unit="%" tone={(data.metrics.momentum_60d ?? 0) >= 0 ? 'text-bull' : 'text-bear'} />
+                  <MetricCard label="20 日年化波动" value={data.metrics.volatility_20d} unit="%" />
+                  <MetricCard label="52 周回撤" value={data.metrics.drawdown_52w} unit="%" tone="text-bear" />
+                  <MetricCard label="RSI(14)" value={data.metrics.rsi_14} />
+                  <MetricCard label="相对 20 日均线" value={data.metrics.ma20_deviation} unit="%" tone={(data.metrics.ma20_deviation ?? 0) >= 0 ? 'text-bull' : 'text-bear'} />
+                </div>
+                <TrendRiskCard metrics={data.metrics} />
               </div>
             ) : <Notice empty={data.metrics?.reason || '趋势与风险数据不足'} />}
           </section>
