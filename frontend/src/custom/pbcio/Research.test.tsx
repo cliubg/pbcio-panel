@@ -290,6 +290,30 @@ it('shows index breadth and can page through a category without losing the resea
       { symbol: 'B.SH', name: '行业B', market: 'CN', latest_date: '2026-12-08', period_return_pct: -5.7, volatility_20d: 16.7, drawdown_52w: -15.1, observations: 240 },
     ],
     missing: [], generation: 73,
+    correlation: {
+      available: true,
+      symbols: [
+        { symbol: 'A.SH', name: '行业A' },
+        { symbol: 'B.SH', name: '行业B' },
+      ],
+      matrix: [
+        [{ correlation: 1, samples: 240 }, { correlation: 0.72, samples: 238 }],
+        [{ correlation: 0.72, samples: 238 }, { correlation: 1, samples: 240 }],
+      ],
+      average_pairwise: 0.72,
+      highest_pair: {
+        left: { symbol: 'A.SH', name: '行业A' },
+        right: { symbol: 'B.SH', name: '行业B' },
+        correlation: 0.72, samples: 238,
+      },
+      lowest_pair: {
+        left: { symbol: 'A.SH', name: '行业A' },
+        right: { symbol: 'B.SH', name: '行业B' },
+        correlation: 0.72, samples: 238,
+      },
+      minimum_observations: 20,
+      note: '按共同已发布交易日计算。',
+    },
     note: '按区间价格变化排序。',
   }))
 
@@ -299,6 +323,9 @@ it('shows index breadth and can page through a category without losing the resea
   expect(host.textContent).toContain('50.0%')
   expect(host.textContent).not.toContain('%%')
   expect(host.querySelector('[aria-label="指数区间收益分布"]')).not.toBeNull()
+  expect(host.textContent).toContain('指数相关性矩阵')
+  expect(host.textContent).toContain('平均两两相关')
+  expect(host.querySelector('[aria-label="指数相关性热力矩阵"]')).not.toBeNull()
 
   const next = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '下一批')!
   await act(async () => next.click())

@@ -432,6 +432,94 @@ def cross_market_index_overview(
     }
 
 
+def _return_correlation(
+    left: dict[str, float], right: dict[str, float], minimum_observations: int = 20,
+) -> dict[str, Any] | None:
+    common = sorted(set(left) & set(right))
+    if len(common) < minimum_observations + 1:
+        return None
+    left_returns = []
+    right_returns = []
+    for previous, current in pairwise(common):
+        if left[previous] <= 0 or right[previous] <= 0:
+            continue
+        left_returns.append(left[current] / left[previous] - 1.0)
+        right_returns.append(right[current] / right[previous] - 1.0)
+    if len(left_returns) < minimum_observations:
+        return None
+    left_mean = mean(left_returns)
+    right_mean = mean(right_returns)
+    covariance = sum(
+        (a - left_mean) * (b - right_mean)
+        for a, b in zip(left_returns, right_returns, strict=True)
+    ) / len(left_returns)
+    left_variance = sum((a - left_mean) ** 2 for a in left_returns) / len(left_returns)
+    right_variance = sum((b - right_mean) ** 2 for b in right_returns) / len(right_returns)
+    correlation = (
+        covariance / math.sqrt(left_variance * right_variance)
+        if left_variance and right_variance else None
+    )
+    if correlation is None:
+        return None
+    return {
+        "correlation": round(correlation, 3),
+        "samples": len(left_returns),
+    }
+
+
+def _correlation_matrix(
+    items: list[dict[str, Any]], rows_by_symbol: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    closes_by_symbol = {
+        item["symbol"]: dict(_closes(rows_by_symbol.get(item["symbol"], [])))
+        for item in items
+    }
+    symbols = [
+        {"symbol": item["symbol"], "name": item["name"]}
+        for item in items
+    ]
+    matrix: list[list[dict[str, Any] | None]] = []
+    pairs = []
+    for left_index, left in enumerate(items):
+        row: list[dict[str, Any] | None] = []
+        for right_index, right in enumerate(items):
+            if left_index == right_index:
+                row.append({"correlation": 1.0, "samples": left.get("observations")})
+                continue
+            pair = _return_correlation(
+                closes_by_symbol[left["symbol"]], closes_by_symbol[right["symbol"]],
+            )
+            row.append(pair)
+            if right_index > left_index and pair is not None:
+                pairs.append({
+                    "left": symbols[left_index],
+                    "right": symbols[right_index],
+                    **pair,
+                })
+        matrix.append(row)
+    if not pairs:
+        return {
+            "available": False,
+            "reason": "当前批次没有足够的共同收益日形成相关性矩阵",
+            "symbols": symbols,
+            "matrix": matrix,
+            "minimum_observations": 20,
+        }
+    average = mean(pair["correlation"] for pair in pairs)
+    highest = max(pairs, key=lambda pair: pair["correlation"])
+    lowest = min(pairs, key=lambda pair: pair["correlation"])
+    return {
+        "available": True,
+        "symbols": symbols,
+        "matrix": matrix,
+        "average_pairwise": round(average, 3),
+        "highest_pair": highest,
+        "lowest_pair": lowest,
+        "minimum_observations": 20,
+        "note": "相关性按两者共同已发布交易日上的日收益计算；不同币种、收益版本、交易日时点或停牌间隔未做转换，只用于观察联动，不解释为因果。",
+    }
+
+
 def index_cross_section(
     rows_by_symbol: dict[str, list[dict[str, Any]]],
     catalog_items: list[dict[str, Any]],
@@ -541,6 +629,7 @@ def index_cross_section(
             }
             for label, count in zip(bucket_labels, bucket_counts, strict=True)
         ],
+        "correlation": _correlation_matrix(items, rows_by_symbol),
         "note": "同一类别内按区间价格变化排序；不同币种收益未做汇率换算，不构成跨市场买卖建议。",
     }
 

@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import type { IndexCrossSection as CrossSectionData } from '@/lib/pbcioTypes'
 import { Button, Metrics, Notice, Tabs, useSelection } from '../ui'
 import { IndexCoverageMatrix } from './IndexCoverageMatrix'
+import { IndexCorrelationMatrix } from './IndexCorrelationMatrix'
 
 const MARKET_LABELS = { CN: 'A股', HK: '港股', US: '美股' } as const
 const CATEGORIES = [['宽基', '宽基'], ['行业', '行业'], ['主题', '主题']] as const
@@ -264,6 +265,7 @@ export function IndexCrossSection() {
           <ReturnChart data={data} />
           <ReturnDistribution data={data} />
           <RiskReturnScatter data={data} />
+          <IndexCorrelationMatrix data={data.correlation} />
           <ItemLinks data={data} />
           {data.missing.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-secondary">

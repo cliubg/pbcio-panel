@@ -335,3 +335,32 @@ def test_index_cross_section_sorts_returns_and_keeps_missing_items_explicit():
     assert sum(item["count"] for item in result["distribution"]) == 2
     assert result["summary"]["leader"]["symbol"] == "A.SH"
     assert result["summary"]["laggard"]["symbol"] == "B.SH"
+
+
+def test_index_cross_section_builds_pairwise_correlation_matrix():
+    asset = []
+    benchmark = []
+    asset_price = 100.0
+    benchmark_price = 100.0
+    for index in range(40):
+        if index:
+            change = (0.012, -0.006, 0.004, -0.003)[index % 4]
+            asset_price *= 1.0 + change
+            benchmark_price *= 1.0 - change * 0.7
+        day = (START + timedelta(days=index)).isoformat()
+        asset.append({"date": day, "close": asset_price})
+        benchmark.append({"date": day, "close": benchmark_price})
+
+    result = index_cross_section(
+        {"A.SH": asset, "B.SH": benchmark},
+        [{"symbol": "A.SH", "name": "A指数"}, {"symbol": "B.SH", "name": "B指数"}],
+        market="CN", category="宽基",
+    )
+
+    correlation = result["correlation"]
+    assert correlation["available"] is True
+    assert correlation["average_pairwise"] < -0.99
+    assert correlation["matrix"][0][0]["correlation"] == 1.0
+    assert correlation["matrix"][1][1]["correlation"] == 1.0
+    assert correlation["matrix"][0][1]["samples"] == 39
+    assert correlation["lowest_pair"]["correlation"] == correlation["matrix"][0][1]["correlation"]

@@ -374,6 +374,30 @@ export interface IndexCrossSection {
     laggard?: { symbol: string; name: string; period_return_pct: number }
   }
   distribution?: { label: string; count: number; pct: number }[]
+  correlation?: {
+    available: boolean
+    reason?: string
+    symbols?: { symbol: string; name: string }[]
+    matrix?: ((
+      | { correlation: number | null; samples?: number | null }
+      | null
+    )[] | null)[]
+    average_pairwise?: number
+    highest_pair?: {
+      left: { symbol: string; name: string }
+      right: { symbol: string; name: string }
+      correlation: number
+      samples: number
+    }
+    lowest_pair?: {
+      left: { symbol: string; name: string }
+      right: { symbol: string; name: string }
+      correlation: number
+      samples: number
+    }
+    minimum_observations?: number
+    note?: string
+  }
   note?: string
   generation?: number
 }
