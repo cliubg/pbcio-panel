@@ -23,6 +23,7 @@ FUND_SHARE_CODE = re.compile(r"([0-9]{6})\.(OF|SH|SZ)")
 _FUND_LEVEL_FORM = "2030-1030"
 _FIRST_SHARE_CLASS_FORM = "2030-1010"
 _MONEY_MARKET_CATEGORY = "6020-6020"
+_MISSING_NAV = (None, "", "-", "--")
 _INCOME_DENOMINATORS = {"每百份": 100, "每万份": 10000, "每百万份": 1000000}
 _INCOME_WITH_DENOMINATOR = re.compile(r"(.+?)\s*[（(](每(?:百|万|百万)份)[）)]")
 # The issuer's July 2026 factsheet lists both names under the same trading code.
@@ -80,6 +81,24 @@ def _identity(value) -> str:
 
 def _object_id(value) -> str:
     return _identity(value.get("idStr")) if isinstance(value, dict) else ""
+
+
+def _classification_code(value) -> str:
+    return str(value.get("code") or "") if isinstance(value, dict) else ""
+
+
+def _bulletin_identity(entry: dict) -> tuple[str, str, str] | None:
+    fund_id = _object_id(entry.get("fund"))
+    bulletin_id = _object_id(entry.get("uploadInfoDetail"))
+    return (fund_id, bulletin_id, entry["valuationDate"]) if fund_id and bulletin_id else None
+
+
+def _nav_record_identity(entry: dict) -> tuple[str, ...] | None:
+    bulletin = _bulletin_identity(entry)
+    if bulletin is None:
+        return None
+    return (*bulletin, str(entry["idStr"]), str(entry.get("code") or ""),
+            _classification_code(entry.get("classification")))
 
 
 def _positive(value) -> float | None:
@@ -209,8 +228,61 @@ class CsrcEidProvider(ResearchProvider):
             return result
         raw = self._pages(code, first, last)
         result = self._normalize(raw, shares, first, last, links=links, requested_symbol=symbol)
+        if result.metadata["missing_unit_nav_rows"]:
+            self._audit_blank_nav(result, raw, shares, code, first, last)
         result.metadata["market_batch"] = not code
         return result
+
+    def _audit_blank_nav(self, result: FetchResult, raw: list[dict], shares: dict, code: str,
+                         first: date, last: date) -> None:
+        valued_bulletins = {
+            _bulletin_identity(entry) for entry in raw
+            if _classification_code(entry.get("classification")) not in {"", _FUND_LEVEL_FORM}
+            and _positive(entry.get("shareNetValue")) is not None
+        } - {None}
+        fund_level = 0
+        remaining = []
+        for entry in raw:
+            if entry.get("shareNetValue") not in _MISSING_NAV:
+                continue
+            if (_classification_code(entry.get("classification")) == _FUND_LEVEL_FORM
+                    and _bulletin_identity(entry) in valued_bulletins):
+                fund_level += 1
+            else:
+                remaining.append(entry)
+        money_records = set()
+        if remaining and any(_bulletin_identity(entry) for entry in remaining):
+            try:
+                money_rows = self._pages(code, first, last, fund_type=_MONEY_MARKET_CATEGORY)
+                for entry in money_rows:
+                    fund = entry.get("fund")
+                    if not isinstance(fund, dict) or _classification_code(fund.get("fundType")) != _MONEY_MARKET_CATEGORY:
+                        raise SourceError(self.name, "invalid_data", "披露接口未确认货币基金类别")
+                money_records = {_nav_record_identity(entry) for entry in money_rows
+                                 if entry.get("shareNetValue") in _MISSING_NAV} - {None}
+                result.metadata["money_market_disclosure_check"] = "verified"
+            except SourceError:
+                # The filter clarifies blank rows. Already verified NAV still belongs to the original batch.
+                result.metadata["money_market_disclosure_check"] = "unavailable"
+        unresolved = [entry for entry in remaining if _nav_record_identity(entry) not in money_records]
+        result.metadata.update(
+            fund_level_companion_nav_rows=fund_level,
+            money_market_without_unit_nav_rows=len(remaining) - len(unresolved),
+            unresolved_unit_nav_rows=len(unresolved),
+        )
+        if result.rows and unresolved:
+            result.metadata["partial"] = True
+            failures = result.metadata["failed_symbols"]
+            seen = {item["symbol"] for item in failures}
+            for native_code in sorted({str(entry.get("code") or "") for entry in unresolved} - {""}):
+                if len(failures) >= 30:
+                    break
+                symbols = shares.get(native_code, set())
+                symbol = next(iter(symbols)) if len(symbols) == 1 else native_code
+                if symbol not in seen:
+                    failures.append({"symbol": symbol, "category": "missing_unit_nav",
+                                     "message": "原披露未提供可核验的单位净值"})
+                    seen.add(symbol)
 
     def _normalize_money_yield(self, raw: list[dict], shares: dict, first: date, last: date) -> FetchResult:
         metadata = {
@@ -229,8 +301,7 @@ class CsrcEidProvider(ResearchProvider):
             fund_id = _object_id(fund)
             fund_ids[code].add(fund_id)
             reported_shares = _SHARED_MONEY_FUND.get((code, fund_id), {})
-            classification = entry.get("classification")
-            form = classification.get("code") if isinstance(classification, dict) else ""
+            form = _classification_code(entry.get("classification"))
             share_class, share_name = reported_shares.get(form, ("", ""))
             if share_name != str(entry.get("shortName") or "").strip():
                 share_class = ""
@@ -320,10 +391,9 @@ class CsrcEidProvider(ResearchProvider):
             fund_ids[code].add(_object_id(entry.get("fund")))
             unit_nav = _positive(entry.get("shareNetValue"))
             if unit_nav is None:
-                field = "missing_unit_nav_rows" if entry.get("shareNetValue") in (None, "", "-", "--") else "invalid_nav_rows"
+                field = "missing_unit_nav_rows" if entry.get("shareNetValue") in _MISSING_NAV else "invalid_nav_rows"
                 metadata[field] += 1
-            classification = entry.get("classification")
-            form = str(classification.get("code") or "") if isinstance(classification, dict) else ""
+            form = _classification_code(entry.get("classification"))
             observations[(code, entry["valuationDate"])].append(
                 _NavDisclosure(int(entry["idStr"]), _object_id(entry.get("uploadInfoDetail")),
                                form, str(entry.get("shortName") or "").strip(),

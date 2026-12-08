@@ -10,6 +10,10 @@ _ROLES = {"fund_nav": "fund_nav_date", "fund_money_yield": "fund_yield_date"}
 
 def _verified_partition(store, entry: dict, day: str, role: str) -> bool:
     metadata = entry.get("metadata") or {}
+    if role == _ROLES["fund_nav"] and metadata.get("missing_unit_nav_rows") and (
+            metadata.get("unresolved_unit_nav_rows") != 0):
+        # Previously a batch could succeed without reconciling its blank disclosures.
+        return False
     path = Path(entry.get("path") or "")
     return bool(
         path.parts and path.parts[0] == "objects" and ".." not in path.parts

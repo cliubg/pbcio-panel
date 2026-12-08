@@ -160,7 +160,8 @@ def registered_nav(*, listed_symbol="160001.SZ", **overrides):
     return FundNavRegistrations.model_validate({"registrations": [{**fields, **overrides}]})
 
 
-def provider(monkeypatch, rows, symbols, *, alter=lambda _offset, payload: payload, page_size=4):
+def provider(monkeypatch, rows, symbols, *, alter=lambda _offset, payload: payload, page_size=4,
+             money_rows=None):
     from app.data_providers.pbcio import csrc_eid
 
     monkeypatch.setattr(csrc_eid, "_PAGE_SIZE", page_size)
@@ -173,13 +174,80 @@ def provider(monkeypatch, rows, symbols, *, alter=lambda _offset, payload: paylo
         assert request.headers["X-Requested-With"] == "XMLHttpRequest"
         start, size = args["iDisplayStart"], args["iDisplayLength"]
         requests.append(args)
+        selected = money_rows if args["fundType"] and money_rows is not None else rows
+        if isinstance(selected, int):
+            return httpx.Response(selected)
         return httpx.Response(200, json=alter(start, {
-            "iTotalRecords": len(rows), "iTotalDisplayRecords": len(rows),
-            "sEcho": str(args["sEcho"]), "aaData": rows[start:start + size],
+            "iTotalRecords": len(selected), "iTotalDisplayRecords": len(selected),
+            "sEcho": str(args["sEcho"]), "aaData": selected[start:start + size],
         }))
 
     return pbcio.create_provider("csrc_eid", {"min_interval": 0, "fund_share_symbols": symbols},
                                  client=httpx.Client(transport=httpx.MockTransport(transport))), requests
+
+
+def test_nav_audit_distinguishes_fund_layers_money_and_unresolved_shares(monkeypatch):
+    share = disclosure(1, "100011", fund=17, bulletin=71, form="2030-1010")
+    parent = disclosure(2, "100010", fund=17, bulletin=71, form="2030-1030", nav="")
+    money = disclosure(3, "100020", fund=18, bulletin=72, form="2030-1010", nav="")
+    dated_nav = disclosure(4, "100021", fund=18, bulletin=72, form="2030-1020")
+    unresolved = disclosure(5, "100030", fund=19, bulletin=71, form="2030-1030", nav="")
+
+    def typed(row):
+        return {**row, "fund": {**row["fund"], "fundType": {"code": "6020-6020"}}}
+
+    later_notice = {**unresolved, "uploadInfoDetail": {"idStr": 73}}
+    source, requests = provider(
+        monkeypatch, [share, parent, money, dated_nav, unresolved],
+        {row["code"]: {row["code"] + ".OF"} for row in (share, parent, money, dated_nav, unresolved)},
+        money_rows=[typed(money), typed(dated_nav), typed(later_notice)],
+    )
+    result = source.fetch("fund_nav", {"date": DAY})
+    assert [row["symbol"] for row in result.rows] == ["100011.OF", "100021.OF"]
+    assert [r["fundType"] for r in requests] == ["", "", "6020-6020"]
+    assert result.metadata["missing_unit_nav_rows"] == 3
+    assert result.metadata["fund_level_companion_nav_rows"] == 1
+    assert result.metadata["money_market_without_unit_nav_rows"] == 1
+    assert result.metadata["unresolved_unit_nav_rows"] == 1
+    assert result.metadata["partial"] is True
+    assert result.metadata["failed_symbols"] == [{
+        "symbol": "100030.OF", "category": "missing_unit_nav",
+        "message": "原披露未提供可核验的单位净值",
+    }]
+
+
+def test_unavailable_money_filter_preserves_nav_but_does_not_confirm_the_date(monkeypatch):
+    source, _ = provider(monkeypatch, [
+        disclosure(1, "100011", bulletin=71, form="2030-1010"),
+        disclosure(2, "100020", fund=18, bulletin=72, form="2030-1010", nav=""),
+    ], {"100011": {"100011.OF"}, "100020": {"100020.OF"}}, money_rows=403)
+    result = source.fetch("fund_nav", {"date": DAY})
+    assert [row["symbol"] for row in result.rows] == ["100011.OF"]
+    assert result.metadata["money_market_disclosure_check"] == "unavailable"
+    assert result.metadata["unresolved_unit_nav_rows"] == 1
+    assert result.metadata["partial"] is True
+
+
+def test_pending_nav_plan_rechecks_legacy_success_with_unaudited_blank_rows(tmp_path):
+    service = ResearchService(tmp_path)
+    entry = {"symbol": "100011.OF", "date": DAY, "unit_nav": 1.2, "date_role": "fund_nav_date"}
+    metadata = {"market_batch": True, "observation_kind": "fund_nav_date", "valuation_start": DAY,
+                "valuation_end": DAY, "raw_record_count": 2, "missing_unit_nav_rows": 1}
+    service.store.publish("fund_nav", "csrc_eid", [entry], metadata)
+    verified_day = "2026-12-03"
+    service.store.publish("fund_nav", "csrc_eid", [{**entry, "date": verified_day}], {
+        **metadata, "valuation_start": verified_day, "valuation_end": verified_day,
+        "unresolved_unit_nav_rows": 0, "fund_level_companion_nav_rows": 1,
+        "money_market_without_unit_nav_rows": 0,
+    })
+    service.configure_source("csrc_eid", {}, True)
+    job = service.submit("csrc_eid", "fund_nav", {"start_date": verified_day, "end_date": DAY,
+                                                 "only_pending_valuation_dates": True})["job"]
+    result = service.jobs.run_one(job["id"])["result"]
+    assert result["metadata"]["valuation_dates_published"] == [verified_day]
+    assert result["metadata"]["valuation_dates_queued"] == [DAY]
+    assert service.store.rows("fund_nav", source="csrc_eid", symbol="100011.OF",
+                              start=DAY, end=DAY)[0]["unit_nav"] == 1.2
 
 
 def test_official_market_pages_map_only_unambiguous_registered_fund_shares(monkeypatch):

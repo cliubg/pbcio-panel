@@ -5,6 +5,9 @@ import { PagedRecords, Records } from './ui'
 const FIELDS = [
   ['raw_record_count', '原始披露'],
   ['missing_unit_nav_rows', '未披露单位净值'],
+  ['fund_level_companion_nav_rows', '同公告已有份额净值的基金层记录'],
+  ['money_market_without_unit_nav_rows', '货币基金披露记录'],
+  ['unresolved_unit_nav_rows', '单位净值待核记录'],
   ['unregistered_fund_shares', '目录未匹配'],
   ['ambiguous_fund_shares', '份额待核实'],
   ['verified_nav_registrations', '登记已核验'],
@@ -71,7 +74,9 @@ export function FundNavReceipt({ metadata }: { metadata: unknown }) {
         ? <div className="flex items-baseline gap-2" key={field}><dt>{label}</dt><dd className="tabular-nums">{count.toLocaleString('zh-CN')}</dd></div>
         : null
     })}
-  </dl>{notices && unlinked.length > 0 && <details className="space-y-2">
+  </dl>{counts.money_market_disclosure_check === 'unavailable' && <p className="text-xs text-secondary">
+    货币基金披露筛选暂不可用，未确认的单位净值仍待核。
+  </p>}{notices && unlinked.length > 0 && <details className="space-y-2">
     <summary className="cursor-pointer text-xs text-secondary">查看待匹配公告（{unlinked.length} 份）</summary>
     <Records rows={unlinked} columns={[['source_product_code', '基金主代码'], ['announcement_date', '公告送出日'], ['title', '名称'], ['source_url', '原文']]} />
   </details>}{!notices && pendingShares.length > 0 && <details className="space-y-2">
