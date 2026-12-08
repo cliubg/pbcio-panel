@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from statistics import mean, pstdev
+from statistics import mean, median, pstdev
 from typing import Any
 
 from app.data_providers.pbcio.macro import TREASURY_CURVE_SYMBOL
@@ -468,6 +468,43 @@ def index_cross_section(
             "observations": len(points),
         })
     items.sort(key=lambda item: (item["period_return_pct"], item["symbol"]), reverse=True)
+    returns = [item["period_return_pct"] for item in items]
+    volatilities = [
+        item["volatility_20d"] for item in items
+        if isinstance(item.get("volatility_20d"), (int, float))
+    ]
+    drawdowns = [
+        item["drawdown_52w"] for item in items
+        if isinstance(item.get("drawdown_52w"), (int, float))
+    ]
+
+    bucket_labels = (
+        "≤ -20%", "-20% ~ -10%", "-10% ~ -5%", "-5% ~ 0%",
+        "0% ~ 5%", "5% ~ 10%", "10% ~ 20%", "> 20%",
+    )
+    bucket_counts = [0] * len(bucket_labels)
+    for value in returns:
+        if value < -20:
+            bucket = 0
+        elif value < -10:
+            bucket = 1
+        elif value < -5:
+            bucket = 2
+        elif value < 0:
+            bucket = 3
+        elif value < 5:
+            bucket = 4
+        elif value < 10:
+            bucket = 5
+        elif value < 20:
+            bucket = 6
+        else:
+            bucket = 7
+        bucket_counts[bucket] += 1
+    positive_count = sum(value > 0 for value in returns)
+    negative_count = sum(value < 0 for value in returns)
+    leader = items[0] if items else None
+    laggard = items[-1] if items else None
     return {
         "available": bool(items),
         "market": market,
@@ -477,6 +514,31 @@ def index_cross_section(
         "requested_count": len(catalog_items),
         "items": items,
         "missing": missing,
+        "summary": {
+            "positive_count": positive_count,
+            "negative_count": negative_count,
+            "unchanged_count": len(returns) - positive_count - negative_count,
+            "up_share_pct": round(positive_count / len(returns) * 100.0, 1) if returns else None,
+            "median_return_pct": round(median(returns), 2) if returns else None,
+            "average_volatility_20d": round(mean(volatilities), 2) if volatilities else None,
+            "average_drawdown_52w": round(mean(drawdowns), 2) if drawdowns else None,
+            "leader": {
+                "symbol": leader["symbol"], "name": leader["name"],
+                "period_return_pct": leader["period_return_pct"],
+            } if leader else None,
+            "laggard": {
+                "symbol": laggard["symbol"], "name": laggard["name"],
+                "period_return_pct": laggard["period_return_pct"],
+            } if laggard else None,
+        },
+        "distribution": [
+            {
+                "label": label,
+                "count": count,
+                "pct": round(count / len(returns) * 100.0, 1) if returns else 0.0,
+            }
+            for label, count in zip(bucket_labels, bucket_counts, strict=True)
+        ],
         "note": "同一类别内按区间价格变化排序；不同币种收益未做汇率换算，不构成跨市场买卖建议。",
     }
 

@@ -686,6 +686,44 @@ def test_catalog_fills_latest_cn_index_quote_from_native_repository(tmp_path):
     assert round(row["day_change_pct"], 4) == 1.0823
 
 
+def test_index_cross_section_pages_catalog_without_changing_the_research_window(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    catalog_calls = []
+    observation_calls = []
+
+    def catalog(**kwargs):
+        catalog_calls.append(kwargs)
+        return {
+            "total": 5,
+            "items": [
+                {"symbol": "A.SH", "name": "行业A", "market": "CN"},
+                {"symbol": "B.SH", "name": "行业B", "market": "CN"},
+            ],
+        }
+
+    def observations(dataset, symbol, **kwargs):
+        observation_calls.append((dataset, symbol, kwargs))
+        return {
+            "rows": [
+                {"date": "2026-09-10", "close": 100, "source": "tsp"},
+                {"date": "2026-12-08", "close": 110 if symbol == "A.SH" else 95, "source": "tsp"},
+            ],
+        }
+
+    monkeypatch.setattr(service, "catalog", catalog)
+    monkeypatch.setattr(service, "observations", observations)
+
+    result = service.index_cross_section(market="CN", category="行业", days=90, limit=2, offset=2)
+
+    assert catalog_calls == [{
+        "asset_type": "index", "market": "CN", "category": "行业", "limit": 2, "offset": 2,
+    }]
+    assert {call[2]["start"] for call in observation_calls} == {"2026-09-10"}
+    assert result["offset"] == 2
+    assert result["next_offset"] == 4
+    assert result["has_more"] is True
+
+
 def test_official_halt_isolates_conflicting_vendor_quote_without_deleting_it(tmp_path):
     service = ResearchService(tmp_path)
     service.store.publish("daily", "yahoo", [{"symbol": "SVA.US", "date": "2026-11-20", "close": 4}])

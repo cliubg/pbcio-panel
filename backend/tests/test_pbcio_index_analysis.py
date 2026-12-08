@@ -149,3 +149,11 @@ def test_index_cross_section_sorts_returns_and_keeps_missing_items_explicit():
     assert result["items"][0]["period_return_pct"] > 0
     assert result["items"][1]["period_return_pct"] < 0
     assert result["missing"] == [{"symbol": "C.SH", "name": "C指数", "reason": "日线不足，无法计算区间收益和风险"}]
+    assert result["summary"]["positive_count"] == 1
+    assert result["summary"]["negative_count"] == 1
+    assert result["summary"]["median_return_pct"] == pytest.approx(
+        (result["items"][0]["period_return_pct"] + result["items"][1]["period_return_pct"]) / 2,
+    )
+    assert sum(item["count"] for item in result["distribution"]) == 2
+    assert result["summary"]["leader"]["symbol"] == "A.SH"
+    assert result["summary"]["laggard"]["symbol"] == "B.SH"

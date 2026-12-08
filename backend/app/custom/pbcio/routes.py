@@ -154,8 +154,9 @@ def index_cross_section(
     category: str = Query("宽基", max_length=20),
     days: int = Query(366, ge=30, le=2000),
     limit: int = Query(20, ge=1, le=30),
+    offset: int = Query(0, ge=0),
 ):
-    return _service(request).index_cross_section(market, category, days, limit)
+    return _service(request).index_cross_section(market, category, days, limit, offset)
 
 
 @router.get("/sources")

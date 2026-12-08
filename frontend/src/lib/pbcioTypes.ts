@@ -253,6 +253,9 @@ export interface IndexCrossSection {
   requested_count: number
   universe_total?: number
   scan_limit?: number
+  offset?: number
+  next_offset?: number
+  has_more?: boolean
   range?: { start: string; end: string; days: number }
   items: {
     symbol: string
@@ -267,6 +270,18 @@ export interface IndexCrossSection {
     observations: number
   }[]
   missing: { symbol: string; name: string; reason: string }[]
+  summary?: {
+    positive_count: number
+    negative_count: number
+    unchanged_count: number
+    up_share_pct?: number
+    median_return_pct?: number
+    average_volatility_20d?: number
+    average_drawdown_52w?: number
+    leader?: { symbol: string; name: string; period_return_pct: number }
+    laggard?: { symbol: string; name: string; period_return_pct: number }
+  }
+  distribution?: { label: string; count: number; pct: number }[]
   note?: string
   generation?: number
 }

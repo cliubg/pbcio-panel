@@ -2906,9 +2906,11 @@ export const api = {
     request<import('./pbcioTypes').IndexRiskMatrix>('/api/custom/pbcio/index-risk-matrix'),
   pbcioIndexMarketOverview: () =>
     request<import('./pbcioTypes').IndexMarketOverview>('/api/custom/pbcio/index-market-overview'),
-  pbcioIndexCrossSection: (market: 'CN' | 'HK' | 'US' = 'CN', category = '宽基', days = 366, limit = 20) =>
+  pbcioIndexCrossSection: (market: 'CN' | 'HK' | 'US' = 'CN', category = '宽基', days = 366, limit = 20, offset = 0) =>
     request<import('./pbcioTypes').IndexCrossSection>(
-      '/api/custom/pbcio/index-cross-section?' + new URLSearchParams({ market, category, days: String(days), limit: String(limit) }),
+      '/api/custom/pbcio/index-cross-section?' + new URLSearchParams({
+        market, category, days: String(days), limit: String(limit), offset: String(offset),
+      }),
     ),
   pbcioObservations: (dataset: string, params: Record<string, string | number> = {}) =>
     request<import('./pbcioTypes').ResearchObservations>(

@@ -193,7 +193,51 @@ it('changes the index cross-section research window without leaving the overview
   await act(async () => quarter.click())
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
 
-  expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('CN', '宽基', 90)
+  expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('CN', '宽基', 90, 20, 0)
+})
+
+it('keeps the cross-section category aligned with the page filter', async () => {
+  await mount(<IndexResearch />, '/research/indices?market=CN&category=行业')
+  expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('CN', '行业', 366, 20, 0)
+})
+
+it('shows index breadth and can page through a category without losing the research window', async () => {
+  vi.mocked(api.pbcioIndexCrossSection).mockImplementation(async (_market, _category, days, _limit, offset) => ({
+    available: true, market: 'CN', category: '行业', as_of: '2026-12-08',
+    available_count: 2, requested_count: 2, universe_total: 22, scan_limit: 20,
+    offset, next_offset: (offset ?? 0) + 2, has_more: (offset ?? 0) === 0,
+    range: { start: '2025-12-08', end: '2026-12-09', days: days ?? 366 },
+    summary: {
+      positive_count: 1, negative_count: 1, unchanged_count: 0,
+      up_share_pct: 50, median_return_pct: 1.25,
+      average_volatility_20d: 18.4, average_drawdown_52w: -12.3,
+      leader: { symbol: 'A.SH', name: '行业A', period_return_pct: 8.2 },
+      laggard: { symbol: 'B.SH', name: '行业B', period_return_pct: -5.7 },
+    },
+    distribution: [
+      { label: '≤ -20%', count: 0, pct: 0 }, { label: '-20% ~ -10%', count: 0, pct: 0 },
+      { label: '-10% ~ -5%', count: 0, pct: 0 }, { label: '-5% ~ 0%', count: 1, pct: 50 },
+      { label: '0% ~ 5%', count: 0, pct: 0 }, { label: '5% ~ 10%', count: 1, pct: 50 },
+      { label: '10% ~ 20%', count: 0, pct: 0 }, { label: '> 20%', count: 0, pct: 0 },
+    ],
+    items: [
+      { symbol: 'A.SH', name: '行业A', market: 'CN', latest_date: '2026-12-08', period_return_pct: 8.2, volatility_20d: 20.1, drawdown_52w: -9.5, observations: 240 },
+      { symbol: 'B.SH', name: '行业B', market: 'CN', latest_date: '2026-12-08', period_return_pct: -5.7, volatility_20d: 16.7, drawdown_52w: -15.1, observations: 240 },
+    ],
+    missing: [], generation: 73,
+    note: '按区间价格变化排序。',
+  }))
+
+  await mount(<IndexResearch />, '/research/indices?market=CN')
+  expect(host.textContent).toContain('区间收益中位数')
+  expect(host.textContent).toContain('上涨占比')
+  expect(host.textContent).toContain('50.0%')
+  expect(host.textContent).not.toContain('%%')
+  expect(host.querySelector('[aria-label="指数区间收益分布"]')).not.toBeNull()
+
+  const next = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '下一批')!
+  await act(async () => next.click())
+  expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('CN', '宽基', 366, 20, 2)
 })
 
 it('shows an actionable index-specific gap and the existing source update entry', async () => {

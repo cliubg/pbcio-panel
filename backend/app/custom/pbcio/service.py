@@ -1032,11 +1032,17 @@ class ResearchService:
             "generation": self.store.manifest()["generation"],
         }
 
-    def index_cross_section(self, market: str = "CN", category: str = "宽基", days: int = 366, limit: int = 20) -> dict:
+    def index_cross_section(
+        self, market: str = "CN", category: str = "宽基", days: int = 366,
+        limit: int = 20, offset: int = 0,
+    ) -> dict:
         from .index_analysis import index_cross_section
         end = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         start = end - timedelta(days=days)
-        catalog = self.catalog(asset_type="index", market=market, category=category, limit=limit)
+        catalog = self.catalog(
+            asset_type="index", market=market, category=category,
+            limit=limit, offset=offset,
+        )
         rows_by_symbol = {
             item["symbol"]: self.observations(
                 "daily", item["symbol"], start=start.isoformat(), end=end.isoformat(), limit=100000,
@@ -1050,6 +1056,9 @@ class ResearchService:
             "range": {"start": start.isoformat(), "end": end.isoformat(), "days": days},
             "universe_total": catalog.get("total", len(catalog.get("items", []))),
             "scan_limit": limit,
+            "offset": offset,
+            "next_offset": offset + len(catalog.get("items", [])),
+            "has_more": offset + len(catalog.get("items", [])) < catalog.get("total", 0),
             "generation": self.store.manifest()["generation"],
         })
         return result
