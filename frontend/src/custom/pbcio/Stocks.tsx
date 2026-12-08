@@ -9,6 +9,7 @@ import { api, type KlineRow } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { PriceReminderForm } from './Reminders'
+import { IndexAnalysisPanel } from './IndexAnalysisPanel'
 import {
   AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
   Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, signedNumber, usePageContext, useSelection,
@@ -291,6 +292,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
               {(tab === 'index' || tab === 'sector') && <Tabs value={params.get('view') || 'price'} choices={[['price', '行情与技术'], ['members', '成分与权重']]} onChange={view => update({ view })} />}
               {params.get('view') === 'members' ? <><Notice error={members.error} loading={members.isLoading} empty={!members.isLoading && !members.data?.rows.length ? '该观察日以前暂无已发布的成分快照。可在数据源同步官方当前成分。' : undefined} /><Records rows={members.data?.rows ?? []} columns={[['snapshot_date', '真实快照日'], ['constituent_name', '成分'], ['constituent_symbol', '代码'], ['weight', '原披露权重'], ['effective_date', '已核生效日']]} /><p className="text-xs text-secondary">未披露权重及单只证券加入日时保留空值；当前快照不会反推为历史成分。</p></> : params.get('view') === 'financial' ? <FinancialStatements key={'financial:' + symbol} symbol={symbol} name={entity?.name || symbol} market={market} /> :
                 <InstrumentChart symbol={symbol} start={start} end={end} isIndex={tab === 'index' || tab === 'sector'} />}
+              {focus === 'index' && <IndexAnalysisPanel symbol={symbol} name={entity?.name} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
               {(tab === 'index' || tab === 'sector') && <>

@@ -33,6 +33,7 @@ from .market import AlpacaProvider, YahooProvider
 from .nasdaq import NasdaqProvider
 from .sec import SecProvider
 from .shenwan import ShenwanProvider
+from .shiller import ShillerProvider
 from .sina import SinaProvider
 from .tickflow_free import TickflowFreeProvider
 from .tushare import TushareProvider
@@ -69,6 +70,9 @@ def probe_request(name: str, config: dict | None = None) -> dict[str, Any]:
         'fuyao': ('daily', {'symbol': '000300.SH', 'asset_type': 'index', 'market': 'CN', **window}),
         'cffex': ('futures_daily', {'recent': True}),
         'csi': ('index_constituents', {'symbol': '000300.SH'}),
+        'shiller': ('index_valuation', {'symbol': 'SPX.US',
+                                     'start_date': (date.today() - timedelta(days=730)).isoformat(),
+                                     'end_date': date.today().isoformat()}),
         'sina': ('daily', {'symbol': 'AAPL.US', 'market': 'US', **window}),
     }
     if name not in definitions:
@@ -91,6 +95,7 @@ _PROVIDERS: dict[str, type[ResearchProvider]] = {
         FuyaoResearchProvider, CffexProvider,
         WindProvider,
         CsiProvider,
+        ShillerProvider,
         SinaProvider,
     )
 }
@@ -229,7 +234,7 @@ def provider_specs() -> list[dict[str, Any]]:
             [],
         ),
         "eastmoney": (
-            "东方财富公募公开数据", "真实细分类、披露规模及公开十大股票持仓，与 Tushare 档案按六位代码关联",
+            "东方财富公开指数与公募数据", "A股、港股、美股指数日线，以及公募真实细分类、披露规模与公开十大股票持仓",
             [],
         ),
         "shenwan": (
@@ -261,7 +266,11 @@ def provider_specs() -> list[dict[str, Any]]:
             ],
         ),
         "csi": (
-            "中证指数官方当前成分", "按官方 XLS 内部观察日验收指数成分截面，不推定单券加入生效日",
+            "中证指数官方成分与估值", "官方成分截面与指数市盈率日线（index-perf peg 字段），不推定单券加入生效日",
+            [],
+        ),
+        "shiller": (
+            "标普 500 长期估值", "公开 Shiller 月度数据镜像：标普 500 点位、盈利与长期国债利率，用于美股股债收益差",
             [],
         ),
         "sina": (

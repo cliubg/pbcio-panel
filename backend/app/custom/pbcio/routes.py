@@ -128,6 +128,15 @@ def catalog(
     return _service(request).catalog(q=q, market=market, asset_type=asset_type, category=category, operation=operation, investment=investment, invest_type=invest_type, exchange=exchange, security_type=security_type, common_only=common_only, offset=offset, limit=limit)
 
 
+@router.get("/index-analysis")
+def index_analysis(
+    request: Request,
+    symbol: str = Query(..., min_length=1, max_length=32),
+    bond_market: str = Query("CN", pattern="^(CN|US)$"),
+):
+    return _service(request).index_analysis(symbol, bond_market)
+
+
 @router.get("/sources")
 def sources(request: Request):
     return _service(request).sources()

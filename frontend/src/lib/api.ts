@@ -2898,6 +2898,10 @@ export const api = {
     request<{ items: import('./pbcioTypes').ResearchEntity[]; total: number; categories?: string[]; exchanges?: string[]; investment_types?: string[]; issuer_classification?: { total: number; profiles_available: number; classification_available: number; sec_reits: number; name_reit_labels: number } }>(
       '/api/custom/pbcio/catalog?' + new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
     ),
+  pbcioIndexAnalysis: (symbol: string, bondMarket: 'CN' | 'US' = 'CN') =>
+    request<import('./pbcioTypes').IndexAnalysis>(
+      '/api/custom/pbcio/index-analysis?' + new URLSearchParams({ symbol, bond_market: bondMarket }),
+    ),
   pbcioObservations: (dataset: string, params: Record<string, string | number> = {}) =>
     request<import('./pbcioTypes').ResearchObservations>(
       '/api/custom/pbcio/observations/' + encodeURIComponent(dataset) + '?' +

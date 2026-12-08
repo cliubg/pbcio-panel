@@ -960,6 +960,10 @@ class ResearchService:
                         item["day_change_pct"] = (latest[-1]["close"] / latest[-2]["close"] - 1) * 100 if len(latest) > 1 and latest[-2].get("close") else None
         return result
 
+    def index_analysis(self, symbol: str, bond_market: str = "CN") -> dict:
+        from .index_analysis import analyze
+        return analyze(self.store, symbol, bond_market)
+
     def _observation_source(self, dataset: str, symbol: str, source: str = "") -> tuple[str, list[str]]:
         routes = self.config()["routes"]
         market_route = ""

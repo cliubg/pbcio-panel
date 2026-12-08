@@ -15,7 +15,7 @@ DATA_LABELS = {
     'issuer_reference': '公司代码', 'etf_profiles': 'ETF资料', 'price_limits': '涨跌停价',
     'bond_profiles': '债券资料', 'bond_valuation': '债券估值', 'capabilities': '接口连接',
     'futures_contracts': '股指期货合约', 'futures_daily': '股指期货行情',
-    'yield_curve': '债券收益率', 'series': '经济与市场指标',
+    'yield_curve': '债券收益率', 'series': '经济与市场指标', 'index_valuation': '指数估值',
 }
 
 SOURCE_TITLES = {
@@ -24,7 +24,7 @@ SOURCE_TITLES = {
     'yahoo': 'Yahoo', 'fred': 'FRED', 'fed_h10': '美联储 H.10', 'eia': '美国能源信息署', 'treasury': '美国财政部', 'chinabond': '中债',
     'chinamoney': '中国货币网', 'choice': 'Choice', 'eastmoney': '东方财富公开数据',
     'shenwan': '申万宏源', 'hsi': '恒生指数', 'tickflow_free': 'TickFlow 美股及港股',
-    'ifind': '同花顺 iFinD', 'wind': '万得 Wind API', 'csi': '中证指数', 'sina': '新浪财经', 'cffex': '中金所日统计',
+    'ifind': '同花顺 iFinD', 'wind': '万得 Wind API', 'csi': '中证指数', 'shiller': '标普 500 长期估值', 'sina': '新浪财经', 'cffex': '中金所日统计',
 }
 
 SOURCE_TERMS = {
@@ -41,6 +41,7 @@ SOURCE_TERMS = {
     'fuyao': ('股指期货使用实际合约并与对应现货指数同日核对。', 'https://fuyao.aicubes.cn/docs/api-reference/futures-prices/'),
     'chinabond': ('公开表格按编制方原值返回标准期限。机构使用、留存和演绎范围按中债数据授权核对。', 'https://yield.chinabond.com.cn/cbweb-mn/yield_main?locale=CN'),
     'cffex': ('日统计通常在收盘后发布，使用公开 HTTP 地址。机构用途及数据留存范围须按现有授权核对。', 'http://www.cffex.com.cn/cn/rtj.html'),
+    'shiller': ('公开 Shiller 标普 500 月度数据镜像，使用时注明数据来源。', 'https://github.com/datasets/s-and-p-500'),
 }
 _CHINABOND_CURVE_CHOICES = [
     {'symbol': '', 'label': '全部三条公开曲线'},
@@ -66,6 +67,11 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['daily'] = '境内日线行情'
             elif name == 'eastmoney':
                 labels['fund_assets'] = '基金规模'
+                labels['daily'] = '指数日线'
+            elif name == 'csi':
+                labels['index_valuation'] = '指数市盈率'
+            elif name == 'shiller':
+                labels['index_valuation'] = '标普500市盈率'
             elif name in {'yahoo', 'nasdaq', 'alpaca', 'sina'}:
                 labels['daily'] = '美股日线'
             elif name in {'hsi', 'shenwan'}:
