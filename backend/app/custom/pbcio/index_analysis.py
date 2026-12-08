@@ -648,6 +648,65 @@ def _next_month(key: str) -> str:
     return f"{year + 1}-01" if month == 12 else f"{year}-{month + 1:02d}"
 
 
+def _month_point(key: str, values: dict[str, float]) -> dict[str, Any]:
+    return {
+        "year": int(key[:4]),
+        "month": int(key[5:7]),
+        "return_pct": round(values[key], 2),
+    }
+
+
+def _monthly_seasonality(
+    computed: dict[str, float], latest_month: str,
+) -> dict[str, Any]:
+    """Summarize completed calendar months without including the open month."""
+    completed = {key: value for key, value in computed.items() if key != latest_month}
+    if len(completed) < 24:
+        return {
+            "available": False,
+            "reason": f"至少需要24个完整月份才能形成季节性样本；当前只有 {len(completed)} 个",
+            "samples": len(completed),
+            "excluded_current_month": latest_month if latest_month in computed else None,
+        }
+
+    by_month: dict[int, list[str]] = {month: [] for month in range(1, 13)}
+    for key in sorted(completed):
+        by_month[int(key[5:7])].append(key)
+    months = []
+    for month, keys in by_month.items():
+        values = [completed[key] for key in keys]
+        if not values:
+            months.append({
+                "month": month, "samples": 0, "median_return_pct": None,
+                "mean_return_pct": None, "positive_pct": None,
+                "best_month": None, "worst_month": None,
+            })
+            continue
+        best_key = max(keys, key=lambda key: completed[key])
+        worst_key = min(keys, key=lambda key: completed[key])
+        months.append({
+            "month": month,
+            "samples": len(values),
+            "median_return_pct": round(median(values), 2),
+            "mean_return_pct": round(mean(values), 2),
+            "positive_pct": round(sum(value > 0 for value in values) / len(values) * 100.0, 1),
+            "best_month": _month_point(best_key, completed),
+            "worst_month": _month_point(worst_key, completed),
+        })
+
+    first, last = min(completed), max(completed)
+    return {
+        "available": True,
+        "history_start": first,
+        "history_end": last,
+        "years": len({key[:4] for key in completed}),
+        "samples": len(completed),
+        "excluded_current_month": latest_month if latest_month in computed else None,
+        "months": months,
+        "note": "季节性统计使用全部可用完整月份，剔除最后一个未封账月份；各月样本数可能不同，不补缺月，不把单一年份当稳定规律。",
+    }
+
+
 def monthly_returns(rows: list[dict[str, Any]], years: int = 3) -> dict[str, Any]:
     """Month-end published returns with gaps preserved and no forward filling."""
     points = _closes(rows)
@@ -707,12 +766,6 @@ def monthly_returns(rows: list[dict[str, Any]], years: int = 3) -> dict[str, Any
     best_key = max(selected_keys, key=lambda key: computed[key])
     worst_key = min(selected_keys, key=lambda key: computed[key])
 
-    def month_point(key: str) -> dict[str, Any]:
-        return {
-            "year": int(key[:4]), "month": int(key[5:7]),
-            "return_pct": round(computed[key], 2),
-        }
-
     return {
         "available": True,
         "as_of": points[-1][0],
@@ -720,9 +773,10 @@ def monthly_returns(rows: list[dict[str, Any]], years: int = 3) -> dict[str, Any
         "samples": len(selected_keys),
         "total_return_pct": round((compounded - 1.0) * 100.0, 2),
         "positive_month_pct": round(positive / len(selected_keys) * 100.0, 1),
-        "best_month": month_point(best_key),
-        "worst_month": month_point(worst_key),
+        "best_month": _month_point(best_key, computed),
+        "worst_month": _month_point(worst_key, computed),
         "years": year_rows,
+        "seasonality": _monthly_seasonality(computed, points[-1][0][:7]),
         "note": f"按每个自然月最后一个已发布收盘计算；缺失或不连续月份保留为空，不用前值补齐。最新月份按截至 {points[-1][0]} 的已发布收盘计算。",
     }
 

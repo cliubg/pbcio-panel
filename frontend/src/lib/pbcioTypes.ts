@@ -427,6 +427,25 @@ export interface IndexMonthlyReturns {
     observed_months?: number
     through_date?: string | null
   }[]
+  seasonality?: {
+    available: boolean
+    reason?: string
+    history_start?: string
+    history_end?: string
+    years?: number
+    samples?: number
+    excluded_current_month?: string | null
+    months?: {
+      month: number
+      samples: number
+      median_return_pct?: number | null
+      mean_return_pct?: number | null
+      positive_pct?: number | null
+      best_month?: { year: number; month: number; return_pct: number } | null
+      worst_month?: { year: number; month: number; return_pct: number } | null
+    }[]
+    note?: string
+  }
   note?: string
 }
 

@@ -65,6 +65,24 @@ beforeEach(() => {
           annual_return_pct: 5.8, positive_months: 8, negative_months: 4, flat_months: 0, observed_months: 12, through_date: '2025-12-31',
         },
       ],
+      seasonality: {
+        available: true,
+        history_start: '2023-02',
+        history_end: '2025-12',
+        years: 3,
+        samples: 34,
+        excluded_current_month: '2026-12',
+        months: Array.from({ length: 12 }, (_, index) => ({
+          month: index + 1,
+          samples: index === 0 ? 2 : 3,
+          median_return_pct: index % 3 === 0 ? 1.8 : index % 3 === 1 ? -0.9 : 0.4,
+          mean_return_pct: index % 3 === 0 ? 1.6 : index % 3 === 1 ? -0.7 : 0.5,
+          positive_pct: index % 3 === 0 ? 66.7 : index % 3 === 1 ? 33.3 : 100,
+          best_month: { year: 2025, month: index + 1, return_pct: 4.2 },
+          worst_month: { year: 2024, month: index + 1, return_pct: -2.1 },
+        })),
+        note: '季节性统计使用全部可用完整月份。',
+      },
       note: '按每个自然月最后一个已发布收盘计算。',
     },
     sources: { daily: ['tsp'], valuation: ['csi'], bond: ['chinabond'] },
@@ -110,6 +128,11 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('近三年累计')
   expect(host.textContent).toContain('2026年7月 · +8.60%')
   expect(host.querySelector('[aria-label="指数月度收益热力图"]')).not.toBeNull()
+  expect(host.textContent).toContain('月度季节性')
+  expect(host.textContent).toContain('完整月份')
+  expect(host.textContent).toContain('最强月中位')
+  expect(host.textContent).toContain('月份明细与样本数')
+  expect(host.querySelector('[aria-label="指数月度季节性剖面"]')).not.toBeNull()
   expect(host.querySelector('[aria-label="恐贪指数 62.5"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="股债收益差历史曲线"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="20日动量历史轨迹"]')).not.toBeNull()

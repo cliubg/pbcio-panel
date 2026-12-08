@@ -107,6 +107,35 @@ def test_monthly_returns_limit_the_heatmap_to_three_years():
     assert sum(row["observed_months"] for row in result["years"]) == 36
 
 
+def test_monthly_returns_summarize_completed_month_seasonality():
+    rows = []
+    price = 100.0
+    for year in range(2022, 2026):
+        for month in range(1, 13):
+            if year == 2025 and month > 1:
+                break
+            price *= 1.0 + (month - 6.5) * 0.001 + (year - 2024) * 0.003
+            rows.append({"date": f"{year}-{month:02d}-28", "close": price})
+
+    result = monthly_returns(rows)
+    seasonality = result["seasonality"]
+
+    assert seasonality["available"] is True
+    assert seasonality["samples"] == 35
+    assert seasonality["excluded_current_month"] == "2025-01"
+    assert seasonality["history_start"] == "2022-02"
+    assert seasonality["history_end"] == "2024-12"
+    assert seasonality["years"] == 3
+    january = seasonality["months"][0]
+    december = seasonality["months"][11]
+    assert january["samples"] == 2
+    assert december["samples"] == 3
+    assert january["positive_pct"] == 0.0
+    assert december["positive_pct"] == 66.7
+    assert january["best_month"]["year"] == 2024
+    assert december["worst_month"]["year"] == 2022
+
+
 def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
     result = analyze(daily_rows(500), [], bond_rows(), "SAMPLE.CN")
 
