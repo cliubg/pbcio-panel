@@ -59,7 +59,7 @@ def test_trend_metrics_report_momentum_and_drawdown():
     assert result["drawdown_52w"] <= 0
 
 
-def test_cross_market_erp_compares_two_broad_indices_with_two_bond_markets():
+def test_cross_market_erp_compares_registered_broad_indices_with_two_bond_markets():
     result = cross_market_erp(
         {"000300.SH": valuation_rows(pe=20.0), "SPX.US": valuation_rows(pe=25.0)},
         {"CN": bond_rows(level=2.0), "US": bond_rows(level=4.0)},
@@ -72,6 +72,9 @@ def test_cross_market_erp_compares_two_broad_indices_with_two_bond_markets():
     assert by_symbol["SPX.US"]["combinations"]["CN"]["latest"] == 2.0
     assert by_symbol["SPX.US"]["combinations"]["US"]["latest"] == 0.0
     assert by_symbol["SPX.US"]["combinations"]["US"]["latest_date"] == valuation_rows()[-1]["date"]
+    assert set(by_symbol) == {
+        "000300.SH", "000016.SH", "000510.SH", "000905.SH", "000852.SH", "000688.SH", "SPX.US",
+    }
 
 
 def test_cross_market_erp_preserves_the_missing_valuation_reason():

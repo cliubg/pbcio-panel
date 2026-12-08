@@ -68,8 +68,10 @@ def normalize_csi_index_valuation(
             raise SourceError("csi", "invalid_data", "中证指数估值记录格式无效")
         stamp = iso_date(item.get("tradeDate"))
         pe = numeric(item.get("peg"))
-        if not stamp or pe is None or pe <= 0:
-            raise SourceError("csi", "invalid_data", "中证指数估值缺少有效市盈率")
+        if not stamp:
+            raise SourceError("csi", "invalid_data", "中证指数估值缺少观察日")
+        if pe is None or pe <= 0:
+            continue
         day = date.fromisoformat(stamp)
         if day < start or day > end:
             raise SourceError("csi", "date_mismatch", "中证指数估值超出请求区间")
@@ -84,6 +86,8 @@ def normalize_csi_index_valuation(
             "valuation_field": "csindex.index-perf.peg",
             "record_id": f"{symbol.upper()}|{stamp}",
         })
+    if not rows:
+        raise SourceError("csi", "invalid_data", "中证指数估值缺少有效市盈率")
     rows.sort(key=lambda row: row["date"])
     return rows
 
@@ -117,7 +121,10 @@ class CsiProvider(ResearchProvider):
             "indexCode": code, "startDate": start.strftime("%Y%m%d"), "endDate": end.strftime("%Y%m%d"),
         }, headers={"Referer": "https://www.csindex.com.cn/"})
         rows = normalize_csi_index_valuation(payload, symbol, start, end)
-        return self.result(rows, source_url=url, frequency="daily", valuation_field="csindex.index-perf.peg")
+        return self.result(
+            rows, source_url=url, frequency="daily", valuation_field="csindex.index-perf.peg",
+            skipped_invalid_valuation_rows=len(payload["data"]) - len(rows),
+        )
 
     def _constituents(self, params: dict[str, Any]) -> FetchResult:
         code = str(params.get("symbol") or params.get("index_code") or "").split(".")[0]

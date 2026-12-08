@@ -242,10 +242,20 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
   expect(host.textContent).toContain('历史区间分布')
   expect(host.textContent).toContain('近 20 日 +7.0')
   expect(host.textContent).toContain('估值截止 2026-09-01，行情截止 2026-12-07')
-  expect(host.textContent).toContain('宽基基准四组合')
+  expect(host.textContent).toContain('宽基股债收益差组合')
   expect(host.textContent).toContain('沪深300')
-  expect(host.textContent).toContain('历史分位 74.5%')
-  expect(host.textContent).toContain('Z -1.40σ')
+  expect(host.textContent).toContain('74.5%')
+  expect(host.textContent).toContain('+0.68σ')
+  const benchmarkSelect = host.querySelector<HTMLSelectElement>('[aria-label="ERP宽基指数"]')!
+  const bondSelect = host.querySelector<HTMLSelectElement>('[aria-label="ERP国债基准"]')!
+  await act(async () => {
+    benchmarkSelect.value = 'SPX.US'
+    benchmarkSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    bondSelect.value = 'US'
+    bondSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(host.textContent).toContain('标普500 × 美债 10Y')
+  expect(host.textContent).toContain('-0.94%')
 })
 
 it('opens an index detail from the full directory and returns without losing its filters', async () => {

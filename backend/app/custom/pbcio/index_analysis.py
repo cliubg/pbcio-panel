@@ -15,6 +15,11 @@ from app.data_providers.pbcio.macro import TREASURY_CURVE_SYMBOL
 BOND_10Y = {"CN": "CGB.CN", "US": TREASURY_CURVE_SYMBOL}
 BROAD_BENCHMARKS = (
     ("000300.SH", "沪深300", "CN"),
+    ("000016.SH", "上证50", "CN"),
+    ("000510.SH", "中证A500", "CN"),
+    ("000905.SH", "中证500", "CN"),
+    ("000852.SH", "中证1000", "CN"),
+    ("000688.SH", "科创50", "CN"),
     ("SPX.US", "标普500", "US"),
 )
 MARKET_BENCHMARKS = (
@@ -348,7 +353,7 @@ def cross_market_erp(
             for cell in benchmark["combinations"].values()
         ),
         "benchmarks": benchmarks,
-        "note": "盈利收益率为 1/PE；债券腿分别为中债和美国财政部 10 年期收益率。四个格子的最新日期可能不同，不能把缺失日期补成当日值。",
+        "note": "盈利收益率为 1/PE；债券腿分别为中债和美国财政部 10 年期收益率。每个宽基与两种债券形成可选组合，最新日期可能不同，不能把缺失日期补成当日值。",
     }
 
 
