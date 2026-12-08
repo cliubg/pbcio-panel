@@ -152,13 +152,14 @@ function periodStart(day: string, frequency: string) {
   return date.toISOString().slice(0, 10)
 }
 
-function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableDate, latestAvailableLoading = false }: {
+function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableDate, latestAvailableLoading = false, latestAvailableError }: {
   symbol: string
   start: string
   end: string
   isIndex?: boolean
   latestAvailableDate?: string
   latestAvailableLoading?: boolean
+  latestAvailableError?: unknown
 }) {
   const { update } = useSelection()
   const [frequency, setFrequency] = useState('daily')
@@ -196,8 +197,10 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
   const hasPublishedHistory = Boolean(latestAvailableDate)
   const emptyReason = history.data?.reason || (hasPublishedHistory
     ? `${start} 至 ${end} 与已发布日期没有交集。该标的最近已有收盘数据，最新日期为 ${latestAvailableDate}；可直接查看最近一年，不需要重复同步。`
+    : latestAvailableError
+      ? '已发布历史为空，且最新覆盖日期读取失败；请展开“来源与更新”查看来源卡片和同步任务状态。'
     : isIndex
-      ? `${start} 至 ${end} 未取到 ${symbol} 的已发布日线。可先在“来源与更新”核对数据源与同步区间。`
+      ? `${start} 至 ${end} 未取到 ${symbol} 的日线；覆盖查询已经完成，但目录和最新行情都没有返回可用发布日期。请在“来源与更新”核对来源卡片和同步日志。`
       : `${start} 至 ${end} 未取到 ${symbol} 的已发布日线。请先在数据管理核对标的、来源和同步区间。`)
   const useRecentYear = () => {
     if (!latestAvailableDate) return
@@ -217,7 +220,8 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
       ['daily', '日线技术'], ['week', '周线'], ['month', '月线'],
       ...(/\.(SH|SZ|BJ)$/.test(symbol) ? [['native', '日线与分时'] as const] : []),
     ]} onChange={setFrequency} />
-    <Notice error={history.error} loading={history.isLoading || history.isFetching && !history.data?.rows.length}
+    <Notice error={history.error ?? (!latestAvailableDate ? latestAvailableError : undefined)}
+      loading={history.isLoading || history.isFetching && !history.data?.rows.length}
       empty={gapSettled && !history.data?.rows.length ? emptyReason : undefined} />
     {historySettled && !history.data?.rows.length && latestAvailableLoading && <Notice loading />}
     {gapSettled && !history.data?.rows.length && hasPublishedHistory && (
@@ -266,16 +270,22 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const selectedQuery = { q: symbol, limit: 20 }
   const selected = useQuery({ queryKey: QK.pbcioCatalog(selectedQuery), queryFn: () => api.pbcioCatalog(selectedQuery), enabled: !!symbol })
   const entity = selected.data?.items.find(row => row.symbol === symbol)
+  const directoryEntity = (directory.data?.items ?? []).find(row => row.symbol === symbol)
   const issuerCoverage = directory.data?.issuer_classification
   const quoteParams = { symbol, limit: 2 }
   const latestQuote = useQuery({ queryKey: QK.pbcioObservations('daily', quoteParams), queryFn: () => api.pbcioObservations('daily', quoteParams), enabled: !!symbol, refetchInterval: 60000 })
   const quote = latestQuote.data?.rows.at(-1)
-  const directoryLatestDate = typeof entity?.latest_date === 'string' && entity.latest_date ? entity.latest_date : undefined
+  const directoryLatestDate = typeof entity?.latest_date === 'string' && entity.latest_date
+    ? entity.latest_date
+    : typeof directoryEntity?.latest_date === 'string' && directoryEntity.latest_date
+      ? directoryEntity.latest_date
+      : undefined
   const latestPublishedDate = typeof quote?.date === 'string' ? quote.date : directoryLatestDate
   const latestPublishedPending = !latestPublishedDate && (
     selected.isLoading || selected.isFetching && !selected.data ||
     latestQuote.isLoading || latestQuote.isFetching && !latestQuote.data
   )
+  const latestPublishedError = !latestPublishedDate ? latestQuote.error ?? selected.error : undefined
   const [benchmark, setBenchmark] = useState('')
   const benchmarkSymbol = benchmark || (market === 'US' ? 'SPX.US' : '000300.SH')
   const stockComparison = useMutation({ mutationFn: () => api.pbcioCompare([symbol, benchmarkSymbol], start, end), onError: actionError })
@@ -334,7 +344,8 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
                 <InstrumentChart symbol={symbol} start={start} end={end}
                   isIndex={tab === 'index' || tab === 'sector' || entity?.asset_type === 'index'}
                   latestAvailableDate={latestPublishedDate}
-                  latestAvailableLoading={latestPublishedPending} />}
+                  latestAvailableLoading={latestPublishedPending}
+                  latestAvailableError={latestPublishedError} />}
               {focus === 'index' && <IndexAnalysisPanel symbol={symbol} name={entity?.name} start={start} end={end} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}

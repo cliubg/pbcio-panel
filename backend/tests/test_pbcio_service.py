@@ -686,6 +686,38 @@ def test_catalog_fills_latest_cn_index_quote_from_native_repository(tmp_path):
     assert round(row["day_change_pct"], 4) == 1.0823
 
 
+def test_catalog_selected_index_lookup_includes_latest_coverage_without_asset_type_filter(tmp_path):
+    from datetime import date
+
+    import polars as pl
+
+    empty = pl.DataFrame()
+    indices = pl.DataFrame([{
+        "symbol": "000001.SH",
+        "name": "上证指数",
+        "asset_type": "index",
+    }])
+    latest = pl.DataFrame([{
+        "symbol": "000001.SH",
+        "date": date(2026, 12, 8),
+        "close": 3639.59,
+        "change_pct": 0.0108228553,
+    }])
+    repo = SimpleNamespace(
+        get_instruments=lambda: empty,
+        get_index_instruments=lambda: indices,
+        get_etf_instruments=lambda: empty,
+        get_enriched_latest_asset=lambda kind: (latest, date(2026, 12, 8)),
+    )
+    service = ResearchService(tmp_path, repo)
+
+    row = service.catalog(q="000001.SH", limit=20)["items"][0]
+
+    assert row["asset_type"] == "index"
+    assert row["latest_date"] == "2026-12-08"
+    assert round(row["day_change_pct"], 4) == 1.0823
+
+
 def test_index_cross_section_pages_catalog_without_changing_the_research_window(tmp_path, monkeypatch):
     service = ResearchService(tmp_path)
     catalog_calls = []

@@ -951,10 +951,16 @@ class ResearchService:
                             investment=investment, invest_type=invest_type, exchange=exchange,
                             security_type=security_type, common_only=common_only, offset=offset, limit=limit)
         page = result["items"]
-        if asset_type == "index" and limit <= 100:
+        # The selected-security lookup is q-only, so it must receive the same
+        # latest-coverage metadata as an explicit index directory request.
+        # Otherwise an empty range can be mistaken for a missing series when the
+        # separate latest-quote probe has not returned yet.
+        if limit <= 100 and any(item.get("asset_type") == "index" for item in page):
             prices = self.store.manifest()["datasets"].get("daily", {})
             routes = self.config()["routes"]
             for item in page:
+                if item.get("asset_type") != "index":
+                    continue
                 available = [provider for provider, entries in prices.items() if item["symbol"] in entries]
                 chosen = routes.get("daily:" + item["symbol"]) or (item.get("source") if item.get("source") in available else available[-1] if available else None)
                 item["compiler"] = item.get("publisher") or item.get("compiler") or item.get("index_provider")

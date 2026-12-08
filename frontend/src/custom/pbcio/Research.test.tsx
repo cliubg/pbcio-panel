@@ -332,9 +332,10 @@ it('shows index breadth and can page through a category without losing the resea
   expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('CN', '宽基', 366, 20, 2)
 })
 
-it('shows an actionable index-specific gap and the existing source update entry', async () => {
+it('shows an index-specific coverage gap without claiming that the latest quote is available', async () => {
   await mount(<IndexResearch />, '/research/indices?market=HK&symbol=HSI.HK')
-  expect(host.textContent).toContain('可先在“来源与更新”核对数据源与同步区间')
+  expect(host.textContent).toContain('覆盖查询已经完成')
+  expect(host.textContent).toContain('核对来源卡片和同步日志')
   expect(host.textContent).toContain('来源与更新')
 })
 
@@ -392,6 +393,57 @@ it('uses catalog coverage when the latest quote request is empty for an index ra
   expect(host.textContent).toContain('最新日期为 2026-12-08')
   expect(host.textContent).toContain('不需要重复同步')
   expect(host.textContent).not.toContain('可先在“来源与更新”核对数据源与同步区间')
+})
+
+it('uses the visible directory coverage when selected-index metadata is incomplete', async () => {
+  const symbol = '000010.SH'
+  vi.mocked(api.pbcioCatalog).mockImplementation(async params => {
+    if (params?.q === symbol) {
+      return {
+        items: [{ symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基', source: 'tsp' }],
+        total: 1,
+      }
+    }
+    return {
+      items: [{ symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基', source: 'tsp', latest_date: '2026-12-08' }],
+      total: 1,
+    }
+  })
+  vi.mocked(api.pbcioObservations).mockImplementation(async (_dataset, params) => ({
+    symbol, dataset: 'daily', generation: 1, summary: {},
+    rows: params?.limit === 2 ? [] : [],
+  }))
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '', dates: [], series: {},
+  })
+
+  await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
+
+  expect(host.textContent).toContain('最新日期为 2026-12-08')
+  expect(host.textContent).toContain('不需要重复同步')
+  expect(host.textContent).not.toContain('覆盖查询已经完成')
+})
+
+it('surfaces a latest-coverage read error instead of asking for another sync', async () => {
+  const symbol = '000010.SH'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基', source: 'tsp' }],
+    total: 1,
+  })
+  vi.mocked(api.pbcioObservations).mockImplementation(async (_dataset, params) => {
+    if (params?.limit === 2) throw new Error('最新覆盖请求失败')
+    return { symbol, dataset: 'daily', rows: [], summary: {}, generation: 1 }
+  })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '', dates: [], series: {},
+  })
+
+  await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
+
+  expect(host.textContent).toContain('最新覆盖请求失败')
+  expect(host.textContent).not.toContain('核对来源卡片和同步日志')
 })
 
 it('waits for the latest quote before deciding that an index range has no published rows', async () => {
