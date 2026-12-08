@@ -73,7 +73,7 @@ def _check_candidate(store, identity):
 
 
 def _maintenance(store, args):
-    parser = argparse.ArgumentParser(prog="TSP --engine " + args.action)
+    parser = argparse.ArgumentParser(prog="PBCIO --engine " + args.action)
     parser.add_argument("--revision", type=int, required=True)
     if args.action == "install":
         parser.add_argument("--release", type=Path, required=True)
@@ -180,7 +180,7 @@ def _command(store, args, anchor=None):
 
 
 def engine_cli(bundle, data_dir, argv):
-    parser = argparse.ArgumentParser(prog="TSP --engine", description="Tivelo 桌面引擎与离线维护")
+    parser = argparse.ArgumentParser(prog="PBCIO --engine", description="Tivelo 桌面引擎与离线维护")
     parser.add_argument(
         "--report", type=Path, help="将命令输出保存为文件，适用于无控制台的桌面程序"
     )
