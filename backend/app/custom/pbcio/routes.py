@@ -152,6 +152,24 @@ def index_coverage(request: Request):
     return _service(request).index_coverage()
 
 
+@router.get("/index-relative")
+def index_relative(
+    request: Request,
+    symbol: str = Query(..., min_length=1, max_length=32),
+    benchmark: str = Query(..., min_length=1, max_length=32),
+    start_date: date | None = None,
+    end_date: date | None = None,
+):
+    try:
+        return _service(request).index_relative(
+            symbol, benchmark,
+            start_date.isoformat() if start_date else "",
+            end_date.isoformat() if end_date else "",
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/index-cross-section")
 def index_cross_section(
     request: Request,

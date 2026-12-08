@@ -2908,6 +2908,10 @@ export const api = {
     request<import('./pbcioTypes').IndexMarketOverview>('/api/custom/pbcio/index-market-overview'),
   pbcioIndexCoverage: () =>
     request<import('./pbcioTypes').IndexCoverage>('/api/custom/pbcio/index-coverage'),
+  pbcioIndexRelative: (symbol: string, benchmark: string, start_date = '', end_date = '') =>
+    request<import('./pbcioTypes').IndexRelativeAnalysis>(
+      '/api/custom/pbcio/index-relative?' + new URLSearchParams({ symbol, benchmark, start_date, end_date }),
+    ),
   pbcioIndexCrossSection: (market: 'CN' | 'HK' | 'US' = 'CN', category = '宽基', days = 366, limit = 20, offset = 0) =>
     request<import('./pbcioTypes').IndexCrossSection>(
       '/api/custom/pbcio/index-cross-section?' + new URLSearchParams({

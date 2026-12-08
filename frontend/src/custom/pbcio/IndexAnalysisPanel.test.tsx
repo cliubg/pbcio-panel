@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
 
+vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => <div>真实图表组件占位</div> }))
+
 let root: Root
 let host: HTMLDivElement
 let client: QueryClient
@@ -44,6 +46,22 @@ beforeEach(() => {
     },
     sources: { daily: ['tsp'], valuation: ['csi'], bond: ['chinabond'] },
   })
+  vi.spyOn(api, 'pbcioIndexRelative').mockResolvedValue({
+    available: true,
+    symbol: '000300.SH', benchmark: '000905.SH',
+    range: { start: '2025-12-09', end: '2026-12-08' },
+    common_start: '2025-12-09', common_end: '2026-12-08', observations: 240,
+    asset_return_pct: 8.2, benchmark_return_pct: 5.1, excess_return_pct: 3.1,
+    beta: 0.92, correlation: 0.81, tracking_error_pct: 6.4,
+    asset_volatility_20d: 18.9, benchmark_volatility_20d: 20.1, relative_volatility: 0.94,
+    asset_drawdown_52w: -8.2, benchmark_drawdown_52w: -10.1,
+    series: [
+      { symbol: '000300.SH', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 108.2 }] },
+      { symbol: '000905.SH', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 105.1 }] },
+    ],
+    note: '共同日期比较。',
+    generation: 73,
+  })
 })
 
 afterEach(async () => {
@@ -68,6 +86,10 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.querySelector('[aria-label="恐贪指数 62.5"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="股债收益差历史曲线"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="20日动量历史轨迹"]')).not.toBeNull()
+  expect(host.textContent).toContain('相对强弱')
+  expect(host.textContent).toContain('超额收益')
+  expect(host.textContent).toContain('+3.10%')
+  expect(host.querySelector('[aria-label="相对强弱基准"]')).not.toBeNull()
   const volatilityTab = [...host.querySelectorAll('button')].find(button => button.textContent === '20日波动')!
   await act(async () => volatilityTab.click())
   expect(host.querySelector('[aria-label*="20日年化波动历史轨迹"]')).not.toBeNull()

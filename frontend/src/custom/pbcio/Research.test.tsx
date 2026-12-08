@@ -78,6 +78,9 @@ beforeEach(() => {
     note: '覆盖表示目录标的是否已有已发布日线。',
     generation: 73,
   })
+  vi.spyOn(api, 'pbcioIndexRelative').mockResolvedValue({
+    available: false, reason: '共同交易日不足',
+  })
   vi.spyOn(api, 'pbcioIndexCrossSection').mockResolvedValue({
     available: false, market: 'CN', category: '宽基', available_count: 0, requested_count: 0, items: [], missing: [], generation: 1,
   })

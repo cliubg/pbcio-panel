@@ -1060,6 +1060,31 @@ class ResearchService:
             "generation": self.store.manifest()["generation"],
         }
 
+    def index_relative(self, symbol: str, benchmark: str, start: str = "", end: str = "") -> dict:
+        from .index_analysis import relative_index_analysis
+        if not start or not end:
+            end = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            start = (datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=366)).isoformat()
+        if start > end:
+            raise ValueError("起始日应早于或等于截止日")
+        asset = self.observations("daily", symbol, start=start, end=end, limit=100000)
+        benchmark_data = self.observations("daily", benchmark, start=start, end=end, limit=100000)
+        result = relative_index_analysis(
+            asset.get("rows") or [], benchmark_data.get("rows") or [],
+            asset_symbol=symbol, benchmark_symbol=benchmark,
+        )
+        result.update({
+            "symbol": symbol,
+            "benchmark": benchmark,
+            "range": {"start": start, "end": end},
+            "sources": {
+                "asset": [asset.get("source")] if asset.get("source") else [],
+                "benchmark": [benchmark_data.get("source")] if benchmark_data.get("source") else [],
+            },
+            "generation": self.store.manifest()["generation"],
+        })
+        return result
+
     def index_analysis(self, symbol: str, bond_market: str = "CN") -> dict:
         from .index_analysis import BOND_10Y, analyze
         daily = self.observations("daily", symbol, limit=100000)

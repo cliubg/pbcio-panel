@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from itertools import pairwise
 from statistics import mean, median, pstdev
 from typing import Any
 
@@ -541,6 +542,105 @@ def index_cross_section(
         ],
         "note": "同一类别内按区间价格变化排序；不同币种收益未做汇率换算，不构成跨市场买卖建议。",
     }
+
+
+def relative_index_analysis(
+    asset_rows: list[dict[str, Any]],
+    benchmark_rows: list[dict[str, Any]],
+    *,
+    asset_symbol: str,
+    benchmark_symbol: str,
+) -> dict[str, Any]:
+    """Compare an index with a benchmark only on common published dates."""
+    asset = dict(_closes(asset_rows))
+    benchmark = dict(_closes(benchmark_rows))
+    common = sorted(set(asset) & set(benchmark))
+    if len(common) < 22:
+        return {
+            "available": False,
+            "reason": "至少需要22个共同已发布交易日才能计算相对强弱",
+            "observations": len(common),
+        }
+
+    asset_prices = [asset[day] for day in common]
+    benchmark_prices = [benchmark[day] for day in common]
+    asset_returns = [
+        current / previous - 1.0
+        for previous, current in pairwise(asset_prices)
+    ]
+    benchmark_returns = [
+        current / previous - 1.0
+        for previous, current in pairwise(benchmark_prices)
+    ]
+    count = len(asset_returns)
+    mean_asset = mean(asset_returns)
+    mean_benchmark = mean(benchmark_returns)
+    covariance = sum(
+        (a - mean_asset) * (b - mean_benchmark)
+        for a, b in zip(asset_returns, benchmark_returns, strict=True)
+    ) / count
+    asset_variance = sum((a - mean_asset) ** 2 for a in asset_returns) / count
+    benchmark_variance = sum((b - mean_benchmark) ** 2 for b in benchmark_returns) / count
+    beta = covariance / benchmark_variance if benchmark_variance else None
+    correlation = (
+        covariance / math.sqrt(asset_variance * benchmark_variance)
+        if asset_variance and benchmark_variance else None
+    )
+    tracking_error = pstdev(
+        [a - b for a, b in zip(asset_returns, benchmark_returns, strict=True)]
+    ) * math.sqrt(252) * 100.0
+    asset_vol = _annualized_vol(asset_prices)
+    benchmark_vol = _annualized_vol(benchmark_prices)
+    asset_return = (asset_prices[-1] / asset_prices[0] - 1.0) * 100.0
+    benchmark_return = (benchmark_prices[-1] / benchmark_prices[0] - 1.0) * 100.0
+    asset_drawdown = _max_drawdown(asset_prices)
+    benchmark_drawdown = _max_drawdown(benchmark_prices)
+    series = []
+    for symbol, prices in ((asset_symbol, asset_prices), (benchmark_symbol, benchmark_prices)):
+        base = prices[0]
+        series.append({
+            "symbol": symbol,
+            "points": [
+                {"date": day, "value": price / base * 100.0}
+                for day, price in zip(common, prices, strict=True)
+            ],
+        })
+    return {
+        "available": True,
+        "common_start": common[0],
+        "common_end": common[-1],
+        "observations": len(common),
+        "asset_return_pct": round(asset_return, 2),
+        "benchmark_return_pct": round(benchmark_return, 2),
+        "excess_return_pct": round(asset_return - benchmark_return, 2),
+        "beta": round(beta, 2) if beta is not None else None,
+        "correlation": round(correlation, 2) if correlation is not None else None,
+        "tracking_error_pct": round(tracking_error, 2),
+        "asset_volatility_20d": round(asset_vol, 2) if asset_vol is not None else None,
+        "benchmark_volatility_20d": round(benchmark_vol, 2) if benchmark_vol is not None else None,
+        "relative_volatility": round(asset_vol / benchmark_vol, 2) if asset_vol is not None and benchmark_vol else None,
+        "asset_drawdown_52w": round(asset_drawdown, 2) if asset_drawdown is not None else None,
+        "benchmark_drawdown_52w": round(benchmark_drawdown, 2) if benchmark_drawdown is not None else None,
+        "series": series,
+        "note": "只在双方共同已发布日期上计算；不同币种、收益版本或价格调整口径未做汇率和口径转换。",
+        **({"warnings": ["双方价格口径不完全一致，区间收益和相对指标只按共同日期返回"]}
+           if asset_rows and benchmark_rows and {
+               str(row.get("price_basis") or "") for row in asset_rows[-1:]
+           } != {
+               str(row.get("price_basis") or "") for row in benchmark_rows[-1:]
+           } else {}),
+    }
+
+
+def _max_drawdown(closes: list[float]) -> float | None:
+    if len(closes) < 2:
+        return None
+    peak = closes[0]
+    worst = 0.0
+    for value in closes[1:]:
+        peak = max(peak, value)
+        worst = min(worst, value / peak - 1.0)
+    return worst * 100.0
 
 
 def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:

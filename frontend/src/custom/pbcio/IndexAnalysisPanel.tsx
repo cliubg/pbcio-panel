@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '@/lib/api'
 import type { IndexAnalysis } from '@/lib/pbcioTypes'
 import { ErpCard } from './index-analysis/ErpCard'
 import { FearGreedCard } from './index-analysis/FearGreedCard'
+import { RelativeStrengthCard } from './index-analysis/RelativeStrengthCard'
 import { RiskMatrix } from './index-analysis/RiskMatrix'
 import { TrendRiskCard } from './index-analysis/TrendRiskCard'
 import { Notice, Tabs } from './ui'
@@ -78,8 +79,23 @@ function SourceStatus({ data, symbol }: { data: IndexAnalysis; symbol: string })
   )
 }
 
-export function IndexAnalysisPanel({ symbol, name }: { symbol: string; name?: string }) {
+function preferredBenchmark(symbol: string): string {
+  if (symbol.endsWith('.US')) return symbol === 'SPX.US' ? 'NDX.US' : 'SPX.US'
+  if (symbol.endsWith('.HK')) return 'HSI.HK'
+  return symbol === '000300.SH' ? '000905.SH' : '000300.SH'
+}
+
+export function IndexAnalysisPanel({ symbol, name, start, end }: {
+  symbol: string
+  name?: string
+  start?: string
+  end?: string
+}) {
   const [bondMarket, setBondMarket] = useState<'CN' | 'US'>('CN')
+  const [relativeBenchmark, setRelativeBenchmark] = useState(() => preferredBenchmark(symbol))
+  useEffect(() => {
+    setRelativeBenchmark(preferredBenchmark(symbol))
+  }, [symbol])
   const query = useQuery({
     queryKey: ['pbcio', 'index-analysis', symbol, bondMarket],
     queryFn: () => api.pbcioIndexAnalysis(symbol, bondMarket),
@@ -91,6 +107,12 @@ export function IndexAnalysisPanel({ symbol, name }: { symbol: string; name?: st
     queryFn: api.pbcioIndexRiskMatrix,
     enabled: Boolean(symbol),
     staleTime: 300_000,
+  })
+  const relative = useQuery({
+    queryKey: ['pbcio', 'index-relative', symbol, relativeBenchmark, start || '', end || ''],
+    queryFn: () => api.pbcioIndexRelative(symbol, relativeBenchmark, start, end),
+    enabled: Boolean(symbol && relativeBenchmark),
+    staleTime: 60_000,
   })
   const data = query.data
   const asOf = data?.metrics?.as_of || data?.fear_greed?.as_of
@@ -135,6 +157,8 @@ export function IndexAnalysisPanel({ symbol, name }: { symbol: string; name?: st
             ) : <Notice empty={data.metrics?.reason || '趋势与风险数据不足'} />}
           </section>
 
+          <RelativeStrengthCard data={relative.data} loading={relative.isLoading} error={relative.error}
+            symbol={symbol} benchmark={relativeBenchmark} onBenchmarkChange={setRelativeBenchmark} />
           <SourceStatus data={data} symbol={symbol} />
         </div>
       )}

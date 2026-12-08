@@ -8,6 +8,7 @@ from app.custom.pbcio.index_analysis import (
     equity_risk_premium,
     fear_greed,
     index_cross_section,
+    relative_index_analysis,
     trend_metrics,
 )
 
@@ -135,6 +136,33 @@ def test_cross_market_index_overview_names_a_missing_market_instead_of_filling_i
     by_name = {market["name"]: market for market in result["markets"]}
     assert by_name["恒生指数"]["available"] is False
     assert "日线" in by_name["恒生指数"]["reason"]
+
+
+def test_relative_index_analysis_uses_only_common_published_dates():
+    asset = []
+    benchmark = []
+    asset_price = 100.0
+    benchmark_price = 200.0
+    for index in range(60):
+        day = (START + timedelta(days=index)).isoformat()
+        change = 0.01 if index % 2 else -0.004
+        asset_price *= 1.0 + change
+        benchmark_price *= 1.0 + change * 0.7
+        asset.append({"date": day, "close": asset_price})
+        benchmark.append({"date": day, "close": benchmark_price})
+
+    result = relative_index_analysis(
+        asset[:-3], benchmark, asset_symbol="ASSET.SH", benchmark_symbol="BENCH.SH",
+    )
+
+    assert result["available"] is True
+    assert result["common_start"] == asset[0]["date"]
+    assert result["common_end"] == asset[-4]["date"]
+    assert result["observations"] == 57
+    assert result["excess_return_pct"] != 0
+    assert result["series"][0]["points"][0]["value"] == 100.0
+    assert result["series"][1]["points"][0]["value"] == 100.0
+    assert result["tracking_error_pct"] >= 0
 
 
 def test_index_cross_section_sorts_returns_and_keeps_missing_items_explicit():

@@ -266,6 +266,33 @@ export interface IndexCoverage {
   generation: number
 }
 
+export interface IndexRelativeAnalysis {
+  available: boolean
+  reason?: string
+  symbol?: string
+  benchmark?: string
+  range?: { start: string; end: string }
+  common_start?: string
+  common_end?: string
+  observations?: number
+  asset_return_pct?: number
+  benchmark_return_pct?: number
+  excess_return_pct?: number
+  beta?: number | null
+  correlation?: number | null
+  tracking_error_pct?: number
+  asset_volatility_20d?: number | null
+  benchmark_volatility_20d?: number | null
+  relative_volatility?: number | null
+  asset_drawdown_52w?: number | null
+  benchmark_drawdown_52w?: number | null
+  series?: { symbol: string; points: { date: string; value: number }[] }[]
+  sources?: { asset: string[]; benchmark: string[] }
+  note?: string
+  warnings?: string[]
+  generation?: number
+}
+
 export interface IndexCrossSection {
   available: boolean
   market: 'CN' | 'HK' | 'US'
