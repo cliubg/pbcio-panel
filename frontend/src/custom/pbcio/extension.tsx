@@ -3,6 +3,7 @@ import { BarChart3, Landmark, Coins, ArrowLeftRight, Layers, Workflow, Activity,
 import type { FrontendExtension } from '@/extensions/types'
 
 const Stocks = lazy(() => import('./Stocks').then(module => ({ default: module.Stocks })))
+const IndexResearch = lazy(() => import('./Stocks').then(module => ({ default: module.IndexResearch })))
 const Assets = lazy(() => import('./Assets').then(module => ({ default: module.Assets })))
 const Funds = lazy(() => import('./Funds').then(module => ({ default: module.Funds })))
 const Strategies = lazy(() => import('./Strategies').then(module => ({ default: module.Strategies })))
@@ -18,6 +19,7 @@ const extension: FrontendExtension = {
   apiVersion: 1,
   routes: [
     { id: 'stocks', path: '/research/stocks', component: Stocks },
+    { id: 'indices', path: '/research/indices', component: IndexResearch },
     { id: 'bonds', path: '/research/bonds', component: Assets },
     { id: 'fx', path: '/research/fx', component: Assets },
     { id: 'commodities', path: '/research/commodities', component: Assets },

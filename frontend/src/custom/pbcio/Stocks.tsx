@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useLocation } from 'react-router-dom'
 import { AnalysisKChart } from '@/components/stock-analysis/AnalysisKChart'
 import { StockFinancialDetail } from '@/components/financials/StockFinancialDetail'
 import { FinancialSyncPanel } from '@/components/data/FinancialSyncPanel'
@@ -213,12 +212,11 @@ function InstrumentChart({ symbol, start, end, isIndex = false }: { symbol: stri
   </section>
 }
 
-export function Stocks() {
-  const location = useLocation()
+export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const { params, update } = useSelection()
   const qc = useQueryClient()
   const defaults = initialDates()
-  const tab = params.get('tab') || (location.pathname === '/indices' ? 'index' : 'overview')
+  const tab = focus === 'index' ? 'index' : (params.get('tab') || 'overview')
   const market = params.get('market') || 'CN'
   const symbol = params.get('symbol') || ''
   const start = params.get('start') || defaults.start
@@ -248,19 +246,20 @@ export function Stocks() {
   const comparison = useMutation({ mutationFn: () => api.pbcioCompare(compareSymbols, start, end), onError: actionError })
   const select = (row: ResearchRow) => update({ symbol: String(row.symbol), view: 'price', period: '', period_start: '', currency: '', accession: '' })
   return <>
-    <ResearchHeader title="股票" path={'资产研究 / 股票 / ' + (VIEWS.find(([key]) => key === tab)?.[1] ?? '指数基差')} context={{
+    <ResearchHeader title={focus === 'index' ? '指数研究' : '股票'} path={focus === 'index' ? '资产研究 / 指数研究' : '资产研究 / 股票 / ' + (VIEWS.find(([key]) => key === tab)?.[1] ?? '指数基差')} context={{
       domain: '资产研究', asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock', market: tab === 'overview' ? 'CN' : market, symbol, symbols: compareSymbols,
       start_date: start, end_date: end, dataset: params.get('view') === 'members' ? 'index_constituents' : params.get('view') === 'financial' ? 'financials' : 'daily',
       report_period: params.get('period') || '', filters: { tab, category, exchange, security_type: securityType, common_only: !!catalogParams.common_only, statement: params.get('statement') || '', source: String(quote?.source || '') },
     }} />
     <div className="pbcio-body space-y-5">
-      <Tabs value={tab === 'basis' ? 'index' : tab} choices={VIEWS} onChange={value => update({ tab: value, symbol: '', q: '', offset: '', view: '', category: '', exchange: '', security_type: '' })} />
+      {focus !== 'index' && <Tabs value={tab === 'basis' ? 'index' : tab} choices={VIEWS} onChange={value => update({ tab: value, symbol: '', q: '', offset: '', view: '', category: '', exchange: '', security_type: '' })} />}
       {tab === 'overview' ? <div className="[&>header]:hidden"><Dashboard /></div> : tab === 'basis' ? <FuturesBasis /> : <>
+        {focus === 'index' && <Tabs value={market} choices={[['CN', 'A股'], ['HK', '港股'], ['US', '美股']]} onChange={value => update({ market: value, symbol: '', offset: '', category: '', exchange: '', security_type: '' })} />}
         {tab === 'index' && <Tabs value={scope} choices={[['common', '常看指数'], ['all', '全部指数目录']]} onChange={value => update({ scope: value, offset: '', category: '' })} />}
         <div className="flex flex-wrap items-center gap-3">
-          <label className="text-sm">市场 <select aria-label="研究市场" value={market} className={inputClass} onChange={event => update({ market: event.target.value, symbol: '', offset: '', exchange: '', security_type: '' })}>
+          {focus !== 'index' && <label className="text-sm">市场 <select aria-label="研究市场" value={market} className={inputClass} onChange={event => update({ market: event.target.value, symbol: '', offset: '', exchange: '', security_type: '' })}>
             <option value="CN">A 股</option>{(tab === 'index' || tab === 'sector') && <option value="HK">港股</option>}<option value="US">美股</option>
-          </select></label>
+          </select></label>}
           <input aria-label="搜索股票或指数" className={inputClass} placeholder="名称或代码" value={search} onChange={event => update({ q: event.target.value, offset: '' })} />
           {market === 'US' && tab === 'stock' && <>
             <label className="text-sm">交易所 <select className={inputClass} value={exchange} onChange={event => update({ exchange: event.target.value, offset: '' })}><option value="">全部</option>{directory.data?.exchanges?.map(value => <option key={value}>{value}</option>)}</select></label>
@@ -374,4 +373,8 @@ function FuturesBasis() {
       ]} /></div>
     </details>
   </section>
+}
+
+export function IndexResearch() {
+  return <Stocks focus="index" />
 }

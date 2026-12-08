@@ -8,7 +8,7 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import { Funds } from './Funds'
-import { Stocks } from './Stocks'
+import { IndexResearch, Stocks } from './Stocks'
 import { Assets } from './Assets'
 import { Strategies, Tracking } from './Strategies'
 import { CatalogLayout, Records, ResearchHeader, usePageContext } from './ui'
@@ -103,6 +103,15 @@ it('keeps task parameters in an opt-in section while normal updates use the form
   expect(host.querySelector('[aria-label="同步标的"]')?.closest('details')).toBeNull()
   await act(async () => advanced.querySelector('summary')!.click())
   expect(advanced.open).toBe(true)
+})
+
+it('renders the merged index research page with A/HK/US market tabs', async () => {
+  await mount(<IndexResearch />, '/research/indices?market=HK')
+  expect(host.textContent).toContain('指数研究')
+  const buttons = [...host.querySelectorAll('button')].map(button => button.textContent?.trim())
+  expect(buttons).toContain('A股')
+  expect(buttons).toContain('港股')
+  expect(buttons).toContain('美股')
 })
 
 it('opens an index detail from the full directory and returns without losing its filters', async () => {

@@ -20,7 +20,6 @@ const Factors = lazy(() => import('./pages/Factors').then(m => ({ default: m.Fac
 const Data = lazy(() => import('./pages/Data').then(m => ({ default: m.Data })))
 const Overview = lazy(() => import('./custom/pbcio/Strategies').then(m => ({ default: m.Overview })))
 const Dashboard = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })))
-const Indices = lazy(() => import('./pages/Indices').then(m => ({ default: m.Indices })))
 const AnalysisDetail = lazy(() => import('./pages/AnalysisDetail').then(m => ({ default: m.AnalysisDetail })))
 const Branding = lazy(() => import('./pages/Branding').then(m => ({ default: m.Branding })))
 const Settings = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })))
@@ -35,7 +34,6 @@ const CORE_ROUTE_PATHS = new Set([
   '/login',
   '/overview',
   '/market-dashboard',
-  '/research/indices',
   '/analysis',
   '/analysis/:menuId',
   '/watchlist',
@@ -104,13 +102,12 @@ function RouteFallback() {
   )
 }
 
-function ResearchIndexRedirect() {
+function LegacyIndexRedirect() {
   const [params] = useSearchParams()
   const next = new URLSearchParams(params)
-  next.set('tab', 'index')
   const symbol = next.get('symbol') || ''
   if (!next.has('market')) next.set('market', symbol.endsWith('.US') ? 'US' : symbol.endsWith('.HK') ? 'HK' : 'CN')
-  return <Navigate replace to={'/research/stocks?' + next} />
+  return <Navigate replace to={'/research/indices?' + next} />
 }
 
 function LegacyOverviewRedirect() {
@@ -155,8 +152,7 @@ export const router = createBrowserRouter([
       { path: 'factors', element: <Factors /> },
       { path: 'mining', element: <MiningRedirect /> },
       { path: 'data', element: <Data /> },
-      { path: 'indices', element: <Indices /> },
-      { path: 'research/indices', element: <ResearchIndexRedirect /> },
+      { path: 'indices', element: <LegacyIndexRedirect /> },
       { path: 'branding', element: <Branding /> },
       { path: 'settings', element: <Settings /> },
       // 隐藏路由：开发者工具（不暴露在菜单，仅供调试）
