@@ -288,6 +288,8 @@ class ResearchService:
         receipt = {'source': name, 'dataset': request['dataset'], 'checked_at': now_iso(), 'published': False}
         if name == 'ifind':
             receipt['transport'] = 'http' if request['dataset'] == 'daily' else 'mcp'
+        if name == 'sec' and saved.get('config', {}).get('bulk_archive_dir'):
+            receipt['transport'] = 'archive'
         try:
             connection = resolve_credentials(spec, saved, self.data_dir)
             config = {**connection, 'retries': 0}
@@ -305,6 +307,10 @@ class ResearchService:
                 raise SourceError(name, 'empty', '接口未返回测试数据，请查看该来源的数据权限或稍后重试')
             receipt.update(status='partial' if result.metadata.get('partial') else 'succeeded', rows_received=len(result.rows),
                            message='接口可连接，但部分测试数据未返回' if result.metadata.get('partial') else '接口可连接，具体数据权限以同步结果为准' if request['dataset'] == 'capabilities' else '测试通过，已获取测试数据')
+            if receipt.get('transport') == 'archive':
+                receipt['message'] = ('本地归档可读，部分样本备案仍待核对' if result.metadata.get('partial')
+                                      else '本地归档读取通过，样本财务事实已核对')
+                receipt['archive_latest_filing_date'] = result.metadata.get('archive_latest_filing_date')
         except (SourceError, ValueError, OSError, TypeError) as exc:
             receipt.update(status='failed', error_category=exc.category if isinstance(exc, SourceError) else 'configuration' if isinstance(exc, MissingSourceCredentialError) else 'upstream',
                            message=str(exc) if isinstance(exc, (SourceError, MissingSourceCredentialError)) else '连接测试未成功，请检查配置或运行日志')
@@ -588,6 +594,8 @@ class ResearchService:
         if not result.rows and (result.metadata.get("no_new_filings") or result.metadata.get("no_new_fund_notices")):
             reason = ("所选日期内暂无基金资料或经理变更公告，保留已发布记录"
                       if result.metadata.get("no_new_fund_notices") else "官方申报目录在所选日期内暂无新财报，保留已发布记录")
+            if result.metadata.get("source_transport") == "sec_local_bulk":
+                reason = "当前本机 SEC 归档内未见所选日期的新财报，保留已发布记录"
             self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "filing_window": result.metadata.get("filing_window")})
             return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0,
                     "reason": reason, "metadata": result.metadata}

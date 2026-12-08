@@ -8,9 +8,10 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from .base import FetchResult, ResearchProvider, SourceError
+from .sec_bulk import SecBulkArchive
 from .sec_pdf import ISSUER_PAGE, discover_tsmc_pdf, parse_tsmc_pdf
 
-_PAUSE_BATCH = {"network", "permission", "rate_limit", "timeout"}
+_PAUSE_BATCH = {"network", "permission", "rate_limit", "timeout", "archive_configuration", "archive_invalid"}
 
 # Preference order is explicit because issuers use different valid XBRL concepts.
 FINANCIAL_FIELDS = {
@@ -237,6 +238,13 @@ class SecProvider(ResearchProvider):
         self._submissions: dict[str, dict[str, Any]] = {}
         self._mapping_source = "https://www.sec.gov/files/company_tickers_exchange.json"
         self._mapping_status = "official"
+        directory = str(self.config.get("bulk_archive_dir") or "").strip()
+        self._bulk_archive = SecBulkArchive(directory) if directory else None
+
+    def request(self, method: str, url: str, **kwargs: Any):
+        if self._bulk_archive is not None:
+            raise SourceError(self.name, "archive_configuration", "当前 SEC 连接为本地归档，请在卡片切换到在线连接后取数")
+        return super().request(method, url, **kwargs)
 
     def get_json(self, url: str, **kwargs: Any) -> Any:
         headers = {"Accept": "application/json", **kwargs.pop("headers", {})}
@@ -247,9 +255,13 @@ class SecProvider(ResearchProvider):
             return self._issuers
         url = "https://www.sec.gov/files/company_tickers_exchange.json"
         try:
-            data = self.get_json(url)
+            if self._bulk_archive is not None:
+                data = self._bulk_archive.ticker_directory()
+                self._mapping_status = "local_archive_requires_issuer_verification"
+            else:
+                data = self.get_json(url)
         except SourceError as exc:
-            if exc.category == "rate_limit" or not self.config.get("allow_identifier_mirror", True):
+            if self._bulk_archive is not None or exc.category == "rate_limit" or not self.config.get("allow_identifier_mirror", True):
                 raise
             # This archived snapshot is a locator only. Each current ticker is
             # verified against the official issuer submission before use.
@@ -309,12 +321,14 @@ class SecProvider(ResearchProvider):
                 try:
                     catalog = self._catalog()
                 except SourceError as exc:
-                    if exc.category == "rate_limit":
+                    if self._bulk_archive is not None or exc.category == "rate_limit":
                         raise
                     catalog = []
                 lookup = {row["native_symbol"].replace("-", "."): row["cik"] for row in catalog}
                 cik = lookup.get(symbol.replace("-", "."), "")
             if not cik:
+                if self._bulk_archive is not None:
+                    raise SourceError(self.name, "not_found", "该证券在本机 SEC 归档中尚未匹配到发行人")
                 cik = self._search_cik(symbol)
         if not cik.isdigit():
             raise SourceError(self.name, "not_found", "该证券尚未匹配到 SEC 发行人代码")
@@ -341,7 +355,7 @@ class SecProvider(ResearchProvider):
 
     def _edgar_document(self, path: str, label: str) -> dict[str, Any]:
         try:
-            document = self.get_json(f"https://data.sec.gov/{path}")
+            document = self._bulk_archive.document(path) if self._bulk_archive is not None else self.get_json(f"https://data.sec.gov/{path}")
             if not isinstance(document, dict):
                 raise SourceError(self.name, "invalid_data", "返回格式不正确")
         except SourceError as exc:
@@ -416,6 +430,53 @@ class SecProvider(ResearchProvider):
         return result
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
+        archive = self._bulk_archive
+        if archive is None:
+            return self._fetch(dataset, params)
+        if archive.active:
+            return self._describe_archive(self._fetch(dataset, params))
+        with archive:
+            self._issuers = None
+            self._submissions.clear()
+            result = self._describe_archive(self._fetch(dataset, params))
+            archive.verify_unchanged()
+            return result
+
+    def _describe_archive(self, result: FetchResult) -> FetchResult:
+        result.metadata["source_transport"] = "sec_local_bulk"
+        cik = str(result.metadata.get("cik") or "").zfill(10)
+        issuer = self._submissions.get(cik)
+        if issuer is not None:
+            recent = issuer.get("filings", {}).get("recent", {})
+            observed = [(stamp, form) for form, stamp in zip(recent.get("form") or [], recent.get("filingDate") or [], strict=False)
+                        if isinstance(form, str) and form and isinstance(stamp, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", stamp)]
+            latest_date, latest_form = max(observed, default=(None, None))
+            result.metadata.update(archive_latest_filing_date=latest_date, archive_latest_filing_form=latest_form)
+            if self._bulk_archive:
+                for role, filename in (("submission", f"submissions/CIK{cik}.json"),
+                                       ("companyfacts", f"api/xbrl/companyfacts/CIK{cik}.json")):
+                    if digest := self._bulk_archive.digests.get(filename):
+                        result.metadata[f"{role}_sha256"] = digest
+        return result
+
+    def _match_archive_filings(self, rows: list[dict[str, Any]], symbol: str, cik: str, as_of: str | None) -> list[dict]:
+        if not rows:
+            return []
+        params = {"symbol": symbol, "cik": cik, "forms": sorted(FORMS), "as_of": as_of,
+                  "start_date": min(row["filing_date"] for row in rows)}
+        indexed = self._fetch("filings", params).rows
+        known = {filing["accession"]: (filing["form"], filing["date"]) for filing in indexed}
+        if any(row["accession"] not in known for row in rows):
+            try:
+                history = self._fetch("filings", {**params, "include_history": True}).rows
+            except SourceError as exc:
+                if exc.category != "archive_missing_issuer":
+                    raise
+            else:
+                known.update({filing["accession"]: (filing["form"], filing["date"]) for filing in history})
+        return [row for row in rows if known.get(row["accession"]) == (row["form"], row["filing_date"])]
+
+    def _fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
         params = dict(params or {})
         if dataset in {"company_profiles", "financials", "filings"} and "symbols" in params:
             return self._fetch_batch(dataset, params)
@@ -462,11 +523,22 @@ class SecProvider(ResearchProvider):
             if str(data.get("cik") or "").lstrip("0") != cik.lstrip("0"):
                 raise SourceError(self.name, "identity", "SEC 财务响应与请求发行人不一致")
             rows = normalize_companyfacts(data, symbol, as_of=params.get("as_of"))
+            unmatched = 0
+            if self._bulk_archive is not None:
+                matched = self._match_archive_filings(rows, symbol, cik, params.get("as_of"))
+                unmatched = len(rows) - len(matched)
+                rows = matched
             coverage = financial_statement_coverage(rows, self._submission(cik), as_of=params.get("as_of"))
+            if self._bulk_archive is not None:
+                coverage.update(coverage_scope="local_companyfacts_checked_against_submissions", archive_unmatched_financial_rows=unmatched)
+                if unmatched:
+                    coverage.update(partial=True, failed_symbols=[{
+                        "symbol": symbol, "category": "archive_identity", "message": "部分归档财务事实未匹配到同日同表单申报",
+                    }])
             if cik == "0001046179" and coverage["financial_gap"]:
                 original_coverage = coverage["structured_through"]
                 fallback = {"status": "disabled"}
-                if self.config.get("issuer_pdf_fallback", False):
+                if self._bulk_archive is None and self.config.get("issuer_pdf_fallback", False):
                     try:
                         if coverage["latest_annual_filing_period"] != "2025-12-31":
                             raise SourceError(self.name, "document_maintenance", "该年度台积电 PDF 模板尚未验收，需人工核对与维护；保留 API 三表")

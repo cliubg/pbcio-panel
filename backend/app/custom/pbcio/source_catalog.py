@@ -35,7 +35,7 @@ SOURCE_TERMS = {
     'eia': ('使用时请注明数据由美国能源信息署发布。', 'https://www.eia.gov/about/copyrights_reuse.php'),
     'chinamoney': ('交易中心市场数据的程序化获取、留存和使用须核对书面许可。请按机构获准的数据范围配置。', 'https://www.chinamoney.com.cn/chinese/xxcpjjjsq/'),
     'tickflow_free': ('无密钥接口提供历史日线。银行使用前应核对现有权益是否覆盖所用服务及证券市场。', 'https://docs.tickflow.org/zh-Hans/quickstart'),
-    'sec': ('按 SEC 的访问说明填写应用名和项目联系邮箱。该字段随取数请求发送给 SEC。接口拒绝访问时，可在任务中查看失败环节。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
+    'sec': ('在线取数按 SEC 的访问说明填写应用名和项目联系邮箱。该字段随在线请求发送给 SEC。接口拒绝访问时，可在任务中查看失败环节。', 'https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data'),
     'wind': ('使用已有的 Wind API 配置与数据权益。资料、净值和日线分别核对权限。', 'https://aifinmarket.wind.com.cn/'),
     'ifind': ('按已开通的账户权限选择 HTTP API 或 MCP。两种连接各自测试。', 'https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/deploy.html'),
     'fuyao': ('股指期货使用实际合约并与对应现货指数同日核对。', 'https://fuyao.aicubes.cn/docs/api-reference/futures-prices/'),

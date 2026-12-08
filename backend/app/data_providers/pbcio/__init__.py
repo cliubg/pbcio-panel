@@ -76,6 +76,8 @@ def probe_request(name: str, config: dict | None = None) -> dict[str, Any]:
     dataset, params = definitions[name]
     if name == 'ifind' and (config or {}).get('http_api') is True:
         dataset, params = 'daily', {'symbol': '600000.SH', **window}
+    if name == 'sec' and (config or {}).get('bulk_archive_dir'):
+        dataset, params = 'financials', {'symbol': 'AAPL.US'}
     return {'source': name, 'dataset': dataset, 'params': params}
 
 _PROVIDERS: dict[str, type[ResearchProvider]] = {
@@ -132,6 +134,7 @@ def provider_specs() -> list[dict[str, Any]]:
             "SEC EDGAR", "美国上市公司申报目录及 US GAAP、IFRS 已披露财务字段",
             [
                 _field("user_agent", "应用名与联系邮箱（SEC 请求标识）", default="PBCIO research data client"),
+                _field("bulk_archive_dir", "本地 SEC 归档文件夹"),
                 _field("allow_identifier_mirror", "主目录不可用时使用候选映射并向 SEC 核验", default=True),
                 _field("issuer_pdf_fallback", "可选低频补充：核验台积电 FY2025 官网同份 20-F PDF", default=False),
                 _field("cik_map", "已核实的发行人代码映射", default={}),

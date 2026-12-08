@@ -23,6 +23,8 @@
 
 从「设置 → 数据源 → SEC」配置应用名和项目联系邮箱。工作台会把该字段随请求发给 SEC。批量财报以已登记证券为范围，每家发行人保存自己的报表覆盖。访问受限时，任务会显示停止的环节和本批剩余标的。[SEC 访问说明](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 
+也可在同一张卡片填写本地 SEC 归档文件夹。把官方的 `submissions.zip` 和 `companyfacts.zip` 保持原名放入该目录。首次匹配证券时可同时放入官方的 `company_tickers_exchange.json`。工作台用归档中的发行人档案核对交易代码，按相同备案号、申报日和表单核对财务事实。无法对应的结果列在回执中。财务页列出三表共同覆盖截止日，以及归档内最新可见申报的日期和表单。 [SEC 官方批量数据](https://www.sec.gov/search-filings/edgar-application-programming-interfaces#bulk-data) · [SEC 官方证券与发行人映射](https://www.sec.gov/files/company_tickers_exchange.json)
+
 手动补历史使用报告期。定时任务先按申报日查看官方申报目录，有新申报时更新结构化财务字段。没有新申报时沿用本地报表，任务会记录本次检查结果。
 
 ## 自选、提醒与研究助手

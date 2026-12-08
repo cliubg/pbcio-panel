@@ -50,7 +50,7 @@ function FinancialStatements({ symbol, name, market }: { symbol: string; name: s
   })
   const running = useQuery({ queryKey: QK.pbcioJob(jobId), queryFn: () => api.pbcioJob(jobId), enabled: !!jobId, refetchInterval: queryState => ['queued', 'running'].includes(queryState.state.data?.job.status || 'queued') ? 3000 : false })
   useEffect(() => {
-    if (running.data?.job.status === 'succeeded') {
+    if (running.data?.job.status === 'succeeded' || running.data?.job.status === 'partial') {
       qc.invalidateQueries({ queryKey: QK.pbcioObservations('financials', { symbol }) })
       qc.invalidateQueries({ queryKey: QK.pbcioObservations('filings', { symbol }) })
     }
@@ -122,6 +122,12 @@ function FinancialStatements({ symbol, name, market }: { symbol: string; name: s
     </div>
     <Notice error={financials.error ?? filings.error} loading={financials.isLoading} />
     <p className="text-xs text-secondary">{financialMetadata.companyfacts_structured_through ? 'API 标准三表截止' : financialMetadata.structured_through ? '来源三表共同截止' : '同类结构化最近截止'} {String(financialMetadata.companyfacts_structured_through || financialMetadata.structured_through || periods[0] || '尚无')} · 最近同类原件提交 {String(latestFiling?.filing_date || '尚无')} {latestFiling?.source_url ? <a href={String(latestFiling.source_url)} target="_blank" rel="noreferrer" className="text-accent underline">查看原件 ↗</a> : ''}。当前已存原件提取数据的口径另列。</p>
+    {financialMetadata.source_transport === 'sec_local_bulk' && <p className="text-xs text-secondary">
+      SEC 本地归档 · 归档内最新申报 {String(financialMetadata.archive_latest_filing_date || '尚无')}
+      {typeof financialMetadata.archive_latest_filing_form === 'string' && '（' + financialMetadata.archive_latest_filing_form + '）'}
+      {typeof financialMetadata.archive_unmatched_financial_rows === 'number' && financialMetadata.archive_unmatched_financial_rows > 0
+        && ' · 待核财务记录 ' + financialMetadata.archive_unmatched_financial_rows + ' 条'}
+    </p>}
     {financialGap && <Notice empty={'API 覆盖说明：' + String(financialGap.message) + ' 报告期 ' + String(financialGap.period_end)} />}
     {view === 'filings' ? <Records rows={[...(filings.data?.rows ?? [])].sort((a, b) => String(b.filing_date).localeCompare(String(a.filing_date)))} columns={[['filing_date', '提交日期'], ['form', '文书'], ['period_end', '报告截止'], ['source_url', '原件']]} /> : <>
       {target && <div className="text-sm text-secondary">

@@ -12,7 +12,7 @@ import { KlineBatchReceipt } from './KlineBatchReceipt'
 
 const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '已跳过', cancelled: '已取消' }
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
-const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'python_executable', 'credential_file', 'http_api', 'refresh_token', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill', 'refresh_fund_catalog'])
+const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'python_executable', 'credential_file', 'http_api', 'refresh_token', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill', 'refresh_fund_catalog', 'bulk_archive_dir'])
 const IFIND_MCP_FIELDS = new Set(['mcp_config_path', 'mcp_url', 'server', 'server_mapping', 'authorization', 'authorization_env', 'authorization_keychain_service', 'authorization_keychain_account'])
 const IFIND_HTTP_FIELDS = new Set(['refresh_token', 'refresh_token_env'])
 const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
@@ -145,6 +145,7 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
       <div className="pbcio-form-grid">{fields.filter(field => PRIMARY.has(field.name)).map(renderField)}</div>
       {useIfindHttp && <p className="text-xs text-secondary">HTTP 目前支持日线。保存后会暂停这张卡片上需要 MCP 的更新计划。</p>}
       {source.source_name === 'csrc_eid' && <p className="text-xs text-secondary">证监会披露无需密钥。开启目录更新后，全市场批次先检查当日扶摇目录，按需使用原扶摇连接刷新。</p>}
+      {source.source_name === 'sec' && <p className="text-xs text-secondary">填写文件夹可使用本地 submissions.zip 与 companyfacts.zip。首次证券匹配可在同一目录放入 company_tickers_exchange.json。<a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces#bulk-data" className="ml-2 text-accent underline" target="_blank" rel="noreferrer">SEC 官方批量文件</a></p>}
       {!fields.some(field => PRIMARY.has(field.name)) && <p className="text-sm text-secondary">该来源不需要密钥。</p>}
       {fields.some(field => !PRIMARY.has(field.name)) && <details className="rounded-btn border border-border/60 p-3"><summary className="cursor-pointer text-sm text-secondary">高级设置</summary><div className="mt-3 pbcio-form-grid">{fields.filter(field => !PRIMARY.has(field.name)).map(renderField)}</div></details>}</>}
       <div className="flex flex-wrap items-center gap-3">{!embedded && <Button onClick={() => save.mutate()} disabled={save.isPending || toggleSource.isPending}>保存配置</Button>}<Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending || nativeAvailable === false}>{embedded ? '测试研究数据' : '测试连接'}</Button><Button onClick={() => setShowUsage(true)} disabled={!enabled || nativeAvailable === false}>套用</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
@@ -153,6 +154,8 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
         {String(connection.message || '')}
         {connection.transport === 'http' && ' · HTTP 接口'}
         {connection.transport === 'mcp' && ' · MCP 接口'}
+        {connection.transport === 'archive' && ' · 本地归档'}
+        {typeof connection.archive_latest_filing_date === 'string' && ` · 归档内最新样本申报 ${connection.archive_latest_filing_date}`}
         {checkedLabel && ` · 测试范围 ${checkedLabel}`}
         {sampleRows !== null && ` · 收到 ${sampleRows.toLocaleString('zh-CN')} 条样本`}
       </p>}
