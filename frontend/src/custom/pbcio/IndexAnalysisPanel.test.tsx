@@ -100,6 +100,26 @@ beforeEach(() => {
       { symbol: '000300.SH', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 108.2 }] },
       { symbol: '000905.SH', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 105.1 }] },
     ],
+    monthly_relative: {
+      available: true,
+      samples: 11,
+      positive_month_pct: 63.6,
+      mean_excess_pct: 0.42,
+      best_month: {
+        year: 2026, month: 4, asset_return_pct: 5.8, benchmark_return_pct: 2.1, excess_return_pct: 3.7,
+      },
+      worst_month: {
+        year: 2025, month: 9, asset_return_pct: -3.2, benchmark_return_pct: -0.8, excess_return_pct: -2.4,
+      },
+      rows: Array.from({ length: 11 }, (_, index) => ({
+        year: index < 1 ? 2025 : 2026,
+        month: index < 1 ? 12 : index,
+        asset_return_pct: index % 3 === 0 ? 2.8 : index % 3 === 1 ? -1.2 : 0.8,
+        benchmark_return_pct: index % 3 === 0 ? 1.1 : index % 3 === 1 ? -0.7 : 0.2,
+        excess_return_pct: index % 3 === 0 ? 1.7 : index % 3 === 1 ? -0.5 : 0.6,
+      })),
+      note: '按月末共同已发布日期计算。',
+    },
     note: '共同日期比较。',
     generation: 73,
   })
@@ -140,6 +160,10 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('超额收益')
   expect(host.textContent).toContain('+3.10%')
   expect(host.querySelector('[aria-label="相对强弱基准"]')).not.toBeNull()
+  expect(host.textContent).toContain('月度超额分解')
+  expect(host.textContent).toContain('月度胜率')
+  expect(host.textContent).toContain('2026年4月 · +3.70%')
+  expect(host.querySelector('[aria-label="指数相对基准月度超额分解"]')).not.toBeNull()
   const volatilityTab = [...host.querySelectorAll('button')].find(button => button.textContent === '20日波动')!
   await act(async () => volatilityTab.click())
   expect(host.querySelector('[aria-label*="20日年化波动历史轨迹"]')).not.toBeNull()

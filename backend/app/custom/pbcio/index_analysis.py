@@ -605,6 +605,7 @@ def relative_index_analysis(
                 for day, price in zip(common, prices, strict=True)
             ],
         })
+    monthly_relative = _monthly_relative_excess(asset, benchmark, common)
     return {
         "available": True,
         "common_start": common[0],
@@ -622,6 +623,7 @@ def relative_index_analysis(
         "asset_drawdown_52w": round(asset_drawdown, 2) if asset_drawdown is not None else None,
         "benchmark_drawdown_52w": round(benchmark_drawdown, 2) if benchmark_drawdown is not None else None,
         "series": series,
+        "monthly_relative": monthly_relative,
         "note": "只在双方共同已发布日期上计算；不同币种、收益版本或价格调整口径未做汇率和口径转换。",
         **({"warnings": ["双方价格口径不完全一致，区间收益和相对指标只按共同日期返回"]}
            if asset_rows and benchmark_rows and {
@@ -646,6 +648,56 @@ def _max_drawdown(closes: list[float]) -> float | None:
 def _next_month(key: str) -> str:
     year, month = (int(part) for part in key.split("-", 1))
     return f"{year + 1}-01" if month == 12 else f"{year}-{month + 1:02d}"
+
+
+def _monthly_relative_excess(
+    asset: dict[str, float], benchmark: dict[str, float], common: list[str],
+) -> dict[str, Any]:
+    """Split common-range excess return into completed month-end intervals."""
+    month_end: dict[str, tuple[str, float, float]] = {}
+    for day in common:
+        month_end[day[:7]] = (day, asset[day], benchmark[day])
+    keys = sorted(month_end)
+    if not keys:
+        return {"available": False, "reason": "没有共同发布月份", "rows": []}
+    latest = keys[-1]
+    rows = []
+    for previous_key, key in pairwise(keys):
+        if key == latest or _next_month(previous_key) != key:
+            continue
+        previous = month_end[previous_key]
+        current = month_end[key]
+        if previous[1] <= 0 or previous[2] <= 0:
+            continue
+        asset_return = (current[1] / previous[1] - 1.0) * 100.0
+        benchmark_return = (current[2] / previous[2] - 1.0) * 100.0
+        rows.append({
+            "year": int(key[:4]),
+            "month": int(key[5:7]),
+            "asset_return_pct": round(asset_return, 2),
+            "benchmark_return_pct": round(benchmark_return, 2),
+            "excess_return_pct": round(asset_return - benchmark_return, 2),
+        })
+    if len(rows) < 3:
+        return {
+            "available": False,
+            "reason": f"至少需要3个完整共同月份才能分解月度超额；当前只有 {len(rows)} 个",
+            "samples": len(rows),
+            "rows": rows,
+        }
+    excess = [row["excess_return_pct"] for row in rows]
+    best = max(rows, key=lambda row: row["excess_return_pct"])
+    worst = min(rows, key=lambda row: row["excess_return_pct"])
+    return {
+        "available": True,
+        "samples": len(rows),
+        "positive_month_pct": round(sum(value > 0 for value in excess) / len(excess) * 100.0, 1),
+        "mean_excess_pct": round(mean(excess), 2),
+        "best_month": best,
+        "worst_month": worst,
+        "rows": rows,
+        "note": "按月末共同已发布日期计算；剔除最后一个未封账月。月度超额为当前指数月收益减基准月收益，用于分解，不替代区间超额收益。",
+    }
 
 
 def _month_point(key: str, values: dict[str, float]) -> dict[str, Any]:

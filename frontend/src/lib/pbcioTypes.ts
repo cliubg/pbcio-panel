@@ -301,6 +301,35 @@ export interface IndexRelativeAnalysis {
   asset_drawdown_52w?: number | null
   benchmark_drawdown_52w?: number | null
   series?: { symbol: string; points: { date: string; value: number }[] }[]
+  monthly_relative?: {
+    available: boolean
+    reason?: string
+    samples?: number
+    positive_month_pct?: number
+    mean_excess_pct?: number
+    best_month?: {
+      year: number
+      month: number
+      asset_return_pct: number
+      benchmark_return_pct: number
+      excess_return_pct: number
+    }
+    worst_month?: {
+      year: number
+      month: number
+      asset_return_pct: number
+      benchmark_return_pct: number
+      excess_return_pct: number
+    }
+    rows?: {
+      year: number
+      month: number
+      asset_return_pct: number
+      benchmark_return_pct: number
+      excess_return_pct: number
+    }[]
+    note?: string
+  }
   sources?: { asset: string[]; benchmark: string[] }
   note?: string
   warnings?: string[]

@@ -223,7 +223,7 @@ def test_relative_index_analysis_uses_only_common_published_dates():
     benchmark = []
     asset_price = 100.0
     benchmark_price = 200.0
-    for index in range(60):
+    for index in range(140):
         day = (START + timedelta(days=index)).isoformat()
         change = 0.01 if index % 2 else -0.004
         asset_price *= 1.0 + change
@@ -238,11 +238,22 @@ def test_relative_index_analysis_uses_only_common_published_dates():
     assert result["available"] is True
     assert result["common_start"] == asset[0]["date"]
     assert result["common_end"] == asset[-4]["date"]
-    assert result["observations"] == 57
+    assert result["observations"] == 137
     assert result["excess_return_pct"] != 0
     assert result["series"][0]["points"][0]["value"] == 100.0
     assert result["series"][1]["points"][0]["value"] == 100.0
     assert result["tracking_error_pct"] >= 0
+    monthly = result["monthly_relative"]
+    assert monthly["available"] is True
+    assert monthly["samples"] == 3
+    assert len(monthly["rows"]) == 3
+    assert all(
+        row["excess_return_pct"] == pytest.approx(
+            row["asset_return_pct"] - row["benchmark_return_pct"], abs=0.01,
+        )
+        for row in monthly["rows"]
+    )
+    assert 0 <= monthly["positive_month_pct"] <= 100
 
 
 def test_index_cross_section_sorts_returns_and_keeps_missing_items_explicit():
