@@ -10,7 +10,7 @@ PBCIO 的源码构建、启动和升级见[安装与首次运行](./guide/quick-
 
 以下 `shy3130/tick-stock-panel` 镜像运行上游 TSP。PBCIO 镜像和安装包以[本仓库正式发行记录](./guide/releases.md)为准。
 
-Docker 镜像工作流在推送到 `main`、推送 `v*` 标签或手动运行时构建多架构镜像（`linux/amd64`、`linux/arm64`）并发布到 GHCR。手动选择候选分支构建时会上传提交 SHA 对应的镜像标签。按目标版本选择镜像标签后即可直接拉取运行。[构建工作流](../.github/workflows/docker.yml)
+本仓库的 Docker 工作流在 GitHub 的两种 Linux 架构上验收 PBCIO 源码镜像。PBCIO 容器当前从源码构建使用，正式安装包和镜像以本仓库发布记录为准。 [容器构建验证](../.github/workflows/docker.yml)
 
 ```bash
 docker run -d --name tsp -p 3018:3018 -e DATA_DIR=/app/data -v "${PWD}/data:/app/data" ghcr.io/shy3130/tick-stock-panel:latest
@@ -21,8 +21,6 @@ docker run -d --name tsp -p 3018:3018 -e DATA_DIR=/app/data -v "${PWD}/data:/app
 - 自定义绝对数据路径会原样保留,需要把宿主机目录挂载到相同目标。Compose 用户需要同时调整 `environment` 和 `volumes`,仅修改 `.env` 不会覆盖 Compose 中明确指定的路径。
 - 自定义数据源等服务跑在宿主机、容器内需通过 `host.docker.internal` 访问时,Linux 的 `docker run` 要在命令里加 `--add-host=host.docker.internal:host-gateway`(Docker Desktop 的 macOS/Windows 默认已可解析;方式 B 的 compose 已在 `extra_hosts` 配好),否则报 `Name or service not known`。
 - 镜像默认包含 Tivelo 回测引擎。老 CPU（无 AVX2）请用方式 B 通过 `BACKEND_EXTRAS=legacy-cpu` 自构建。
-- 跑自己改过的代码:fork 后到仓库 Actions 页启用 workflow(fork 默认禁用),构建出的 `ghcr.io/<你的用户名>/tick-stock-panel` 用法相同。
-- 想要 compose 全套挂载(`.env` / `tiers.yaml` / 数据卷):参考根目录 `docker-compose.yml`,把 `build:` 段换成 `image: ghcr.io/shy3130/tick-stock-panel:latest`。
 
 更新到新版本:
 
@@ -39,13 +37,15 @@ docker rm -f tsp
 
 ## 方式 B:Docker Compose(本地构建,全套挂载)
 
+在干净的 PBCIO 源码目录运行。已有部署保留自己的 `.env` 与宿主机数据目录，可先用另一个目录和端口试运行。
+
 ```bash
 cp .env.example .env
-docker compose up --build
-# 打开 http://localhost:3018
+HOST=127.0.0.1 docker compose up --build
+# 打开 http://127.0.0.1:3018
 ```
 
-Docker 采用两阶段构建,前端 dist 拷进后端镜像,**单容器**运行,数据完全在自己手里。
+工作台由同一容器提供应用页面和后台，数据写入挂载的宿主机 `data/`。镜像依据锁文件安装工作台依赖，保留 OCR、Codex CLI 和原数据源设置入口。启动后在「设置 → 关于」核对 PBCIO 版本。需要管理来源凭据时，从登录页设置访问密码并登录，再到「数据源」连接、测试和启用已有权益的来源。部署前请核对[许可与数据权益](./guide/licenses.md)。
 
 更新到新版本:
 
@@ -110,7 +110,7 @@ BACKEND_EXTRAS=legacy-cpu          # 兼容老 CPU
 
 ### 回测依赖说明
 
-默认安装包含 Tivelo 回测引擎，策略回测和信号回测可直接使用。旧部署脚本里的 `backtest` extra 是兼容别名。
+PBCIO 容器提供工作台的普通回测。需要兼容旧独立引擎的开发环境可以在各组件许可允许的范围内使用 `backtest` 选项。容器构建的 `BACKEND_EXTRAS` 接受空值或 `legacy-cpu`，旧 Compose 如设置了 `backtest`，切换前需更新该值。
 
 ---
 

@@ -1,71 +1,102 @@
-name: Build and Push Docker Image
+name: PBCIO 容器构建验证
 
-# 触发:
-#   - push 到 main: 覆盖刷新 :latest + :sha(每次提交可追溯)
-#   - 打 v* tag:    额外产出带版本号的镜像(如 :v0.1.43), 便于固定回溯
-#   - 手动选择候选分支: 仅产出提交 SHA 标签
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: [main, custom/quant-workbench]
+    paths:
+      - '.github/workflows/docker.yml'
+      - '.dockerignore'
+      - '.env.example'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'PBCIO_VERSION'
+      - 'tiers.yaml'
+      - 'backend/app/**'
+      - 'backend/pyproject.toml'
+      - 'backend/uv.lock'
+      - 'frontend/**'
+      - 'packages/pbcio-host-core/**'
+      - 'scripts/generate_manifest.py'
+      - 'scripts/verify_pbcio_container.py'
   workflow_dispatch:
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-      packages: write
-
+  workbench:
+    name: Linux ${{ matrix.arch }} workbench
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      # issue #513: 镜像内 VERSION / pyproject / _FALLBACK_VERSION 从
-      # frontend/package.json 派生, 防止发版只改 package.json 时版本漂移。
-      - name: 同步版本号 (从 frontend/package.json 派生)
-        run: python3 scripts/sync_versions.py
+      - name: 核对 Compose 配置
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      - name: 构建工作台镜像
+        env:
+          IMAGE: pbcio-workbench:ci
+        run: |
+          docker build --platform "linux/${{ matrix.arch }}" \
+            --build-arg USE_CN_MIRROR=0 --build-arg PBCIO_COMMIT="$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$IMAGE" .
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: 核验镜像依赖和工具
+        run: |
+          docker run --rm --network none --entrypoint /app/.venv/bin/python pbcio-workbench:ci -c '
+          import importlib.util
+          import subprocess
+          from importlib.metadata import distribution
+          assert importlib.util.find_spec("pbcio_host_core") is not None
+          assert distribution("pbcio-host-core").metadata["License-Expression"] == "MIT"
+          assert importlib.util.find_spec("tdxaidata") is not None
+          for module in ("tivelo_contracts", "tivelo_data", "tivelo_market_cn", "tivelo_backtest",
+                         "tivelo_extensions", "tickflow"):
+              assert importlib.util.find_spec(module) is None, module
+          for command in ("codex", "tesseract"):
+              subprocess.run([command, "--version"], check=True)
+          '
 
-      - name: Log in to the Container registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
-            type=sha,prefix=
-            type=ref,event=tag
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          # GitHub runner 在海外, 关掉国内镜像源(USE_CN_MIRROR=0)
-          # 让构建直连官方 npm/PyPI, 反而更快更稳;
-          # 本地/国内手动 docker build 仍走 Dockerfile 默认的 CN 镜像。
-          build-args: |
-            USE_CN_MIRROR=0
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: 从空卷启动并用原卷重建
+        env:
+          IMAGE: pbcio-workbench:ci
+        run: |
+          name=pbcio-ci
+          volume=pbcio-ci-data
+          export PBCIO_TEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
+          docker volume create "$volume"
+          cleanup() {
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            docker volume rm "$volume" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          start() {
+            docker run --detach --name "$name" --publish 127.0.0.1::3018 \
+              --mount "type=volume,source=$volume,destination=/app/data" "$IMAGE"
+          }
+          verify() {
+            endpoint=$(docker port "$name" 3018/tcp)
+            python3 scripts/verify_pbcio_container.py "http://$endpoint" "$GITHUB_SHA" "$1" \
+              || { docker logs --tail 100 "$name"; return 1; }
+          }
+          start
+          verify initialize
+          docker stop --time 45 "$name"
+          exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$name")
+          [[ "$exit_code" == 0 || "$exit_code" == 143 ]]
+          docker rm "$name"
+          start
+          verify reopen

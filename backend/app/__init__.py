@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,8 @@ _FALLBACK_VERSION = "0.4.3"
 def _load_version() -> str:
     if getattr(sys, "frozen", False):
         pkg = Path(getattr(sys, "_MEIPASS", ".")) / "package.json"
+    elif os.environ.get("TSP_DOCKER") == "1":
+        pkg = Path(__file__).resolve().parent.parent / "frontend" / "package.json"
     else:
         # backend/app/__init__.py 上溯两级 = 项目根
         pkg = Path(__file__).resolve().parents[2] / "frontend" / "package.json"

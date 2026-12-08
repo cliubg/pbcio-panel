@@ -59,8 +59,10 @@ scripts/*
 # ===== 密钥(防止误打进公开镜像) =====
 .env
 .env.*
-backend/.env
+**/.env
+**/.env.*
 
 # ===== 其他构建产物 =====
+dist
 **/node_modules
 *.log

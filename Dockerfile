@@ -1,4 +1,5 @@
-# 两阶段构建:前端 dist 拷进后端镜像,单容器运行
+# syntax=docker/dockerfile:1
+# PBCIO 工作台的界面和后端由同一个容器提供。
 # 可选:构建网络无法直连官方源时,传入 --build-arg USE_CN_MIRROR=1 启用国内镜像
 ARG USE_CN_MIRROR=1
 ARG NPM_REGISTRY=https://registry.npmmirror.com
@@ -17,11 +18,11 @@ WORKDIR /build
 # 因此国内网络下最稳的做法是直接用 npm 安装 pnpm(npm 会读取 .npmrc 镜像源),
 # 彻底绕开 corepack 再次联网下载 pnpm 的问题。
 RUN if [ "$USE_CN_MIRROR" = "1" ]; then npm config set registry "$NPM_REGISTRY"; fi && \
-    npm install -g pnpm@9
+    npm install -g pnpm@9.10.0
 # 让 pnpm 走镜像源安装依赖
 RUN if [ "$USE_CN_MIRROR" = "1" ]; then pnpm config set registry "$NPM_REGISTRY"; fi
-COPY frontend/package.json frontend/pnpm-lock.yaml* ./
-RUN pnpm install --frozen-lockfile || pnpm install
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
@@ -41,7 +42,7 @@ RUN if [ "$USE_CN_MIRROR" = "1" ]; then npm config set registry "$NPM_REGISTRY";
     && /opt/codex-native --version
 
 # === Stage 2: Python 运行时 ===
-FROM python:3.11-slim AS runtime
+FROM python:3.12-slim-bookworm AS runtime
 ARG USE_CN_MIRROR=1
 ARG PYPI_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
 ARG PYPI_FALLBACK=https://mirrors.aliyun.com/pypi/simple
@@ -57,41 +58,30 @@ RUN if [ "$USE_CN_MIRROR" = "1" ]; then \
         sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null || true; \
     fi \
     && apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && tesseract --version
 
-# 安装 uv(快) —— 国内镜像下三重兜底:主源 → 备用源 → 官方源,
-# 任一成功即可,避免单一镜像同步延迟/故障导致构建失败。
-# uv 发版极频繁,国内镜像同步存在时间窗口,不锁版本且无 fallback 时
-# 容易遇到 "from versions: none"(索引解析不到最新版)。
-RUN if [ "$USE_CN_MIRROR" = "1" ]; then \
-      pip install --no-cache-dir uv -i "$PYPI_INDEX" || \
-      pip install --no-cache-dir uv -i "$PYPI_FALLBACK" || \
-      pip install --no-cache-dir uv; \
-    else \
-      pip install --no-cache-dir uv; \
-    fi
-
-# Backend deps
+# 工作台和 macOS 安装包都从锁文件安装主程序所需依赖。
 COPY README.md /README.md
-COPY backend/pyproject.toml backend/uv.lock* ./
-# Keep the same ../packages relation as the source checkout.
-COPY packages/tivelo-contracts /packages/tivelo-contracts
-COPY packages/tivelo-extensions /packages/tivelo-extensions
-COPY packages/tivelo-data /packages/tivelo-data
-COPY packages/tivelo-market-cn /packages/tivelo-market-cn
-COPY packages/tivelo-backtest /packages/tivelo-backtest
-# uv 原生支持同时挂多个 index(主源 + 备用源),会自动在两源中查找,
-# 比逐个重试更稳健 —— 任一源缺包时另一源补位。
+COPY backend/pyproject.toml backend/uv.lock ./
+COPY packages/pbcio-host-core /packages/pbcio-host-core
 RUN if [ "$USE_CN_MIRROR" = "1" ]; then \
-      export UV_DEFAULT_INDEX="$PYPI_INDEX" UV_EXTRA_INDEX_URL="$PYPI_FALLBACK"; \
+      export UV_DEFAULT_INDEX="$PYPI_INDEX" UV_INDEX="$PYPI_FALLBACK"; \
     fi; \
-    set -- --no-dev; \
-    for extra in $BACKEND_EXTRAS; do \
-      set -- "$@" --extra "$extra"; \
-    done; \
-    uv sync --frozen "$@" || uv sync "$@"
+    case "$BACKEND_EXTRAS" in \
+      "") set -- ;; \
+      legacy-cpu) set -- --extra legacy-cpu ;; \
+      *) echo "PBCIO 容器的 BACKEND_EXTRAS 只接受 legacy-cpu 或空值。" >&2; exit 2 ;; \
+    esac; \
+    if [ "$USE_CN_MIRROR" = "1" ]; then \
+      pip install --no-cache-dir 'uv==0.11.7' -i "$PYPI_INDEX" \
+        || pip install --no-cache-dir 'uv==0.11.7' -i "$PYPI_FALLBACK" \
+        || pip install --no-cache-dir 'uv==0.11.7' || exit 1; \
+    else \
+      pip install --no-cache-dir 'uv==0.11.7' || exit 1; \
+    fi; \
+    uv sync --frozen --no-default-groups --no-editable --no-install-project "$@"
 
 # Backend code
 # 注意:Docker 里 WORKDIR=/app, 而 config.py 的 _PROJECT_ROOT 是按开发布局
@@ -99,9 +89,8 @@ RUN if [ "$USE_CN_MIRROR" = "1" ]; then \
 # 三个关键路径；TSP_DOCKER 也确保 env_file 中的相对 DATA_DIR 按 /app 解析。
 COPY backend/app ./app
 COPY tiers.yaml /app/tiers.yaml
-# 版本号运行时兜底 (issue #513): 非冻结路径 _load_version() 读
-# /app/frontend/package.json, 缺文件会静默回退 _FALLBACK_VERSION 显示旧版本。
 COPY frontend/package.json /app/frontend/package.json
+COPY PBCIO_VERSION LICENSE ./
 ENV STATIC_DIR=/app/static \
     TIERS_YAML=/app/tiers.yaml \
     DATA_DIR=/app/data \
@@ -111,28 +100,49 @@ ENV STATIC_DIR=/app/static \
 # Frontend 静态产物
 COPY --from=frontend-builder /build/dist ./static
 
-# 升级保护清单: 全量程序文件 sha256 基线 (二次开发升级对比用)。
-# 必须在 app/ 与 static/ 都落位之后生成; .venv/data 等由脚本排除规则剔除。
-# 版本号唯一权威 = frontend/package.json (与 app/__init__._load_version 同源)。
+# 由程序清单生成构建身份，供设置和升级保护读取。
 COPY scripts/generate_manifest.py /tmp/generate_manifest.py
-COPY frontend/package.json /tmp/package.json
-RUN APP_VER=$(python3 -c "import json;print(json.load(open('/tmp/package.json'))['version'])") && \
-    python3 /tmp/generate_manifest.py --root /app --output /app/app/upgrade_manifest.json --version "$APP_VER"
+ARG PBCIO_COMMIT=source-archive
+RUN python -B - <<'PYTHON'
+import json
+import os
+import platform
+import sys
+from hashlib import sha256
+from pathlib import Path
+
+sys.path.insert(0, "/tmp")
+from generate_manifest import generate
+
+root = Path("/app")
+version = (root / "PBCIO_VERSION").read_text().strip()
+upstream = json.loads((root / "frontend/package.json").read_text())["version"]
+manifest = generate(root, version=version)
+build_inputs = {
+    "files": manifest["files"],
+    "machine": platform.machine(),
+    "extra": os.environ["BACKEND_EXTRAS"],
+}
+build_id = sha256(json.dumps(build_inputs, sort_keys=True).encode()).hexdigest()
+identity = {
+    "product": "PBCIO", "product_version": version, "upstream_version": upstream,
+    "profile": "workbench", "commit": os.environ["PBCIO_COMMIT"], "build_id": build_id,
+}
+marker = root / "app/pbcio-build.json"
+marker_bytes = json.dumps(identity).encode()
+marker.write_bytes(marker_bytes)
+manifest["files"]["app/pbcio-build.json"] = sha256(marker_bytes).hexdigest()
+manifest["file_count"] = len(manifest["files"])
+(root / "app/upgrade_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False))
+PYTHON
 
 # Codex CLI 使用官方 npm 包携带的当前平台原生二进制，无需运行时 Node.js。
 COPY --from=codex-builder /opt/codex-native /usr/local/bin/codex
 RUN codex --version
 
 ENV PYTHONPATH=/app
-# 运行时 uv 镜像源持久化: CMD 用 `uv run` 启动, 锁与 pyproject 不一致等场景下
-# uv 会在容器内重新解析/安装 —— 无源配置时默认 pypi.org, 国内网络会卡死启动
-# (实测阿里云 ECS)。与构建期 RUN 内的 export 同源, 这里让它跨层存活。
-ARG PYPI_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
-ARG PYPI_FALLBACK=https://mirrors.aliyun.com/pypi/simple
-ENV UV_DEFAULT_INDEX=${PYPI_INDEX} \
-    UV_EXTRA_INDEX_URL=${PYPI_FALLBACK}
 # 兜底时区: 交易时段判断已在代码里显式用北京时间 (app/market_time.py),
 # 此处让日志时间戳等其余 naive 时间也对齐北京时间。
 ENV TZ=Asia/Shanghai
 EXPOSE 3018
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3018"]
+CMD ["/app/.venv/bin/python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3018"]

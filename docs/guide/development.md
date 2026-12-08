@@ -52,6 +52,8 @@ Mac 工作台随附通达信的 macOS 原生库与配置模板。构建记录包
 
 GitHub 桌面构建使用同一脚本生成 macOS 镜像和验收记录。开发分支的打包脚本更新触发候选构建。Windows 与 Linux 沿用含独立引擎的兼容验证，随附组件的银行用途仍须核验。正式发布待[许可与数据权益](./licenses.md)及完整功能验收通过后从 `main` 手动执行，由发布流程逐项复核镜像、运行记录及提交身份。
 
+PBCIO 容器从同一锁文件安装工作台依赖，支持以 Compose 在隔离目录本地构建。GitHub 在两种 Linux 架构运行空卷启动、前端资源加载、原数据源设置以及容器重建后的偏好读回测试。具体步骤见 [Docker 部署说明](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/deployment.md)。
+
 ## 维护说明网站
 
 Markdown 正文位于 `docs/guide/`。README 链接这些文件，站点从同一目录生成页面。站点依赖锁定在 `docs/pnpm-lock.yaml`。在源码根目录运行以下命令。
