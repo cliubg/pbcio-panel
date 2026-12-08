@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { IndexCoverage, ResearchSource } from '@/lib/pbcioTypes'
 import { Metrics, Notice } from '../ui'
+import { coverageFreshness, coverageFreshnessTone } from './coverageFreshness'
 import { collectIndexSourceHealth, datasetLabel, healthLabel, type IndexSourceHealthEntry } from './sourceHealth'
 
 const MARKETS = [['CN', 'A股'], ['HK', '港股'], ['US', '美股']] as const
@@ -126,6 +127,13 @@ export function IndexCoverageMatrix({
   category: string
   onSelect: (market: string, category: string) => void
 }) {
+  const freshness = (coverage?.cells ?? [])
+    .filter(cell => cell.total_count > 0)
+    .map(cell => ({ cell, state: coverageFreshness(coverage?.as_of, cell.latest_date) }))
+  const currentCells = freshness.filter(item => item.state.status === 'current').length
+  const laggingCells = freshness.filter(item => item.state.status === 'lagging').length
+  const staleCells = freshness.filter(item => item.state.status === 'stale').length
+  const unknownCells = freshness.filter(item => item.state.status === 'unknown').length
   return (
     <section className="rounded-lg border border-border bg-base/20 p-3" aria-label="指数覆盖矩阵">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -144,6 +152,13 @@ export function IndexCoverageMatrix({
             { label: '估值覆盖', value: fmtPct(coverage.totals.valuation_coverage_pct), note: `${coverage.totals.valuation_available_count ?? 0} 个可用于 ERP` },
             { label: '行情缺口', value: String(coverage.totals.missing_count), note: '逐项保留同步入口' },
             { label: '估值缺口', value: String(coverage.totals.valuation_missing_count ?? 0), note: '仅对有估值来源的市场提供入口' },
+            {
+              label: '发布新鲜度',
+              value: `${currentCells}/${freshness.length}`,
+              note: staleCells || laggingCells || unknownCells
+                ? `滞后 ${laggingCells} · 陈旧 ${staleCells} · 待确认 ${unknownCells}`
+                : `相对 ${coverage.as_of || '基准日'} 最新`,
+            },
           ]} />
           <SourceHealthSummary sources={sources} loading={sourcesLoading} error={sourcesError} />
           <div className="overflow-x-auto">
@@ -157,6 +172,7 @@ export function IndexCoverageMatrix({
                   if (!cell) return <div key={itemCategory} className="rounded-md border border-border bg-base/20 p-2 text-[10px] text-muted">—</div>
                   const selected = market === marketId && category === itemCategory
                   const valuationSources = cell.valuation_sources ?? []
+                  const fresh = coverageFreshness(coverage.as_of, cell.latest_date)
                   return <div key={itemCategory}
                     className={`min-h-16 rounded-md border transition ${cellTone(cell)} ${selected ? 'ring-1 ring-accent/60' : ''}`}>
                     <button type="button"
@@ -171,7 +187,18 @@ export function IndexCoverageMatrix({
                       </div>
                       <div className="mt-1 flex items-center justify-between gap-1 text-[9px] text-muted">
                         <span>{cell.missing_count ? `行情缺 ${cell.missing_count}` : '行情完整'}</span>
-                        <span>{cell.latest_date || '—'}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <span>{cell.latest_date || '—'}</span>
+                          {cell.total_count > 0 && (
+                            <span
+                              aria-label={`${marketLabel}${itemCategory}发布日期新鲜度`}
+                              title={`相对覆盖基准 ${coverage.as_of || '未确认'} 的日历日差`}
+                              className={`rounded-full px-1 py-0.5 text-[8px] ${coverageFreshnessTone(fresh.status)}`}
+                            >
+                              {fresh.label}
+                            </span>
+                          )}
+                        </span>
                       </div>
                       <div className="mt-1 flex items-center justify-between gap-1 border-t border-border/60 pt-1 text-[9px] text-muted">
                         <span>估值 {cell.valuation_available_count ?? 0}/{cell.total_count}</span>

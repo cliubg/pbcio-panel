@@ -57,6 +57,8 @@ it('shows source health beside coverage and keeps the failed task reachable', as
   ))
 
   expect(host.textContent).toContain('指数来源健康')
+  expect(host.textContent).toContain('发布新鲜度')
+  expect(host.querySelector('[aria-label="美股宽基发布日期新鲜度"]')?.textContent).toBe('最新')
   expect(host.textContent).toContain('需处理')
   expect(host.textContent).toContain('最近同步失败')
   expect(host.textContent).toContain('HTTP 404')
@@ -74,4 +76,21 @@ it('does not turn missing health receipts into a successful sync claim', async (
 
   expect(host.textContent).toContain('尚无来源健康回执')
   expect(host.textContent).not.toContain('同步正常')
+})
+
+it('shows a stale source date without hiding the coverage count', async () => {
+  const staleCoverage: IndexCoverage = {
+    ...coverage,
+    cells: [{ ...coverage.cells[0], latest_date: '2026-11-01' }],
+  }
+  await act(async () => root.render(
+    <MemoryRouter>
+      <IndexCoverageMatrix coverage={staleCoverage} loading={false} error={undefined}
+        sources={[]} market="US" category="宽基" onSelect={vi.fn()} />
+    </MemoryRouter>,
+  ))
+
+  expect(host.textContent).toContain('9/9')
+  expect(host.textContent).toContain('滞后 37 天')
+  expect(host.textContent).toContain('陈旧 1')
 })
