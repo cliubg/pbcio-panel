@@ -49,6 +49,8 @@ RESEARCH_TEMPLATE = str(ROOT / "backend" / "app" / "strategy" / "research")
 # 两者均由 brand/png/logo-tile-light-512.png 派生 (浅色圆角卡版, 品牌资产唯一来源,
 # 见 brand/README 接入指引), 无需 CI 现场生成。
 APP_ICON = str((ROOT / "brand" / "icon.icns") if _IS_MACOS else (ROOT / "brand" / "icon.ico"))
+# macOS 使用 PBCIO 作为可执行文件名；Windows/Linux 保持 TSP 以兼容现有安装脚本。
+APP_EXE_NAME = "PBCIO" if _IS_MACOS else "TSP"
 
 # ── 收集带原生库的依赖 (.libs/ 目录必须完整, 否则启动崩) ─────────────
 # polars / pyarrow / duckdb / fastexcel 都自带共享库子目录
@@ -317,7 +319,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="TSP",
+    name=APP_EXE_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -339,7 +341,7 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="TSP",
+    name=APP_EXE_NAME,
 )
 
 # ── macOS: 封装成 .app 包 ────────────────────────────────────────────
@@ -360,9 +362,9 @@ if _IS_MACOS:
 
     app = BUNDLE(
         coll,
-        name="TSP.app",
+        name="PBCIO.app",
         icon=APP_ICON,
-        bundle_identifier="com.tickflow.stockpanel",
+        bundle_identifier="com.pbcio.workbench",
         version=APP_VERSION,   # → CFBundleShortVersionString / CFBundleVersion
         info_plist={
             "CFBundleName": "PBCIO" if pbcio_version_file.is_file() else "Tick Stock Panel",
