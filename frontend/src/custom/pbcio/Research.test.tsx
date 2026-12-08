@@ -180,6 +180,7 @@ it('shows a three-market broad index overview before drilling into a single inde
   expect(host.textContent).toContain('标普500 · +5.49%')
   expect(host.textContent).toContain('指数横截面')
   expect(host.textContent).toContain('区间收益横截面')
+  expect(host.querySelector('[aria-label*="指数收益风险散点"]')).not.toBeNull()
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('-13.15%')
 })

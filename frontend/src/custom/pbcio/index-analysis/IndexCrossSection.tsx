@@ -60,6 +60,66 @@ function ReturnChart({ data }: { data: CrossSectionData }) {
   )
 }
 
+function RiskReturnScatter({ data }: { data: CrossSectionData }) {
+  const items = data.items.filter(item =>
+    Number.isFinite(item.period_return_pct) && typeof item.volatility_20d === 'number' && Number.isFinite(item.volatility_20d))
+  if (items.length < 2) return <Notice empty="当前类别可用波动数据不足，暂不能绘制收益—风险散点。" />
+  const duplicateNames = new Set(items.map(item => item.name).filter((name, index, names) => names.indexOf(name) !== index))
+  const width = 640
+  const height = 260
+  const left = 48
+  const right = 18
+  const top = 18
+  const bottom = 34
+  const plotWidth = width - left - right
+  const plotHeight = height - top - bottom
+  const xValues = items.map(item => Number(item.volatility_20d))
+  const yValues = [...items.map(item => item.period_return_pct), 0]
+  const xLow = Math.min(...xValues) - 1.5
+  const xHigh = Math.max(...xValues) + 1.5
+  const yLow = Math.min(...yValues) - 1.5
+  const yHigh = Math.max(...yValues) + 1.5
+  const x = (value: number) => left + (value - xLow) / Math.max(0.1, xHigh - xLow) * plotWidth
+  const y = (value: number) => top + (yHigh - value) / Math.max(0.1, yHigh - yLow) * plotHeight
+  const maxDrawdown = Math.max(1, ...items.map(item => Math.abs(item.drawdown_52w ?? 0)))
+  return (
+    <div className="rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-xs font-medium text-foreground">收益—风险散点</h4>
+        <span className="text-[10px] text-muted">横轴：20日波动 · 纵轴：区间收益 · 气泡：回撤</span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="mt-2 w-full" role="img"
+        aria-label={`${MARKET_LABELS[data.market]}${data.category}指数收益风险散点`}>
+        {[yLow, (yLow + yHigh) / 2, yHigh].map(value => (
+          <g key={value}>
+            <line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className="stroke-border" strokeDasharray="3 5" />
+            <text x={left - 6} y={y(value) + 3} textAnchor="end" className="fill-current text-[9px] text-muted">{value.toFixed(1)}%</text>
+          </g>
+        ))}
+        <line x1={left} x2={width - right} y1={y(0)} y2={y(0)} className="stroke-muted/60" />
+        {items.map(item => {
+          const radius = 5 + Math.abs(item.drawdown_52w ?? 0) / maxDrawdown * 7
+          const label = duplicateNames.has(item.name) ? item.name + ' · ' + item.symbol : item.name
+          return <g key={item.symbol}>
+            <circle cx={x(Number(item.volatility_20d))} cy={y(item.period_return_pct)} r={radius}
+              fill={item.period_return_pct >= 0 ? '#16a34a' : '#dc2626'} opacity={0.78}>
+              <title>{label} · {signed(item.period_return_pct)} · 波动 {item.volatility_20d?.toFixed(2)}% · 回撤 {signed(item.drawdown_52w)}</title>
+            </circle>
+            <text x={x(Number(item.volatility_20d))} y={y(item.period_return_pct) - radius - 4}
+              textAnchor="middle" className="fill-current text-[8px] text-secondary">{label}</text>
+          </g>
+        })}
+        {[xLow, (xLow + xHigh) / 2, xHigh].map(value => (
+          <text key={value} x={x(value)} y={height - 8} textAnchor={value === xLow ? 'start' : value === xHigh ? 'end' : 'middle'}
+            className="fill-current text-[9px] text-muted">{value.toFixed(1)}%</text>
+        ))}
+        <text x={left} y={height - 21} className="fill-current text-[9px] text-muted">20日年化波动</text>
+      </svg>
+      <p className="text-[10px] leading-4 text-muted">散点位置描述所选区间的收益与风险，不构成买卖建议；不同币种收益未做汇率换算。</p>
+    </div>
+  )
+}
+
 function ItemLinks({ data }: { data: CrossSectionData }) {
   return (
     <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
@@ -107,6 +167,7 @@ export function IndexCrossSection() {
             {data.missing.length > 0 && <span className="text-warning">缺口 {data.missing.length} 项</span>}
           </div>
           <ReturnChart data={data} />
+          <RiskReturnScatter data={data} />
           <ItemLinks data={data} />
           {data.missing.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-secondary">
