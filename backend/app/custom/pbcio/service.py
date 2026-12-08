@@ -35,7 +35,11 @@ from .analytics import (
 from .bond_reference import bond_reference_rows
 from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
-from .fund_archive import REFERENCE_DATASETS, plan_archived_fund_summaries, read_archived_fund_summaries
+from .fund_archive import (
+    REFERENCE_DATASETS,
+    plan_archived_fund_summaries,
+    read_archived_fund_summaries,
+)
 from .fund_reference import (
     WIND_SECONDARY_CLASSIFICATION,
     manager_appointments,
@@ -420,6 +424,8 @@ class ResearchService:
             if source in {spec["name"] for spec in self.source_specs()}:
                 self._source_health(source, dataset, {"status": "failed", "error_category": exc.category if isinstance(exc, SourceError) else type(exc).__name__, "error": str(exc)[:300] if isinstance(exc, (SourceError, ValueError)) else "取数或发布未成功，保留上次有效数据", **({"details": exc.details} if isinstance(exc, SourceError) and exc.details else {}), **trace})
             raise
+        if not isinstance(result, dict):
+            raise SourceError(source, "provider", "数据源未返回有效结果，本次未发布")
         if not result.get("queued_jobs"):
             receipt = read_json(self.store.root / "source_health" / f"{source}.json", {}).get(dataset)
             if receipt:

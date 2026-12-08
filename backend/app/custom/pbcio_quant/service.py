@@ -28,6 +28,14 @@ from zoneinfo import ZoneInfo
 
 from app.services.sse_sessions import SSE_COVERED_YEARS, published_sse_sessions
 
+from .dashboard import (
+    aligned_comparison,
+    curve_metrics,
+    nav_points,
+    sampled_points,
+    signal_sort_value,
+)
+
 logger = logging.getLogger(__name__)
 CN = ZoneInfo("Asia/Shanghai")
 STRATEGIES = {
@@ -288,6 +296,140 @@ class QuantService:
         if strategy_id not in STRATEGIES:
             return {}
         return self._strategy_view(strategy_id, self._configuration().get(strategy_id, {}))
+
+    def dashboard(self) -> dict:
+        """Return bounded cross-strategy tracking data without merging account capital."""
+        configured = self._configuration()
+        summaries = self.list_strategies(summary=True)
+        registry = load_json(self.root / "accounts/registry.json", {"formal_enabled": False, "accounts": []})
+        accounts_by_strategy: dict[str, dict] = {}
+        account_records: dict[str, dict] = {}
+        for item in registry.get("accounts", []):
+            identifier = str(item.get("id") or "")
+            for strategy_id in item.get("strategies", []):
+                if strategy_id not in accounts_by_strategy:
+                    accounts_by_strategy[strategy_id] = item
+        for identifier in {item.get("id") for item in accounts_by_strategy.values() if item.get("id")}:
+            try:
+                account_records[str(identifier)] = self.get_account(str(identifier))
+            except (OSError, ValueError, TypeError):
+                logger.exception("量化迁移账不可读：%s", identifier)
+        now = datetime.now(CN)
+        strategies, curves = [], []
+        for summary in summaries:
+            strategy_id = summary["id"]
+            entry = configured.get(strategy_id, {})
+            with self._db() as db:
+                latest_row = db.execute(
+                    "SELECT * FROM runs WHERE strategy_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+                    (strategy_id,),
+                ).fetchone()
+                result_row = db.execute(
+                    "SELECT * FROM runs WHERE strategy_id=? AND status='succeeded' "
+                    "AND mode IN ('infer','replay') ORDER BY (mode='infer') DESC,finished_at DESC,rowid DESC LIMIT 1",
+                    (strategy_id,),
+                ).fetchone()
+            latest = self._run_record(latest_row) if latest_row else None
+            published = self._run_record(result_row) if result_row else None
+            result = (published or {}).get("result") or {}
+            signals = result.get("signals", []) if isinstance(result.get("signals"), list) else []
+            eligible = [row for row in signals if isinstance(row, dict)]
+            eligible.sort(key=signal_sort_value, reverse=True)
+            account_item = accounts_by_strategy.get(strategy_id)
+            account = account_records.get(str(account_item.get("id"))) if account_item else None
+            paper = account.get("paper") if account and isinstance(account.get("paper"), dict) else {}
+            if not paper:
+                paper = result.get("paper") if isinstance(result.get("paper"), dict) else {}
+            points = nav_points(paper)
+            curve_scope = "formal_account"
+            if len(points) < 2 and account and isinstance(account.get("imported_paper_baseline"), dict):
+                baseline = account["imported_paper_baseline"]
+                baseline_points = nav_points(baseline)
+                if len(baseline_points) >= 2:
+                    paper = baseline
+                    points = baseline_points
+                    curve_scope = "migration_baseline"
+            metrics = curve_metrics(points)
+            daily = entry.get("schedule", {"enabled": False, "hour": 23, "minute": 5})
+            training = entry.get("training_schedule", {
+                "enabled": False, "rule": "first_saturday", "day": 1, "hour": 8, "minute": 5,
+            })
+            curve_id = str(account_item.get("id")) if account_item else f"run:{strategy_id}"
+            if len(points) >= 2:
+                curves.append({
+                    "id": curve_id,
+                    "label": str(account_item.get("name") if account_item else f"{summary['name']} 最近运行"),
+                    "basis": paper.get("nav_basis"),
+                    "account_id": account_item.get("id") if account_item else None,
+                    "strategies": list(account_item.get("strategies", [])) if account_item else [strategy_id],
+                    "points": sampled_points(points),
+                })
+            latest_view = None
+            if latest:
+                latest_view = {
+                    key: latest.get(key) for key in ("id", "mode", "status", "created_at", "finished_at", "error")
+                }
+                latest_view["health"] = (latest.get("result") or {}).get("health")
+            strategies.append({
+                **summary,
+                "latest_run": latest_view,
+                "signal_count": len(signals),
+                "top_signals": [
+                    {
+                        "symbol": str(row.get("symbol") or row.get("code") or row.get("ts_code") or ""),
+                        "score": row.get("score"),
+                        "weight": row.get("weight"),
+                    }
+                    for row in eligible[:5]
+                ],
+                "schedule": daily,
+                "next_daily_at": self._next_daily_at(strategy_id, daily, now) if summary.get("runner_configured") else None,
+                "training_schedule": training,
+                "account": {
+                    key: account_item.get(key)
+                    for key in ("id", "name", "account_kind", "execution_policy")
+                } if account_item else None,
+                "curve": {
+                    "id": curve_id,
+                    **metrics,
+                    "basis": paper.get("nav_basis"),
+                    "scope": curve_scope,
+                    "formal_accounts_enabled": bool(registry.get("formal_enabled")),
+                },
+            })
+        dates = [row.get("input_as_of") for row in strategies if row.get("input_as_of")]
+        next_runs = [row["next_daily_at"] for row in strategies if row.get("next_daily_at")]
+        health_counts: dict[str, int] = {}
+        for row in strategies:
+            key = str(row.get("health") or row.get("status") or "unknown")
+            health_counts[key] = health_counts.get(key, 0) + 1
+        return {
+            "schema_version": 1,
+            "generated_at": utc_now(),
+            "formal_enabled": bool(registry.get("formal_enabled")),
+            "strategies": strategies,
+            "summary": {
+                "strategy_count": len(strategies),
+                "configured_count": sum(bool(row.get("runner_configured")) for row in strategies),
+                "scheduled_count": sum(bool((row.get("schedule") or {}).get("enabled")) for row in strategies),
+                "training_scheduled_count": sum(
+                    bool((row.get("training_schedule") or {}).get("enabled")) for row in strategies
+                ),
+                "attention_count": sum(
+                    row.get("health") in {"WATCH", "HALT"} or row.get("status") in {"unconfigured", "failed"}
+                    for row in strategies
+                ),
+                "latest_input_as_of": max(dates) if dates else None,
+                "next_run_at": min(next_runs) if next_runs else None,
+                "health_counts": health_counts,
+            },
+            "comparison": aligned_comparison(curves),
+            "notes": [
+                "不同来源账本独立保留，不合并资金或收益。",
+                "共同起点比较图仅比较归一化后的曲线形态，不代表同一策略组合或同一净值口径。",
+                "迁移历史标为源记录；新推理和正式账回执以任务记录为准。",
+            ],
+        }
 
     @staticmethod
     def _run_record(row: sqlite3.Row) -> dict:

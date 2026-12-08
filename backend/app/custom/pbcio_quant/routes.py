@@ -96,6 +96,10 @@ def build_router() -> APIRouter:
     def strategies(request: Request, summary: bool = False):
         return {"strategies": call(current(request).list_strategies, summary=summary)}
 
+    @router.get("/dashboard")
+    def dashboard(request: Request):
+        return call(current(request).dashboard)
+
     @router.get("/strategies/{strategy_id}")
     def strategy(strategy_id: str, request: Request):
         value = call(current(request).get_strategy, strategy_id)

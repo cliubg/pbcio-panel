@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { DailyReminders } from './Reminders'
+import { StrategyDashboard } from './StrategyDashboard'
 import { Button, inputClass, LineChart, Metrics, Notice, PagedRecords, Records, ResearchHeader, Tabs, actionError, formatNumber, statusLabel, usePageContext, useSelection } from './ui'
 import { researchLink } from './researchLinks'
 
@@ -188,6 +189,7 @@ export function Strategies() {
       <Tabs value={tab} choices={[['local', '本地量化策略'], ['screening', '选股与信号策略']]} onChange={value => update({ tab: value })} />
       {tab === 'screening' ? <Suspense fallback={<Notice loading />}><div className="[&>header]:hidden"><Screener /></div></Suspense> : <>
         <Notice error={query.error} loading={query.isLoading} />
+        <StrategyDashboard onSelect={strategyId => update({ strategy: strategyId })} />
         <Records rows={query.data?.strategies ?? []} columns={[['name', '策略'], ['id', 'ID'], ['status', '状态'], ['input_as_of', '输入截止'], ['model_version', '模型版本'], ['reason', '说明']]} onSelect={row => update({ strategy: String(row.id) })} />
         {selected && <section className="space-y-4 rounded-lg border border-border p-4">
           <h2 className="font-semibold">{selected.name === selected.id ? selected.name : selected.name + ' · ' + selected.id}</h2>

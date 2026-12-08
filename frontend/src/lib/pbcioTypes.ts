@@ -104,9 +104,57 @@ export interface QuantStrategy extends ResearchRow {
   input_as_of?: string
   model_version?: string
   reason?: string
-  latest_run?: ResearchRow
+  latest_run?: ResearchRow | null
   latest_signals?: ResearchRow[]
   paper?: ResearchRow
+}
+
+export interface QuantDashboardCurvePoint {
+  date: string
+  value: number
+}
+
+export interface QuantDashboardCurveSeries extends ResearchRow {
+  id: string
+  label: string
+  basis?: string
+  account_id?: string
+  strategies: string[]
+  points: QuantDashboardCurvePoint[]
+}
+
+export interface QuantDashboardStrategy extends QuantStrategy {
+  latest_run?: ResearchRow | null
+  signal_count?: number
+  top_signals?: ResearchRow[]
+  schedule?: ResearchRow
+  training_schedule?: ResearchRow
+  account?: ResearchRow | null
+  curve?: ResearchRow
+}
+
+export interface QuantDashboard {
+  schema_version: number
+  generated_at: string
+  formal_enabled: boolean
+  strategies: QuantDashboardStrategy[]
+  summary: ResearchRow & {
+    strategy_count?: number
+    configured_count?: number
+    scheduled_count?: number
+    training_scheduled_count?: number
+    attention_count?: number
+    latest_input_as_of?: string | null
+    next_run_at?: string | null
+    health_counts?: Record<string, number>
+  }
+  comparison: ResearchRow & {
+    available: boolean
+    reason?: string | null
+    comparison_start?: string | null
+    series: QuantDashboardCurveSeries[]
+  }
+  notes: string[]
 }
 
 export interface IndexAnalysisComponent {

@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.auth import require_management
+from app.custom.pbcio_quant.dashboard import aligned_comparison, curve_metrics, nav_points
 from app.custom.pbcio_quant.routes import build_router
 from app.custom.pbcio_quant.service import QuantService, atomic_json, clean_result
 
@@ -200,6 +201,9 @@ def test_api_lists_configuration_and_validates_run_request(tmp_path):
         data = client.get("/api/custom/pbcio-quant/strategies").json()
         assert len(data["strategies"]) == 6
         assert data["strategies"][0]["schedule"]["enabled"] is False
+        dashboard = client.get("/api/custom/pbcio-quant/dashboard").json()
+        assert dashboard["summary"]["strategy_count"] == 6
+        assert [row["id"] for row in dashboard["strategies"]] == ["V3", "V6", "T5", "DPM", "STR", "ETF_MACD"]
         assert client.post(
             "/api/custom/pbcio-quant/runs", json={"strategy_id": "V3", "mode": "live"}
         ).status_code == 422
@@ -504,6 +508,78 @@ def test_strategy_overview_keeps_health_and_model_but_loads_history_only_for_the
     assert not {'latest_run', 'latest_signals', 'paper', 'paper_accounts'} & overview['DPM'].keys()
     assert detail['latest_run']['id'] == task['id']
     assert detail['latest_signals']
+
+
+def test_dashboard_returns_source_metrics_and_never_merges_account_curves(tmp_path):
+    service, task = configured_dpm(tmp_path)
+    account = {
+        "id": "legacy-dpm-manual",
+        "name": "原DPM四股手工头寸跟踪",
+        "strategies": ["DPM"],
+        "account_kind": "legacy_manual_positions",
+        "execution_policy": "manual_mark_only",
+        "paper": {
+            "nav_basis": "fixture_source_curve",
+            "nav_history": [
+                {"date": "20261203", "nav": 100},
+                {"date": "2026-12-04", "nav": 102},
+                {"date": "2026-12-05", "nav": 99},
+            ],
+        },
+    }
+    atomic_json(service.root / "accounts" / "registry.json", {
+        "schema_version": 1,
+        "formal_enabled": True,
+        "accounts": [{
+            "id": account["id"], "name": account["name"], "strategies": account["strategies"],
+            "account_kind": account["account_kind"], "execution_policy": account["execution_policy"],
+        }],
+    })
+    atomic_json(service.root / "accounts" / account["id"] / "state.json", account)
+    dashboard = service.dashboard()
+    row = next(item for item in dashboard["strategies"] if item["id"] == "DPM")
+    assert dashboard["formal_enabled"] is True
+    assert row["latest_run"]["id"] == task["id"]
+    assert row["signal_count"] == 1
+    assert row["top_signals"][0]["symbol"] == "600000.SH"
+    assert row["curve"]["return_pct"] == pytest.approx(-1.0)
+    assert row["curve"]["max_drawdown_pct"] == pytest.approx(-(1 - 99 / 102) * 100)
+    assert row["account"]["id"] == account["id"]
+    assert dashboard["comparison"]["available"] is False
+    assert "不合并资金" in dashboard["notes"][0]
+
+
+def test_strategy_curve_comparison_uses_one_common_rebased_start():
+    curves = [
+        {"id": "a", "label": "A", "points": [
+            {"date": "2026-12-01", "value": 80},
+            {"date": "2026-12-02", "value": 90},
+            {"date": "2026-12-03", "value": 99},
+        ]},
+        {"id": "b", "label": "B", "points": [
+            {"date": "2026-12-02", "value": 200},
+            {"date": "2026-12-03", "value": 210},
+        ]},
+    ]
+    comparison = aligned_comparison(curves)
+    assert comparison["available"] is True
+    assert comparison["comparison_start"] == "2026-12-02"
+    assert comparison["series"][0]["points"][0]["value"] == pytest.approx(100)
+    assert comparison["series"][1]["points"][0]["value"] == pytest.approx(100)
+    assert comparison["series"][0]["points"][-1]["value"] == pytest.approx(110)
+
+
+def test_nav_curve_metrics_reject_empty_sections_and_keep_explicit_drawdown():
+    assert nav_points({"nav_history": [{"date": "not-a-date", "nav": 1}]}) == []
+    points = nav_points({"nav_history": [
+        {"date": "20261201", "equity": 100},
+        {"date": "2026-12-02", "nav": "120"},
+        {"date": "2026-12-03", "value": 90},
+    ]})
+    metrics = curve_metrics(points)
+    assert metrics["return_pct"] == pytest.approx(-10)
+    assert metrics["max_drawdown_pct"] == pytest.approx(-25)
+    assert metrics["current_drawdown_pct"] == pytest.approx(-25)
 
 
 def test_manual_acknowledgement_rejects_forged_symbols_and_halted_inputs(tmp_path):

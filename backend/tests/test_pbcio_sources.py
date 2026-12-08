@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import httpx
+import polars as pl
 import pytest
 
 from app.data_providers.pbcio import SourceError, create_provider, provider_specs
@@ -156,6 +157,26 @@ def test_csi_snapshot_date_is_not_individual_constituent_effective_date():
     with pytest.raises(SourceError) as partial:
         normalize_csi_constituents(rows[:2], "000300")
     assert partial.value.category == "coverage"
+
+
+def test_csi_constituent_fetch_returns_the_normalized_snapshot(monkeypatch):
+    import app.data_providers.pbcio.csi as csi
+
+    frame = pl.DataFrame([{
+        "日期Date": "20261204", "指数代码 Index Code": "000300",
+        "指数名称 Index Name": "沪深300", "成份券代码Constituent Code": f"{index:06d}",
+        "成份券名称Constituent Name": "示例证券", "交易所Exchange": "深圳证券交易所",
+    } for index in range(1, 301)])
+    monkeypatch.setattr(csi.pl, "read_excel", lambda *_args, **_kwargs: frame)
+    source = create_provider(
+        "csi", {"min_interval": 0},
+        client=client(lambda _request: httpx.Response(200, content=b"workbook")),
+    )
+    result = source.fetch("index_constituents", {"symbol": "000300.SH"})
+    assert result is not None
+    assert len(result.rows) == 300
+    assert result.rows[0]["snapshot_date"] == "2026-12-04"
+    assert result.metadata["snapshot_only"] is True
 
 
 def test_hsi_daily_preserves_close_only_and_validates_original_identity():

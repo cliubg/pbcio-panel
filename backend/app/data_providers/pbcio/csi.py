@@ -94,10 +94,14 @@ class CsiProvider(ResearchProvider):
     datasets = ("index_constituents", "index_valuation")
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
+        params = dict(params or {})
         if dataset == "index_valuation":
-            return self._valuation(dict(params or {}))
+            return self._valuation(params)
+        if dataset == "index_constituents":
+            return self._constituents(params)
         if dataset != "index_constituents":
             raise SourceError(self.name, "unsupported", "中证此适配器提供官方成分和指数估值")
+
     def _valuation(self, params: dict[str, Any]) -> FetchResult:
         symbol = str(params.get("symbol") or "").strip().upper()
         code = symbol.split(".")[0]
@@ -115,7 +119,7 @@ class CsiProvider(ResearchProvider):
         rows = normalize_csi_index_valuation(payload, symbol, start, end)
         return self.result(rows, source_url=url, frequency="daily", valuation_field="csindex.index-perf.peg")
 
-        params = dict(params or {})
+    def _constituents(self, params: dict[str, Any]) -> FetchResult:
         code = str(params.get("symbol") or params.get("index_code") or "").split(".")[0]
         if not re.fullmatch(r"\d{6}", code):
             raise SourceError(self.name, "input", "请选择有效的中证六位指数代码")

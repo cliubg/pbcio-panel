@@ -11,6 +11,7 @@ import { Funds } from './Funds'
 import { IndexResearch, Stocks } from './Stocks'
 import { Assets } from './Assets'
 import { Strategies, Tracking } from './Strategies'
+import { StrategyDashboard } from './StrategyDashboard'
 import { CatalogLayout, Records, ResearchHeader, usePageContext } from './ui'
 import { SourceManager, SourceRouting, SyncForm } from './SourceManagement'
 
@@ -45,6 +46,10 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioObservations').mockResolvedValue({ symbol: '', dataset: '', rows: [], summary: {}, generation: 1 })
   vi.spyOn(api, 'pbcioSources').mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
   vi.spyOn(api, 'pbcioFinancialMetrics').mockResolvedValue({ rows: [{ label: '净利率', value: 25, unit: '%' }] })
+  vi.spyOn(api, 'pbcioQuantDashboard').mockResolvedValue({
+    schema_version: 1, generated_at: '', formal_enabled: false, strategies: [],
+    summary: {}, comparison: { available: false, series: [] }, notes: [],
+  })
   vi.spyOn(api, 'pbcioQuantStrategy').mockImplementation(async id => {
     const strategy = (await api.pbcioQuant()).strategies.find(item => item.id === id)
     if (!strategy) throw new Error('Strategy fixture missing')
@@ -610,6 +615,51 @@ it('explains original account types while retaining technical metadata separatel
   expect(table.textContent).toContain('V6、T5')
   expect(table.textContent).not.toContain('legacy_engine_exercise')
   expect(host.querySelector('details')?.textContent).toContain('legacy_engine_exercise')
+})
+
+it('renders the cross-strategy status, curve comparison and drawdown risks in one view', async () => {
+  const selected: string[] = []
+  vi.mocked(api.pbcioQuantDashboard).mockResolvedValue({
+    schema_version: 1, generated_at: '2026-12-08T12:00:00Z', formal_enabled: true,
+    summary: {
+      strategy_count: 6, configured_count: 6, scheduled_count: 6, attention_count: 1,
+      latest_input_as_of: '2026-12-08', next_run_at: '2026-12-08T23:05:00+08:00',
+    },
+    strategies: [
+      {
+        id: 'V3', name: 'V3', status: 'HEALTHY', input_as_of: '2026-12-08', signal_count: 1800,
+        latest_run: { mode: 'infer', status: 'succeeded', finished_at: '2026-12-08T21:00:00+08:00' },
+        schedule: { enabled: true, hour: 23, minute: 5 }, next_daily_at: '2026-12-09T23:05:00+08:00',
+        top_signals: [{ symbol: '600000.SH', weight: 0.025 }],
+        curve: { available: true, return_pct: 8.2, max_drawdown_pct: -6.4 },
+      },
+      {
+        id: 'V6', name: 'V6', status: 'WATCH', input_as_of: '2026-12-08', signal_count: 1800,
+        latest_run: { mode: 'infer', status: 'succeeded', finished_at: '2026-12-08T21:05:00+08:00' },
+        schedule: { enabled: true, hour: 23, minute: 5 }, next_daily_at: '2026-12-09T23:05:00+08:00',
+        top_signals: [{ symbol: '000001.SZ', weight: 0.023 }],
+        curve: { available: true, return_pct: -2.1, max_drawdown_pct: -11.3 },
+      },
+    ],
+    comparison: {
+      available: true, comparison_start: '2026-12-01',
+      series: [
+        { id: 'v3', label: 'V3原跟踪账', strategies: ['V3'], points: [{ date: '2026-12-01', value: 100 }, { date: '2026-12-08', value: 108.2 }] },
+        { id: 'v6', label: 'V6/T5共享账', strategies: ['V6', 'T5'], points: [{ date: '2026-12-01', value: 100 }, { date: '2026-12-08', value: 97.9 }] },
+      ],
+    },
+    notes: ['不同来源账本独立保留，不合并资金或收益。'],
+  })
+  await mount(<StrategyDashboard onSelect={value => selected.push(value)} />, '/research/strategies')
+  expect(host.textContent).toContain('六套策略跟踪总览')
+  expect(host.textContent).toContain('正式账本已接管')
+  expect(host.querySelector('[aria-label="策略净值共同起点对比"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="策略最大回撤对比"]')).not.toBeNull()
+  expect(host.textContent).toContain('-11.30%')
+  expect(host.textContent).toContain('600000.SH')
+  const first = host.querySelector('[aria-label="策略跟踪总览"] tbody button') as HTMLButtonElement
+  await act(async () => first.click())
+  expect(selected).toEqual(['V3'])
 })
 
 function sourceFixture() {
