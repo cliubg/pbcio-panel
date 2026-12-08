@@ -5,7 +5,7 @@ import { navPageIds } from './navLayout'
 describe('PBCIO research navigation', () => {
   it('keeps the original pages independently selected instead of collapsing them into the new workbench', () => {
     expect(pbcioNavPath('/financials')).toBe('/financials')
-    expect(pbcioNavPath('/indices')).toBe('/indices')
+    expect(pbcioNavPath('/indices')).toBe('/research/indices')
     expect(pbcioNavPath('/settings', '?tab=data-sources')).toBe('/research/sources')
     expect(pbcioNavPath('/paper')).toBe('/paper')
   })

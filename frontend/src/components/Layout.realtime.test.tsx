@@ -136,7 +136,7 @@ it.each(['expanded', 'rail', 'mobile'])('keeps original pages directly reachable
     expect(links[0].textContent).toContain(label)
     expect(links[0].querySelector('.tsp-nav-tag')).toBeNull()
   }
-  expect(stockScope.querySelector('a[href="/indices"]')?.textContent).toContain('指数行情')
+  expect(stockScope.querySelector('a[href="/research/indices"]')?.textContent).toContain('指数研究')
   expect(stockScope.querySelector('a[href="/market-dashboard"]')).not.toBeNull()
   expect(stockScope.querySelector('a[href="/stock-analysis"]')?.getAttribute('aria-current')).toBe('page')
 

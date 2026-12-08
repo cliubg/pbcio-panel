@@ -1,7 +1,7 @@
 import { navPageIds, type NavLayout, type NavNode } from './navLayout'
 
 export const PBCIO_NAV_VERSION = '2'
-const STOCK_PAGES = ['/market-dashboard', '/regime', '/indices', '/research/indices', '/industry-analysis', '/concept-analysis', '/limit-ladder', '/research/stocks', '/stock-analysis', '/financials', '/watchlist', '/review']
+const STOCK_PAGES = ['/market-dashboard', '/regime', '/research/indices', '/industry-analysis', '/concept-analysis', '/limit-ladder', '/research/stocks', '/stock-analysis', '/financials', '/watchlist', '/review']
 const TRACKING_PAGES = ['/research/tracking', '/monitor', '/abnormal', '/signals', '/paper', '/lots']
 
 export const PBCIO_GROUPS = [
@@ -10,7 +10,7 @@ export const PBCIO_GROUPS = [
   { id: 'group:pbcio-data', label: '数据管理', pages: ['/research/sources', '/research/coverage', '/research/tasks', '/data'] },
 ] as const
 
-const LABELS: Record<string, string> = { '/': '总览', '/market-dashboard': '市场看板', '/research/stocks': '跨市场股票研究', '/research/indices': '三地指数研究', '/indices': '指数行情', '/research/strategies': '本机策略库', '/screener': '选股策略', '/factors': '因子研究', '/backtest': '回测验证', '/research/tracking': '本机策略跟踪', '/data': '行情数据同步' }
+const LABELS: Record<string, string> = { '/': '总览', '/market-dashboard': '市场看板', '/research/stocks': '跨市场股票研究', '/research/indices': '指数研究', '/research/strategies': '本机策略库', '/screener': '选股策略', '/factors': '因子研究', '/backtest': '回测验证', '/research/tracking': '本机策略跟踪', '/data': '行情数据同步' }
 export const pbcioNavLabel = (id: string, original: string) => LABELS[id] || original
 export const pbcioNavTarget = (id: string, original: string) => id === '/research/stocks' ? '/research/stocks?tab=stock' : original
 
@@ -23,6 +23,7 @@ export function pbcioNavigationEntries<T extends { id: string }>(entries: readon
 }
 
 export function pbcioNavPath(pathname: string, search = ''): string {
+  if (pathname === '/indices') return '/research/indices'
   if (pathname === '/research/stocks' && ['index', 'sector', 'basis'].includes(new URLSearchParams(search).get('tab') || '')) return '/research/indices'
   if (pathname === '/settings' && new URLSearchParams(search).get('tab') === 'data-sources') return '/research/sources'
   return pathname

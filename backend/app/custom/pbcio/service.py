@@ -110,6 +110,38 @@ _INDEX_CATEGORIES = {
     "综合指数": "宽基", "风格指数": "风格", "其他指数": "其他", "industry": "行业", "theme": "主题",
 }
 
+_BROAD_NAME_HINTS = (
+    "上证50", "上证180", "上证380", "沪深300", "中证100", "中证500", "中证800", "中证1000",
+    "中证2000", "中证A500", "中证全指", "创业板", "深证成指", "深证综指", "中小100", "北证50",
+    "巨潮", "科创50", "科创100", "科创综指",
+)
+_INDUSTRY_NAME_HINTS = (
+    "工业", "商业", "地产", "房地产", "公用", "金融", "基建", "资源", "运输", "能源", "材料",
+    "可选", "消费", "银行", "证券", "保险", "医药", "医疗", "食品", "饮料", "白酒", "家电",
+    "汽车", "军工", "国防", "半导体", "芯片", "计算机", "软件", "通信", "传媒", "电子",
+    "有色", "钢铁", "煤炭", "化工", "建材", "建筑", "农业", "养殖", "畜牧", "电力", "交通",
+    "物流", "机械", "环保", "纺织", "轻工", "零售", "商贸", "旅游", "酒店", "教育", "非银", "券商",
+)
+_THEME_NAME_HINTS = (
+    "红利", "成长", "价值", "治理", "科技", "新能源", "碳中和", "ESG", "国企", "央企",
+    "一带一路", "人工智能", "机器人", "低空", "创新", "龙头", "主题", "大数据", "云计算",
+    "数字经济", "5G", "文化", "体育", "养老",
+)
+
+
+def _classify_index_category(name: str) -> str:
+    """Infer a display category for index rows the source left uncategorised."""
+    text = str(name or "").strip()
+    if not text:
+        return "待分类"
+    if any(hint in text for hint in _BROAD_NAME_HINTS):
+        return "宽基"
+    if any(hint in text for hint in _INDUSTRY_NAME_HINTS):
+        return "行业"
+    if any(hint in text for hint in _THEME_NAME_HINTS):
+        return "主题"
+    return "待分类"
+
 
 def _with_csrc_plans(schedules: list[dict]) -> list[dict]:
     datasets = {request.get("dataset") for plan in schedules
@@ -904,6 +936,8 @@ class ResearchService:
                         native_category = str(row.get("category") or row.get("type") or "")
                         row["source_category"] = native_category
                         row["category"] = _INDEX_CATEGORIES.get(native_category, native_category or "待分类")
+                        if row["category"] == "待分类":
+                            row["category"] = _classify_index_category(row.get("name"))
                 self._catalog_view = CatalogQuery(list(merged.values()), today=self._catalog_key[0], common_symbols=_COMMON_INDICES)
                 self._catalog_view_key, self._catalog_native_refs = key, frames
             view = self._catalog_view

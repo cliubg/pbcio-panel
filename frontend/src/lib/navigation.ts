@@ -20,8 +20,7 @@ export const CORE_NAVIGATION: NavigationEntry[] = [
   { id: '/screener', label: '策略', icon: IconStrategy },
   { id: '/factors', label: '因子', icon: IconFactors },
   { id: '/backtest', label: '回测', icon: IconBacktest },
-  { id: '/indices', label: '指数', icon: IconIndices },
-  { id: '/research/indices', label: '三地指数研究', icon: IconIndices },
+  { id: '/research/indices', label: '指数研究', icon: IconIndices },
   { id: '/data', label: '数据', icon: IconData },
 ].map(x => ({ ...x, to: x.id, type: 'builtin', visible: true, arch: 'core' }))
 
