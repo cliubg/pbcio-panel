@@ -41,10 +41,10 @@ def _failed_html(reason: str | None = None) -> str:
     文案里的换行按 <br> 渲染, 用户照指引操作即可自助解决。
     """
     if reason is None:
-        title = "TSP 启动超时"
+        title = "PBCIO 启动超时"
         body = "<p>后端未在预期时间内就绪，请关闭窗口后重新打开。</p>"
     else:
-        title = "TSP 启动失败"
+        title = "PBCIO 启动失败"
         body = f"<p>{html.escape(reason).replace(chr(10), '<br>')}</p>"
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <style>
@@ -496,7 +496,7 @@ def main() -> int:
         # 写完整 traceback 到 data/desktop.log, 并弹原生 MessageBox 让用户截图反馈。
         # 必须排在 KeyboardInterrupt 之后 —— Exception 是基类, 在前会遮蔽它。
         logger.exception("桌面客户端启动失败")
-        _show_crash("TSP 启动失败", traceback.format_exc())
+        _show_crash("PBCIO 启动失败", traceback.format_exc())
         return 1
     finally:
         if listener is not None:
@@ -525,7 +525,7 @@ def entrypoint() -> int:
                 return launch(main)
             except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
                 if len(sys.argv) == 1:
-                    _show_crash("TSP 引擎启动失败", f"{exc}\n\n可使用 TSP --engine status 检查当前组合。")
+                    _show_crash("PBCIO 引擎启动失败", f"{exc}\n\n可使用 PBCIO --engine status 检查当前组合。")
                     return 1
                 raise
     multiprocessing.freeze_support()
