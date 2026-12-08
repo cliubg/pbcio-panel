@@ -724,6 +724,42 @@ def test_index_cross_section_pages_catalog_without_changing_the_research_window(
     assert result["has_more"] is True
 
 
+def test_index_coverage_reports_catalog_dates_without_per_symbol_reads(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    items = {
+        ("CN", "宽基"): [{"symbol": "A.SH", "name": "A指数"}, {"symbol": "B.SH", "name": "B指数"}],
+        ("CN", "行业"): [],
+        ("CN", "主题"): [],
+        ("HK", "宽基"): [{"symbol": "HSI.HK", "name": "恒生指数"}],
+        ("HK", "行业"): [],
+        ("HK", "主题"): [],
+        ("US", "宽基"): [{"symbol": "SPX.US", "name": "标普500"}],
+        ("US", "行业"): [],
+        ("US", "主题"): [],
+    }
+    monkeypatch.setattr(service, "catalog", lambda **kwargs: {
+        "items": items[(kwargs["market"], kwargs["category"])],
+        "total": len(items[(kwargs["market"], kwargs["category"])]),
+    })
+    monkeypatch.setattr(service, "_index_latest_map", lambda market: {
+        "CN": {"A.SH": "2026-12-08"},
+        "HK": {"HSI.HK": "2026-12-08"},
+        "US": {"SPX.US": "2026-12-07"},
+    }[market])
+
+    result = service.index_coverage()
+    cells = {(cell["market"], cell["category"]): cell for cell in result["cells"]}
+
+    assert cells[("CN", "宽基")] == {
+        "market": "CN", "category": "宽基", "total_count": 2, "available_count": 1,
+        "missing_count": 1, "coverage_pct": 50.0, "latest_date": "2026-12-08",
+    }
+    assert result["totals"] == {
+        "total_count": 4, "available_count": 3, "missing_count": 1, "coverage_pct": 75.0,
+    }
+    assert result["as_of"] == "2026-12-08"
+
+
 def test_official_halt_isolates_conflicting_vendor_quote_without_deleting_it(tmp_path):
     service = ResearchService(tmp_path)
     service.store.publish("daily", "yahoo", [{"symbol": "SVA.US", "date": "2026-11-20", "close": 4}])

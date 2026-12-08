@@ -60,6 +60,24 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioIndexMarketOverview').mockResolvedValue({
     available: false, reason: '样本不足', markets: [], series: [], generation: 1,
   })
+  vi.spyOn(api, 'pbcioIndexCoverage').mockResolvedValue({
+    available: true,
+    as_of: '2026-12-08',
+    cells: [
+      { market: 'CN', category: '宽基', total_count: 33, available_count: 33, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'CN', category: '行业', total_count: 172, available_count: 172, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'CN', category: '主题', total_count: 92, available_count: 92, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'HK', category: '宽基', total_count: 2, available_count: 2, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'HK', category: '行业', total_count: 0, available_count: 0, missing_count: 0, coverage_pct: undefined, latest_date: undefined },
+      { market: 'HK', category: '主题', total_count: 1, available_count: 1, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'US', category: '宽基', total_count: 9, available_count: 9, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'US', category: '行业', total_count: 1, available_count: 1, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'US', category: '主题', total_count: 1, available_count: 0, missing_count: 1, coverage_pct: 0, latest_date: undefined },
+    ],
+    totals: { total_count: 311, available_count: 309, missing_count: 2, coverage_pct: 99.4 },
+    note: '覆盖表示目录标的是否已有已发布日线。',
+    generation: 73,
+  })
   vi.spyOn(api, 'pbcioIndexCrossSection').mockResolvedValue({
     available: false, market: 'CN', category: '宽基', available_count: 0, requested_count: 0, items: [], missing: [], generation: 1,
   })
@@ -199,6 +217,17 @@ it('changes the index cross-section research window without leaving the overview
 it('keeps the cross-section category aligned with the page filter', async () => {
   await mount(<IndexResearch />, '/research/indices?market=CN&category=行业')
   expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('CN', '行业', 366, 20, 0)
+})
+
+it('uses the coverage matrix to navigate across markets and categories', async () => {
+  await mount(<IndexResearch />, '/research/indices?market=CN&category=宽基')
+  expect(host.textContent).toContain('指数覆盖地图')
+  expect(host.textContent).toContain('309')
+  const usIndustry = host.querySelector<HTMLButtonElement>('[aria-label="美股行业覆盖 1/1"]')!
+  expect(usIndustry).not.toBeNull()
+  await act(async () => usIndustry.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('US', '行业', 366, 20, 0)
 })
 
 it('shows index breadth and can page through a category without losing the research window', async () => {

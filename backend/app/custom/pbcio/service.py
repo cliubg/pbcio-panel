@@ -992,6 +992,74 @@ class ResearchService:
                         pass
         return result
 
+    def _index_latest_map(self, market: str) -> dict[str, str]:
+        """Map catalog symbols to the latest published date without per-symbol scans."""
+        latest: dict[str, str] = {}
+        for entries in self.store.manifest()["datasets"].get("daily", {}).values():
+            for symbol, entry in entries.items():
+                if symbol.startswith("__all__") or not symbol:
+                    continue
+                day = str(entry.get("latest_observed_date") or entry.get("last_date") or "")
+                if day and day > latest.get(symbol, ""):
+                    latest[symbol] = day
+        if market == "CN" and self.repository is not None:
+            getter = getattr(self.repository, "get_enriched_latest_asset", None)
+            if getter is not None:
+                try:
+                    frame, _ = getter("index")
+                    if frame is not None and not frame.is_empty():
+                        for row in frame.to_dicts():
+                            symbol = str(row.get("symbol") or "")
+                            day = str(row.get("date") or "")
+                            if symbol and day and day > latest.get(symbol, ""):
+                                latest[symbol] = day
+                except Exception:  # noqa: BLE001
+                    # Coverage is still useful when the native cache is warming.
+                    pass
+        return latest
+
+    def index_coverage(self) -> dict:
+        cells = []
+        latest_by_market: dict[str, dict[str, str]] = {}
+        for market in ("CN", "HK", "US"):
+            latest_by_market[market] = self._index_latest_map(market)
+            for category in ("宽基", "行业", "主题"):
+                catalog = self.catalog(
+                    asset_type="index", market=market, category=category, limit=100000,
+                )
+                items = catalog.get("items", [])
+                latest = latest_by_market[market]
+                dated = [latest[item["symbol"]] for item in items if latest.get(item["symbol"])]
+                total = len(items)
+                available = len(dated)
+                cells.append({
+                    "market": market,
+                    "category": category,
+                    "total_count": total,
+                    "available_count": available,
+                    "missing_count": total - available,
+                    "coverage_pct": round(available / total * 100.0, 1) if total else None,
+                    "latest_date": max(dated, default=None),
+                })
+        total = sum(cell["total_count"] for cell in cells)
+        available = sum(cell["available_count"] for cell in cells)
+        return {
+            "available": total > 0,
+            "as_of": max(
+                (cell["latest_date"] for cell in cells if cell["latest_date"]),
+                default=None,
+            ),
+            "cells": cells,
+            "totals": {
+                "total_count": total,
+                "available_count": available,
+                "missing_count": total - available,
+                "coverage_pct": round(available / total * 100.0, 1) if total else None,
+            },
+            "note": "覆盖表示目录标的是否已有已发布日线，不等于每个区间都满足完整历史或分析所需长度。",
+            "generation": self.store.manifest()["generation"],
+        }
+
     def index_analysis(self, symbol: str, bond_market: str = "CN") -> dict:
         from .index_analysis import BOND_10Y, analyze
         daily = self.observations("daily", symbol, limit=100000)

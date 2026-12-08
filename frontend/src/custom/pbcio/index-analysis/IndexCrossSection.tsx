@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { IndexCrossSection as CrossSectionData } from '@/lib/pbcioTypes'
 import { Button, Metrics, Notice, Tabs, useSelection } from '../ui'
+import { IndexCoverageMatrix } from './IndexCoverageMatrix'
 
 const MARKET_LABELS = { CN: 'A股', HK: '港股', US: '美股' } as const
 const CATEGORIES = [['宽基', '宽基'], ['行业', '行业'], ['主题', '主题']] as const
@@ -192,6 +193,11 @@ export function IndexCrossSection() {
   const [days, setDays] = useState(366)
   const [offset, setOffset] = useState(0)
   useEffect(() => { setOffset(0) }, [market, category])
+  const coverage = useQuery({
+    queryKey: ['pbcio', 'index-coverage'],
+    queryFn: api.pbcioIndexCoverage,
+    staleTime: 300_000,
+  })
   const query = useQuery({
     queryKey: ['pbcio', 'index-cross-section', market, category, days, offset],
     queryFn: () => api.pbcioIndexCrossSection(market, category, days, 20, offset),
@@ -206,6 +212,14 @@ export function IndexCrossSection() {
           <p className="mt-1 text-xs leading-5 text-secondary">按市场与类别扫描目录中的指数，先看区间收益排序，再进入单指数拆解。</p>
         </div>
         {data?.as_of && <span className="rounded-full bg-elevated px-2 py-1 text-[10px] text-secondary">截至 {data.as_of}</span>}
+      </div>
+      <div className="mt-3">
+        <IndexCoverageMatrix coverage={coverage.data} loading={coverage.isLoading} error={coverage.error}
+          market={market} category={category}
+          onSelect={(nextMarket, nextCategory) => {
+            update({ market: nextMarket, category: nextCategory, symbol: '' })
+            setOffset(0)
+          }} />
       </div>
       <div className="mt-3 flex flex-wrap gap-3">
         <Tabs value={market} choices={[['CN', 'A股'], ['HK', '港股'], ['US', '美股']]}

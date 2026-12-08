@@ -147,6 +147,11 @@ def index_market_overview(request: Request, days: int = Query(366, ge=30, le=200
     return _service(request).index_market_overview(days)
 
 
+@router.get("/index-coverage")
+def index_coverage(request: Request):
+    return _service(request).index_coverage()
+
+
 @router.get("/index-cross-section")
 def index_cross_section(
     request: Request,

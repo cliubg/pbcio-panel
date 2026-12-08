@@ -244,6 +244,28 @@ export interface IndexRiskMatrix {
   generation: number
 }
 
+export interface IndexCoverage {
+  available: boolean
+  as_of?: string
+  cells: {
+    market: 'CN' | 'HK' | 'US'
+    category: string
+    total_count: number
+    available_count: number
+    missing_count: number
+    coverage_pct?: number | null
+    latest_date?: string | null
+  }[]
+  totals: {
+    total_count: number
+    available_count: number
+    missing_count: number
+    coverage_pct?: number | null
+  }
+  note?: string
+  generation: number
+}
+
 export interface IndexCrossSection {
   available: boolean
   market: 'CN' | 'HK' | 'US'
