@@ -408,7 +408,7 @@ jobs:
         with:
           pattern: PBCIO-*
           merge-multiple: true
-          path: assets
+          path: release-assets
       - name: 生成下载说明和校验清单
         env:
           RELEASE_MATRIX: ${{ needs.prepare.outputs.matrix }}
@@ -437,7 +437,7 @@ jobs:
           for row in rows:
               if row['platform'] != 'macos':
                   raise SystemExit(f"平台缺正式制品验收：{row['platform']}")
-              file = Path('assets') / row['artifact']
+              file = Path('release-assets') / row['artifact']
               if not file.is_file() or not file.stat().st_size:
                   raise SystemExit(f'缺少已通过验证的安装包：{file.name}')
               checksum = verify_macos_artifact(file, version, os.environ['GITHUB_SHA'])
@@ -448,7 +448,7 @@ jobs:
               notes.append(f'| {file.name} | `{checksum}` |')
           manifest = {'version': version, 'tag': tag, 'released_at': datetime.now(timezone.utc).isoformat(),
                       'prerelease': False, 'notes_url': f'{release}/tag/{tag}', 'channels': channels}
-          Path('assets/latest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          Path('release-assets/latest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
           Path('release-notes.md').write_text('\n'.join(notes) + '\n', encoding='utf-8')
           PYTHON
       - name: 发布完整制品集
@@ -456,6 +456,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.version }}
         run: |
-          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "PBCIO $TAG" --notes-file release-notes.md --draft
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
