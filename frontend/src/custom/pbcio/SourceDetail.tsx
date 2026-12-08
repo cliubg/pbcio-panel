@@ -25,11 +25,13 @@ const detailPath = (id: string) => '/research/tasks?job=' + encodeURIComponent(i
 
 function publisherCoverage(metadata: unknown) {
   const scope = metadata as Record<string, unknown> | undefined
-  return scope?.coverage_scope === 'publisher_observations' &&
-    typeof scope.observed_start === 'string' && typeof scope.observed_end === 'string' &&
+  if (scope?.coverage_scope !== 'publisher_observations') return ''
+  const observed = typeof scope.observed_start === 'string' && typeof scope.observed_end === 'string' &&
     typeof scope.observed_days === 'number'
     ? `源方观察日 ${scope.observed_start} 至 ${scope.observed_end}，共 ${scope.observed_days} 日`
     : ''
+  const unavailable = Array.isArray(scope.unavailable_years) ? scope.unavailable_years.filter(Number.isInteger) : []
+  return [observed, unavailable.length > 0 ? `未取得年度文件 ${unavailable.join('、')}` : ''].filter(Boolean).join(' · ')
 }
 
 function SourceReceipts({ source }: { source: ManagedDataSourceItem }) {

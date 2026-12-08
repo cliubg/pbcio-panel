@@ -372,6 +372,8 @@ class ResearchService:
                     )})
                     trace.update(requested_start_date=metadata["requested_start"],
                                  requested_end_date=metadata["requested_end"])
+                    if metadata.get("unavailable_years"):
+                        receipt["unavailable_years"] = metadata["unavailable_years"]
                 self._source_health(source, dataset, {**receipt, **trace})
         return result
 

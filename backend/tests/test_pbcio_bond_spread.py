@@ -102,17 +102,21 @@ def test_valuation_uses_terms_from_the_same_bond_and_source_only_after_their_eff
     ]
 
 
-def test_same_compiler_policy_bank_reference_uses_the_exact_tenor(tmp_path):
+@pytest.mark.parametrize(("symbol", "channel", "compiler"), [
+    ("CFETS_CDB.CN", "chinamoney", "CFETS"),
+    ("CHINABOND_CDB.CN", "chinabond", "ChinaBond"),
+])
+def test_same_compiler_policy_bank_reference_uses_the_exact_tenor(tmp_path, symbol, channel, compiler):
     service = ResearchService(tmp_path)
-    service.store.publish("bond_valuation", "ifind", [valuation(valuation_provider="CFETS")])
-    service.store.publish("yield_curve", "chinamoney", [
-        {"symbol": "CFETS_CDB.CN", "date": DAY, "term_years": 2, "value": .0195,
-         "unit": "ratio", "curve_provider": "CFETS", "currency": "CNY", "yield_type": "ytm"},
+    service.store.publish("bond_valuation", "ifind", [valuation(valuation_provider=compiler)])
+    service.store.publish("yield_curve", channel, [
+        {"symbol": symbol, "date": DAY, "term_years": 2, "value": .0195,
+         "unit": "ratio", "curve_provider": compiler, "currency": "CNY", "yield_type": "ytm"},
     ])
-    row, = service.bond_spread(CODE, "CFETS_CDB.CN", DAY, DAY)["rows"]
+    row, = service.bond_spread(CODE, symbol, DAY, DAY)["rows"]
     assert row["value"] == 15.0
     assert (row["lower_term"], row["upper_term"]) == (2, 2)
-    assert row["benchmark_source"] == "chinamoney"
+    assert row["benchmark_source"] == channel
 
 
 def test_splits_analysis_at_a_compiler_change_without_mixing_the_trend(tmp_path):

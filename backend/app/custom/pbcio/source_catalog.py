@@ -1,4 +1,5 @@
 """Publish research source settings in TSP's original data-source catalog."""
+from app.data_providers.pbcio.chinabond_cdb import CDB_NAME, CDB_SYMBOL
 from app.data_providers.pbcio.macro import CHINABOND_CURVES
 from app.extensions import DataSourceCatalog, DataSourceCatalogContext
 
@@ -44,6 +45,7 @@ SOURCE_TERMS = {
 _CHINABOND_CURVE_CHOICES = [
     {'symbol': '', 'label': '全部三条公开曲线'},
     *({'symbol': details[0], 'label': name} for name, details in CHINABOND_CURVES.items()),
+    {'symbol': CDB_SYMBOL, 'label': CDB_NAME + '（年度标准期限）'},
 ]
 SOURCE_CHOICES = {
     'fed_h10': {'series': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}]},

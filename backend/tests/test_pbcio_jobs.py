@@ -41,6 +41,15 @@ def test_list_summaries_keep_scope_and_status_while_full_receipts_remain_availab
     assert worker.get(job['id'])['result']['metadata']['raw_details'] == 'x' * 50000
 
 
+def test_partial_annual_history_receipt_distinguishes_unavailable_files(tmp_path):
+    outcome = {"rows_received": 4, "metadata": {"partial": True, "unavailable_years": [2025]}}
+    worker = ResearchJobs(tmp_path, lambda _: outcome, lambda: [])
+    job = worker.submit({"source": "chinabond", "dataset": "yield_curve", "params": {"symbol": "CHINABOND_CDB.CN"}})
+    finished = worker.run_one(job["id"])
+    assert finished["status"] == "partial"
+    assert finished["error"] == "当前公开目录缺少部分年度文件，已同步可用年份。"
+
+
 def test_cached_request_and_summary_values_are_independent_of_callers(tmp_path):
     worker = ResearchJobs(tmp_path, lambda _: {'rows_received': 1}, lambda: [])
     request = {'source': 'sample', 'dataset': 'daily', 'params': {'window': {'kind': 'trading-days'}}}

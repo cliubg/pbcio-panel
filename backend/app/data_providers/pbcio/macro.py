@@ -10,6 +10,7 @@ from typing import Any
 from xml.etree import ElementTree
 
 from .base import FetchResult, ResearchProvider, SourceError, iso_date, numeric, resolve_secret
+from .chinabond_cdb import CDB_NAME, CDB_SYMBOL, fetch_cdb_annual
 
 FRED_SERIES = {
     "DGS1": ("美国国债1年恒定期限收益率", "percent", "daily", "USD"),
@@ -412,6 +413,15 @@ class ChinabondProvider(ResearchProvider):
         if dataset not in self.datasets:
             raise SourceError(self.name, "unsupported", "中债公开源只提供已公布的收益率曲线")
         params = dict(params or {})
+        selectors = (params.get("symbol"), params.get("curve"))
+        if CDB_SYMBOL in selectors:
+            if any(value and value != CDB_SYMBOL for value in selectors):
+                raise SourceError(self.name, "input", "中债国开债标的和曲线参数不一致")
+            result = fetch_cdb_annual(self, params)
+            if dataset != "catalog":
+                return result
+            return self.result(self._catalog(result.rows, {CDB_SYMBOL: CDB_NAME}),
+                               source_url=result.metadata["source_url"])
         try:
             requested = iso_date(params.get("date") or params.get("end_date"))
             start = iso_date(params.get("start_date"))
@@ -433,19 +443,30 @@ class ChinabondProvider(ResearchProvider):
         if requested and any(row["date"] != requested for row in rows):
             raise SourceError(self.name, "date_mismatch", "中债返回的观测日与请求日期不同")
         if dataset == "catalog":
-            catalog = {}
             names = {details[0]: name for name, details in CHINABOND_CURVES.items()}
-            for row in rows:
-                entity = catalog.setdefault(row["symbol"], {
-                    key: value for key, value in row.items()
-                    if key not in {"value", "raw_value_percent", "term_years", "tenor", "record_id"}
-                })
-                entity.update({"name": names[row["symbol"]], "asset_type": "series", "type": "yield"})
-                entity.setdefault("available_terms_years", []).append(row["term_years"])
-            return self.result(list(catalog.values()), source_url=url)
+            return self.result(self._catalog(rows, names), source_url=url)
         return self.result(
             self._selected(rows, params), source_url=url, historical_mode="one_observation_date_per_request",
         )
+
+    @staticmethod
+    def _catalog(rows: list[dict[str, Any]], names: dict[str, str]) -> list[dict[str, Any]]:
+        catalog = {}
+        terms: dict[str, set[float]] = {}
+        for row in rows:
+            symbol = row["symbol"]
+            if symbol not in catalog or row["date"] > catalog[symbol]["date"]:
+                catalog[symbol] = {
+                    key: value for key, value in row.items()
+                    if key not in {"value", "raw_value_percent", "term_years", "tenor", "record_id"}
+                }
+                terms[symbol] = set()
+            if row["date"] == catalog[symbol]["date"]:
+                terms[symbol].add(row["term_years"])
+        for symbol, entity in catalog.items():
+            entity.update(name=names[symbol], asset_type="series", type="yield",
+                          available_terms_years=sorted(terms[symbol]))
+        return list(catalog.values())
 
     @staticmethod
     def _selected(rows: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:

@@ -20,6 +20,8 @@
 
 补中债历史时，可在原数据源卡片选一条或三条公开曲线，再选择起止日。回执列出实际返回的观察日和数量。区间内没有发布值的日期和期限保持空缺。 [中债官方历史表](https://yield.chinabond.com.cn/cbweb-pbc-web/pbc/historyQuery?endDate=2026-11-23&gjqx=0&locale=cn_ZH&qxId=ycqx&startDate=2026-11-02)
 
+中债国开债和中国货币网国开债分别管理。在中债来源选择「中债国开债收益率曲线（年度标准期限）」可读取编制方列出的年度文件。债券和个券页可将其选为中债口径下的国开债基准。跨年区间若缺年度文件，任务会列出具体年份。0 日期限留作曲线起点，期限选择与利差计算使用正期限。 [中债年度标准期限目录](https://yield.chinabond.com.cn/cbweb-mn/yc/downYearBzqxList?locale=zh_CN&wrjxCBFlag=0&ycDefId=8a8b2ca037a7ca910137bfaa94fa5057&zblx=txy)
+
 ## 人民币、美元与相关指数
 
 「资产研究 → 外汇」查看已配置的人民币兑美元、其他所需汇率，以及人民币和美元相关指数。报价方向必须明确：USD/CNY 上升表示一美元兑换更多人民币，与人民币升值的方向相反。

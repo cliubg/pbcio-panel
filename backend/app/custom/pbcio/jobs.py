@@ -221,9 +221,17 @@ class ResearchJobs:
             write_json(self.root / f"{job_id}.json", job)
         try:
             result = self._execute({**job["request"], "priority": job["priority"], "_job_id": job_id})
-            partial = bool(result.get("metadata", {}).get("partial"))
+            metadata = result.get("metadata", {})
+            partial = bool(metadata.get("partial"))
             status = "partial" if partial else "dispatched" if result.get("queued_jobs") else "skipped" if result.get("skipped") else "succeeded"
-            job.update(status=status, result=result, error="部分标的取数失败，请查看失败清单" if partial else None)
+            message = None
+            if partial:
+                message = (
+                    "当前公开目录缺少部分年度文件，已同步可用年份。"
+                    if metadata.get("unavailable_years")
+                    else "部分标的取数失败，请查看失败清单"
+                )
+            job.update(status=status, result=result, error=message)
         except Exception as exc:  # noqa: BLE001 -- persist every job failure without logging credential-bearing URLs
             from app.data_providers.pbcio import SourceError
 

@@ -12,10 +12,10 @@ import {
 
 const CURVES = [
   ['CFETS_CGB.CN', '中国国债（CFETS，含历史）'], ['CFETS_CDB.CN', '国开债（CFETS，含历史）'], ['CFETS_MTN_AAA.CN', 'AAA 中短期票据（CFETS，含历史）'],
-  ['CGB.CN', '中国国债（中债）'], ['MTN_AAA.CN', 'AAA 中短期票据（中债）'],
+  ['CGB.CN', '中国国债（中债）'], ['CHINABOND_CDB.CN', '国开债（中债）'], ['MTN_AAA.CN', 'AAA 中短期票据（中债）'],
   ['BANK_AAA.CN', 'AAA 商业银行普通债（中债）'], ['UST.US', '美国国债（平价曲线）'],
 ] as const
-const BOND_BENCHMARKS = CURVES.filter(([symbol]) => ['CGB.CN', 'CFETS_CGB.CN', 'CFETS_CDB.CN'].includes(symbol))
+const BOND_BENCHMARKS = CURVES.filter(([symbol]) => ['CGB.CN', 'CFETS_CGB.CN', 'CFETS_CDB.CN', 'CHINABOND_CDB.CN'].includes(symbol))
 const COMMODITIES = [['DCOILWTICO', 'WTI 库欣现货'], ['DCOILBRENTEU', 'Brent 现货'], ['XAUUSD.FXCM', '黄金现货买入报价'], ['XAGUSD.FXCM', '白银现货买入报价']] as const
 const FX = [['DEXCHUS', '美元兑人民币（纽约时点）'], ['CFETS_USDCNY.CN', '美元兑人民币中间价'], ['CFETS_RMB.CN', 'CFETS 人民币汇率指数'], ['DXY', 'ICE 美元指数']] as const
 
@@ -88,7 +88,7 @@ export function Assets() {
       <DateRange start={start} end={end} onChange={update} />
       {kind === 'bonds' && tab === 'spread' ? <>
         <Tabs value={spreadKind} choices={[['credit', '信用与政策债利差'], ['rating', '等级差'], ['term', '期限差']]} onChange={value => update({ spread_kind: value, ...(value === 'rating' ? { credit: 'CFETS_MTN_AA.CN', benchmark: 'CFETS_MTN_AAA.CN' } : value === 'term' ? { credit: 'CFETS_MTN_AAA.CN' } : { credit: 'CFETS_MTN_AAA.CN', benchmark: 'CFETS_CGB.CN' }) })} />
-        <div className="pbcio-controls">
+        <div className="pbcio-controls pbcio-spread-controls">
           <label>研究曲线 <select aria-label="研究曲线" className={inputClass} value={credit} onChange={event => {
             const next = event.target.value
             const source = curveCompiler(next, directory.data?.items ?? [])
@@ -121,12 +121,12 @@ export function Assets() {
           </select></label>
         </div>}
         <WindowSummary summary={kind === 'bonds' ? tenorHistory.data?.summary : observations.data?.summary} rate={kind === 'bonds'} unit={unit} />
-        {kind === 'bonds' && <section className="rounded-lg border border-border p-3"><h2 className="text-sm font-medium">{curveDate} · 期限曲线</h2><YieldCurveChart rows={chosen} onSelect={value => update({ term: String(value) })} /></section>}
+        {kind === 'bonds' && <section className="rounded-lg border border-border p-3"><h2 className="text-sm font-medium">{curveDate} · 期限曲线</h2><YieldCurveChart rows={chosen.filter(row => row.term_years !== 0)} onSelect={value => update({ term: String(value) })} /></section>}
         <LineChart rows={seriesRows} scope={symbol + term} unit={unit} />
         {kind !== 'bonds' && <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate()}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>}
         <Records rows={kind === 'bonds'
           ? chosen.map(row => ({
-            ...row, term_label: formatCurveTerm(Number(row.term_years)),
+            ...row, term_label: row.term_years === 0 && row.tenor === '0d' ? '0 日（曲线起点）' : formatCurveTerm(Number(row.term_years)),
             yield_pct: typeof row.value === 'number' ? (row.value * 100).toFixed(4) + '%' : '—',
           }))
           : all.slice(-30).reverse().map(row => ({ ...row, publisher: row.publication_source === 'Federal Reserve Board H.10' ? '美联储 H.10' : row.source === 'eia' ? '美国能源信息署' : row.source === 'fred' ? 'FRED' : row.source }))}

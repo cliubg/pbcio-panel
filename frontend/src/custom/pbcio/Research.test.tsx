@@ -313,6 +313,18 @@ it('links a confirmed listed NAV registration to the same disclosed share', asyn
   expect(getResearchContext()).toMatchObject({ symbol: '160001.SZ', dataset: 'fund_nav' })
 })
 
+it('offers the published CDB benchmark alongside ChinaBond credit alone', async () => {
+  const spread = vi.spyOn(api, 'pbcioSpread').mockResolvedValue({ rows: [] })
+  await mount(<Assets />, '/research/bonds?tab=spread&credit=MTN_AAA.CN&benchmark=CGB.CN')
+  const base = [...host.querySelectorAll('select')].find(element => element.closest('label')?.textContent?.startsWith('基准'))!
+  const choices = [...base.options].map(option => option.value)
+  expect(choices).toContain('CHINABOND_CDB.CN')
+  expect(choices).not.toContain('CFETS_CDB.CN')
+  await act(async () => { base.value = 'CHINABOND_CDB.CN'; base.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(spread).toHaveBeenLastCalledWith(expect.objectContaining({ credit_symbol: 'MTN_AAA.CN', benchmark_symbol: 'CHINABOND_CDB.CN' }))
+  expect(getResearchContext()).toMatchObject({ filters: { benchmark_symbol: 'CHINABOND_CDB.CN' } })
+})
+
 it('shows a single fund holdings report and carries its selected period to the assistant', async () => {
   vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: '000001.OF', dataset, source: 'eastmoney', generation: 1, summary: dataset === 'fund_holdings' ? { by_period: { '2026-06-30': { count: 2, nav_weight_sum: .35 } } } : {}, rows: dataset === 'fund_holdings' ? [
     { period_end: '2026-03-31', holding_name: '旧期持仓', holding_code: 'OLD', weight_nav_ratio: .9 },
