@@ -343,6 +343,30 @@ it('uses the latest published quote to explain a range miss instead of asking fo
   }))
 })
 
+it('uses catalog coverage when the latest quote request is empty for an index range miss', async () => {
+  const symbol = '000010.SH'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{
+      symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基',
+      source: 'tsp', latest_date: '2026-12-08',
+    }],
+    total: 1,
+  })
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol, dataset: 'daily', rows: [], summary: {}, generation: 1,
+  })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '', dates: [], series: {},
+  })
+
+  await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
+
+  expect(host.textContent).toContain('最新日期为 2026-12-08')
+  expect(host.textContent).toContain('不需要重复同步')
+  expect(host.textContent).not.toContain('可先在“来源与更新”核对数据源与同步区间')
+})
+
 it('waits for the latest quote before deciding that an index range has no published rows', async () => {
   const symbol = '000010.SH'
   let resolveLatest: (value: Awaited<ReturnType<typeof api.pbcioObservations>>) => void = () => {}

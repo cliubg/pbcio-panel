@@ -269,6 +269,12 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const quoteParams = { symbol, limit: 2 }
   const latestQuote = useQuery({ queryKey: QK.pbcioObservations('daily', quoteParams), queryFn: () => api.pbcioObservations('daily', quoteParams), enabled: !!symbol, refetchInterval: 60000 })
   const quote = latestQuote.data?.rows.at(-1)
+  const directoryLatestDate = typeof entity?.latest_date === 'string' && entity.latest_date ? entity.latest_date : undefined
+  const latestPublishedDate = typeof quote?.date === 'string' ? quote.date : directoryLatestDate
+  const latestPublishedPending = !latestPublishedDate && (
+    selected.isLoading || selected.isFetching && !selected.data ||
+    latestQuote.isLoading || latestQuote.isFetching && !latestQuote.data
+  )
   const [benchmark, setBenchmark] = useState('')
   const benchmarkSymbol = benchmark || (market === 'US' ? 'SPX.US' : '000300.SH')
   const stockComparison = useMutation({ mutationFn: () => api.pbcioCompare([symbol, benchmarkSymbol], start, end), onError: actionError })
@@ -326,8 +332,8 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
               {params.get('view') === 'members' ? <><Notice error={members.error} loading={members.isLoading} empty={!members.isLoading && !members.data?.rows.length ? '该观察日以前暂无已发布的成分快照。可在数据源同步官方当前成分。' : undefined} /><Records rows={members.data?.rows ?? []} columns={[['snapshot_date', '真实快照日'], ['constituent_name', '成分'], ['constituent_symbol', '代码'], ['weight', '原披露权重'], ['effective_date', '已核生效日']]} /><p className="text-xs text-secondary">未披露权重及单只证券加入日时保留空值；当前快照不会反推为历史成分。</p></> : params.get('view') === 'financial' ? <FinancialStatements key={'financial:' + symbol} symbol={symbol} name={entity?.name || symbol} market={market} /> :
                 <InstrumentChart symbol={symbol} start={start} end={end}
                   isIndex={tab === 'index' || tab === 'sector' || entity?.asset_type === 'index'}
-                  latestAvailableDate={typeof quote?.date === 'string' ? quote.date : undefined}
-                  latestAvailableLoading={latestQuote.isLoading || latestQuote.isFetching && !latestQuote.data} />}
+                  latestAvailableDate={latestPublishedDate}
+                  latestAvailableLoading={latestPublishedPending} />}
               {focus === 'index' && <IndexAnalysisPanel symbol={symbol} name={entity?.name} start={start} end={end} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
