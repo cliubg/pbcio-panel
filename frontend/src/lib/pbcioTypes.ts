@@ -259,6 +259,13 @@ export interface IndexCoverage {
     valuation_missing_count?: number
     valuation_coverage_pct?: number | null
     valuation_latest_date?: string | null
+    valuation_sources?: {
+      name: string
+      display_name: string
+      enabled: boolean
+      markets: string[]
+      categories: string[]
+    }[]
   }[]
   totals: {
     total_count: number

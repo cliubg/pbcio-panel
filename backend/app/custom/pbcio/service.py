@@ -1033,6 +1033,18 @@ class ResearchService:
         cells = []
         latest_by_market: dict[str, dict[str, str]] = {}
         valuation_latest = self._index_valuation_latest_map()
+        saved_sources = self.config().get("sources", {})
+        valuation_sources = [
+            {
+                "name": spec["name"],
+                "display_name": spec["display_name"],
+                "enabled": bool(saved_sources.get(spec["name"], {}).get("enabled", False)),
+                "markets": list(spec.get("valuation_markets", [])),
+                "categories": list(spec.get("valuation_categories", [])),
+            }
+            for spec in self.source_specs()
+            if "index_valuation" in spec.get("datasets", [])
+        ]
         for market in ("CN", "HK", "US"):
             latest_by_market[market] = self._index_latest_map(market)
             for category in ("宽基", "行业", "主题"):
@@ -1060,6 +1072,10 @@ class ResearchService:
                     "valuation_missing_count": total - len(valuation_dated),
                     "valuation_coverage_pct": round(len(valuation_dated) / total * 100.0, 1) if total else None,
                     "valuation_latest_date": max(valuation_dated, default=None),
+                    "valuation_sources": [
+                        source for source in valuation_sources
+                        if market in source["markets"] and category in source["categories"]
+                    ],
                 })
         total = sum(cell["total_count"] for cell in cells)
         available = sum(cell["available_count"] for cell in cells)
@@ -1080,7 +1096,7 @@ class ResearchService:
                 "valuation_missing_count": total - valuation_available,
                 "valuation_coverage_pct": round(valuation_available / total * 100.0, 1) if total else None,
             },
-            "note": "行情覆盖表示目录标的是否已有已发布日线；估值覆盖表示是否有可用于股债收益差的指数估值。两者都不等于每个区间都满足完整历史或分析所需长度。",
+            "note": "行情覆盖表示目录标的是否已有已发布日线；估值覆盖表示是否有可用于股债收益差的指数估值。估值缺口入口只列出已注册并声明覆盖该市场的来源；没有来源时明确保留缺口。两者都不等于每个区间都满足完整历史或分析所需长度。",
             "generation": self.store.manifest()["generation"],
         }
 

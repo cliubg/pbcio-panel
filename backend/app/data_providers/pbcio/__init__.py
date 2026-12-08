@@ -281,6 +281,8 @@ def provider_specs() -> list[dict[str, Any]]:
     return [{
         "name": name, "display_name": details[0],
         "description": details[1], "datasets": list(_PROVIDERS[name].datasets),
+        "valuation_markets": list(_PROVIDERS[name].valuation_markets),
+        "valuation_categories": list(_PROVIDERS[name].valuation_categories),
         **({"native_plugin": "fuyao", "native_key_env": "FUYAO_API_KEY"} if name == "fuyao" else {}),
         "config_fields": [
             *details[2], _field("timeout", "请求超时（秒）", default=20),

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import type { IndexCoverage } from '@/lib/pbcioTypes'
 import { Metrics, Notice } from '../ui'
 
@@ -16,6 +17,15 @@ function cellTone(cell: IndexCoverage['cells'][number]): string {
   return 'border-danger/30 bg-danger/5'
 }
 
+function valuationSourceLink(source: NonNullable<IndexCoverage['cells'][number]['valuation_sources']>[number]): string {
+  return '/settings?' + new URLSearchParams({
+    tab: 'data-sources',
+    source_view: 'routing',
+    dataset: 'index_valuation',
+    source: source.name,
+  })
+}
+
 export function IndexCoverageMatrix({
   coverage, loading, error, market, category, onSelect,
 }: {
@@ -31,7 +41,7 @@ export function IndexCoverageMatrix({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-xs font-medium text-foreground">指数覆盖地图</h3>
-          <p className="mt-1 text-[10px] leading-4 text-secondary">先看市场与类别的目录覆盖，再进入对应横截面；覆盖只表示已有日线，不表示每个区间都具备完整历史。</p>
+          <p className="mt-1 text-[10px] leading-4 text-secondary">先看市场与类别的目录覆盖，再进入对应横截面；行情覆盖只表示已有日线，估值缺口可从格子进入原数据源卡片。</p>
         </div>
         {coverage?.as_of && <span className="rounded-full bg-elevated px-2 py-1 text-[10px] text-secondary">最新发布 {coverage.as_of}</span>}
       </div>
@@ -43,6 +53,7 @@ export function IndexCoverageMatrix({
             { label: '行情覆盖', value: fmtPct(coverage.totals.coverage_pct), note: `${coverage.totals.available_count} 个已有日线` },
             { label: '估值覆盖', value: fmtPct(coverage.totals.valuation_coverage_pct), note: `${coverage.totals.valuation_available_count ?? 0} 个可用于 ERP` },
             { label: '行情缺口', value: String(coverage.totals.missing_count), note: '逐项保留同步入口' },
+            { label: '估值缺口', value: String(coverage.totals.valuation_missing_count ?? 0), note: '仅对有估值来源的市场提供入口' },
           ]} />
           <div className="overflow-x-auto">
             <div className="grid min-w-[540px] grid-cols-[5rem_repeat(3,minmax(8rem,1fr))] gap-1.5">
@@ -54,25 +65,42 @@ export function IndexCoverageMatrix({
                   const cell = coverage.cells.find(row => row.market === marketId && row.category === itemCategory)
                   if (!cell) return <div key={itemCategory} className="rounded-md border border-border bg-base/20 p-2 text-[10px] text-muted">—</div>
                   const selected = market === marketId && category === itemCategory
-                  return <button key={itemCategory} type="button"
-                    aria-label={`${marketLabel}${itemCategory}覆盖 ${cell.available_count}/${cell.total_count}`}
-                    aria-pressed={selected}
-                    disabled={!cell.total_count}
-                    onClick={() => onSelect(marketId, itemCategory)}
-                    className={`min-h-16 rounded-md border p-2 text-left transition hover:border-accent/60 disabled:cursor-default ${cellTone(cell)} ${selected ? 'ring-1 ring-accent/60' : ''}`}>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-sm font-semibold text-foreground">{cell.total_count ? `${cell.available_count}/${cell.total_count}` : '无目录'}</span>
-                      <span className="text-[9px] text-secondary">{cell.total_count ? fmtPct(cell.coverage_pct) : ''}</span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-1 text-[9px] text-muted">
-                      <span>{cell.missing_count ? `行情缺 ${cell.missing_count}` : '行情完整'}</span>
-                      <span>{cell.latest_date || '—'}</span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-1 border-t border-border/60 pt-1 text-[9px] text-muted">
-                      <span>估值 {cell.valuation_available_count ?? 0}/{cell.total_count}</span>
-                      <span>{cell.valuation_latest_date || '—'}</span>
-                    </div>
-                  </button>
+                  const valuationSources = cell.valuation_sources ?? []
+                  return <div key={itemCategory}
+                    className={`min-h-16 rounded-md border transition ${cellTone(cell)} ${selected ? 'ring-1 ring-accent/60' : ''}`}>
+                    <button type="button"
+                      aria-label={`${marketLabel}${itemCategory}覆盖 ${cell.available_count}/${cell.total_count}`}
+                      aria-pressed={selected}
+                      disabled={!cell.total_count}
+                      onClick={() => onSelect(marketId, itemCategory)}
+                      className="w-full p-2 text-left transition hover:brightness-110 disabled:cursor-default">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-sm font-semibold text-foreground">{cell.total_count ? `${cell.available_count}/${cell.total_count}` : '无目录'}</span>
+                        <span className="text-[9px] text-secondary">{cell.total_count ? fmtPct(cell.coverage_pct) : ''}</span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-1 text-[9px] text-muted">
+                        <span>{cell.missing_count ? `行情缺 ${cell.missing_count}` : '行情完整'}</span>
+                        <span>{cell.latest_date || '—'}</span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-1 border-t border-border/60 pt-1 text-[9px] text-muted">
+                        <span>估值 {cell.valuation_available_count ?? 0}/{cell.total_count}</span>
+                        <span>{cell.valuation_latest_date || '—'}</span>
+                      </div>
+                    </button>
+                    {!!cell.total_count && (cell.valuation_missing_count ?? 0) > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 px-2 pb-2 pt-1 text-[9px]">
+                        <span className="text-muted">缺 {cell.valuation_missing_count}</span>
+                        {valuationSources.length ? valuationSources.map(source => (
+                          <Link key={source.name} to={valuationSourceLink(source)}
+                            aria-label={`${marketLabel}${itemCategory}估值：打开${source.display_name}`}
+                            title={source.enabled ? `打开 ${source.display_name} 补齐估值` : `${source.display_name} 尚未启用`}
+                            className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
+                            {source.enabled ? '补齐估值' : '配置并启用'} · {source.display_name} ↗
+                          </Link>
+                        )) : <span className="text-warning">暂无已注册估值源</span>}
+                      </div>
+                    )}
+                  </div>
                 })}
               </div>)}
             </div>

@@ -96,6 +96,8 @@ class CsiProvider(ResearchProvider):
     name = "csi"
     minimum_interval = 1.0
     datasets = ("index_constituents", "index_valuation")
+    valuation_markets = ("CN",)
+    valuation_categories = ("宽基", "行业", "主题")
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
         params = dict(params or {})

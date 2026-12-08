@@ -58,6 +58,8 @@ class ShillerProvider(ResearchProvider):
     name = "shiller"
     minimum_interval = 0.5
     datasets = ("index_valuation",)
+    valuation_markets = ("US",)
+    valuation_categories = ("宽基",)
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
         if dataset != "index_valuation":

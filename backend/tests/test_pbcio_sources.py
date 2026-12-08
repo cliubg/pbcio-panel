@@ -36,6 +36,8 @@ def test_specs_have_stable_factory_contract():
     for spec in specs:
         source = create_provider(spec["name"], {"min_interval": 0})
         assert list(source.datasets) == spec["datasets"]
+        assert list(source.valuation_markets) == spec["valuation_markets"]
+        assert list(source.valuation_categories) == spec["valuation_categories"]
         for field in spec["config_fields"]:
             assert {"name", "label", "secret", "required", "default"} <= field.keys()
 

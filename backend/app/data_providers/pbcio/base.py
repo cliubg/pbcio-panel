@@ -125,6 +125,8 @@ class ResearchProvider:
 
     name = "research"
     datasets: tuple[str, ...] = ()
+    valuation_markets: tuple[str, ...] = ()
+    valuation_categories: tuple[str, ...] = ()
     minimum_interval = 0.15
     http_backend = "httpx"
 

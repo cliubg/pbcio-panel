@@ -759,11 +759,21 @@ def test_index_coverage_reports_catalog_dates_without_per_symbol_reads(tmp_path,
         "missing_count": 1, "coverage_pct": 50.0, "latest_date": "2026-12-08",
         "valuation_available_count": 1, "valuation_missing_count": 1,
         "valuation_coverage_pct": 50.0, "valuation_latest_date": "2026-12-08",
+        "valuation_sources": [{
+            "name": "csi", "display_name": "中证指数官方成分与估值",
+            "enabled": False, "markets": ["CN"], "categories": ["宽基", "行业", "主题"],
+        }],
     }
     assert result["totals"] == {
         "total_count": 4, "available_count": 3, "missing_count": 1, "coverage_pct": 75.0,
         "valuation_available_count": 2, "valuation_missing_count": 2, "valuation_coverage_pct": 50.0,
     }
+    assert cells[("US", "宽基")]["valuation_sources"] == [{
+        "name": "shiller", "display_name": "标普 500 长期估值",
+        "enabled": False, "markets": ["US"], "categories": ["宽基"],
+    }]
+    assert cells[("US", "行业")]["valuation_sources"] == []
+    assert cells[("HK", "宽基")]["valuation_sources"] == []
     assert result["as_of"] == "2026-12-08"
 
 

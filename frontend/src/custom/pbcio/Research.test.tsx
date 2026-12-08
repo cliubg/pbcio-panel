@@ -64,15 +64,15 @@ beforeEach(() => {
     available: true,
     as_of: '2026-12-08',
     cells: [
-      { market: 'CN', category: '宽基', total_count: 33, available_count: 33, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
-      { market: 'CN', category: '行业', total_count: 172, available_count: 172, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
-      { market: 'CN', category: '主题', total_count: 92, available_count: 92, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
+      { market: 'CN', category: '宽基', total_count: 33, available_count: 33, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08', valuation_available_count: 6, valuation_missing_count: 27, valuation_coverage_pct: 18.2, valuation_latest_date: '2026-12-08', valuation_sources: [{ name: 'csi', display_name: '中证指数官方成分与估值', enabled: true, markets: ['CN'], categories: ['宽基', '行业', '主题'] }] },
+      { market: 'CN', category: '行业', total_count: 172, available_count: 172, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08', valuation_available_count: 0, valuation_missing_count: 172, valuation_coverage_pct: 0, valuation_sources: [{ name: 'csi', display_name: '中证指数官方成分与估值', enabled: true, markets: ['CN'], categories: ['宽基', '行业', '主题'] }] },
+      { market: 'CN', category: '主题', total_count: 92, available_count: 92, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08', valuation_available_count: 0, valuation_missing_count: 92, valuation_coverage_pct: 0, valuation_sources: [{ name: 'csi', display_name: '中证指数官方成分与估值', enabled: true, markets: ['CN'], categories: ['宽基', '行业', '主题'] }] },
       { market: 'HK', category: '宽基', total_count: 2, available_count: 2, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
       { market: 'HK', category: '行业', total_count: 0, available_count: 0, missing_count: 0, coverage_pct: undefined, latest_date: undefined },
-      { market: 'HK', category: '主题', total_count: 1, available_count: 1, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
-      { market: 'US', category: '宽基', total_count: 9, available_count: 9, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
-      { market: 'US', category: '行业', total_count: 1, available_count: 1, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08' },
-      { market: 'US', category: '主题', total_count: 1, available_count: 0, missing_count: 1, coverage_pct: 0, latest_date: undefined },
+      { market: 'HK', category: '主题', total_count: 1, available_count: 1, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08', valuation_available_count: 0, valuation_missing_count: 1, valuation_coverage_pct: 0, valuation_sources: [] },
+      { market: 'US', category: '宽基', total_count: 9, available_count: 9, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08', valuation_available_count: 1, valuation_missing_count: 8, valuation_coverage_pct: 11.1, valuation_latest_date: '2026-09-01', valuation_sources: [{ name: 'shiller', display_name: '标普 500 长期估值', enabled: true, markets: ['US'], categories: ['宽基'] }] },
+      { market: 'US', category: '行业', total_count: 1, available_count: 1, missing_count: 0, coverage_pct: 100, latest_date: '2026-12-08', valuation_available_count: 0, valuation_missing_count: 1, valuation_coverage_pct: 0, valuation_sources: [] },
+      { market: 'US', category: '主题', total_count: 1, available_count: 0, missing_count: 1, coverage_pct: 0, latest_date: undefined, valuation_available_count: 0, valuation_missing_count: 1, valuation_coverage_pct: 0, valuation_sources: [] },
     ],
     totals: {
       total_count: 311, available_count: 309, missing_count: 2, coverage_pct: 99.4,
@@ -235,6 +235,15 @@ it('uses the coverage matrix to navigate across markets and categories', async (
   await act(async () => usIndustry.click())
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
   expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('US', '行业', 366, 20, 0)
+})
+
+it('links valuation gaps to registered source cards and states when no source exists', async () => {
+  await mount(<IndexResearch />, '/research/indices?market=CN&category=行业')
+
+  const valuation = host.querySelector<HTMLAnchorElement>('[aria-label="A股行业估值：打开中证指数官方成分与估值"]')
+  expect(valuation).not.toBeNull()
+  expect(valuation?.getAttribute('href')).toBe('/settings?tab=data-sources&source_view=routing&dataset=index_valuation&source=csi')
+  expect(host.textContent).toContain('暂无已注册估值源')
 })
 
 it('shows index breadth and can page through a category without losing the research window', async () => {
