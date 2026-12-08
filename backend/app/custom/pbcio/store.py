@@ -17,9 +17,9 @@ from typing import Any
 import polars as pl
 
 from app.services.fs_utils import atomic_write_parquet, atomic_write_text
+from app.services.mining_process_lock import MiningProcessLock, MiningProcessLockError
 
 from .manifest_codec import compact_manifest, read_manifest_payload
-from app.services.mining_process_lock import MiningProcessLock, MiningProcessLockError
 
 _NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _DIRECTORIES = {"catalog", "issuer_reference", "fund_profiles", "fund_classifications", "fund_managers", "futures_contracts"}
@@ -87,6 +87,43 @@ def _snapshot_matches(row: dict, scope: dict) -> bool:
     values = {**row, "source_reported_status": row.get("source_reported_status", row.get("status")),
               "fund_market": row.get("fund_market", row.get("source_market"))}
     return all(key in values and values[key] == value for key, value in scope.items())
+
+
+def _listed_nav_symbol(row: dict) -> str | None:
+    evidence = row.get("nav_registration_evidence")
+    if not isinstance(evidence, dict) or evidence.get("symbol") != row["symbol"]:
+        return None
+    listed = evidence.get("listed_symbol")
+    code = row["symbol"].removesuffix(".OF")
+    return listed if isinstance(listed, str) and listed in (code + ".SH", code + ".SZ") else None
+
+
+def _symbol_entries(entities: dict, symbol: str, *, registered_nav: bool) -> list[dict]:
+    selected = [entities[symbol]] if symbol in entities else []
+    if registered_nav and symbol.endswith((".SH", ".SZ")):
+        canonical = symbol.rsplit(".", 1)[0] + ".OF"
+        entry = entities.get(canonical)
+        if entry and entry.get("nav_registration_index", {}).get(symbol) == canonical:
+            selected.append(entry)
+    selected.extend(entry for key, entry in entities.items() if key.startswith("__all__"))
+    return selected
+
+
+def _resolve_nav_registration_reads(rows: list[dict]) -> list[dict]:
+    """Retain original venue records and flag disagreements with linked values."""
+    linked = {row["date"]: row for row in rows if row.get("nav_canonical_symbol")}
+    if not linked:
+        return rows
+    direct_dates = {row["date"] for row in rows if row["source"] == "csrc_eid" and not row.get("nav_canonical_symbol")}
+    output = []
+    for row in rows:
+        if row["source"] == "csrc_eid" and row["date"] in direct_dates and (candidate := linked.get(row["date"])):
+            if row.get("nav_canonical_symbol"):
+                continue
+            if any(row.get(key) != candidate.get(key) for key in ("unit_nav", "accum_nav", "unit", "currency", "source_fund_id")):
+                row = {**row, "nav_registration_conflict": True}
+        output.append(row)
+    return output
 
 
 class ResearchStore:
@@ -230,6 +267,10 @@ class ResearchStore:
                     "future_dated_rows": sum(day > datetime.now(UTC).date().isoformat() for day in dates),
                     "updated_at": now_iso(), "metadata": (entity_metadata or {}).get(entity, metadata or {}),
                 }
+                if dataset == "fund_nav" and source == "csrc_eid":
+                    links = {listed: row["symbol"] for row in ordered if (listed := _listed_nav_symbol(row))}
+                    if links:
+                        entries[entity]["nav_registration_index"] = links
                 written += len(incoming)
             manifest["generation"] += 1
             manifest["published_at"] = now_iso()
@@ -239,23 +280,35 @@ class ResearchStore:
             self._manifest_stat = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
             return {"rows_received": written, "entities": len(grouped), "generation": manifest["generation"]}
 
-    def _read_object(self, entry: dict, *, symbol: str | None = None, start: str = "", end: str = "", tail: int | None = None) -> list[dict]:
+    def _read_object(
+        self, entry: dict, *, symbol: str | None = None, start: str = "", end: str = "",
+        tail: int | None = None, registered_nav: bool = False,
+    ) -> list[dict]:
         relative = Path(entry["path"])
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("发布索引包含无效路径")
         frame = pl.scan_parquet(self.root / relative)
-        if symbol:
+        linked_symbol = entry.get("nav_registration_index", {}).get(symbol) if symbol and registered_nav else None
+        if linked_symbol:
+            frame = frame.filter(pl.col("symbol").is_in([symbol, linked_symbol]))
+        elif symbol:
             frame = frame.filter(pl.col("symbol") == symbol)
         if start:
             frame = frame.filter(pl.col("date") >= start)
         if end:
             frame = frame.filter(pl.col("date") <= end)
         frame = frame.select("payload")
-        if tail is not None:
+        if tail is not None and not linked_symbol:
             # Publication sorts by date, symbol and record identity. Filter the
             # committed object first, then decode only the requested preview.
             frame = frame.tail(tail)
-        return [json.loads(value) for value in frame.collect()["payload"]]
+        rows = [json.loads(value) for value in frame.collect()["payload"]]
+        if linked_symbol:
+            rows = [row if row["symbol"] == symbol else {**row, "symbol": symbol, "nav_canonical_symbol": linked_symbol}
+                    for row in rows if row["symbol"] == symbol or _listed_nav_symbol(row) == symbol]
+            if tail is not None:
+                rows = rows[-tail:]
+        return rows
 
     def latest_daily(self, *, source: str, symbol: str, end: str = "", limit: int = 2) -> list[dict]:
         _valid_name(source)
@@ -278,8 +331,9 @@ class ResearchStore:
         for provider, entities in providers.items():
             if source and provider != source:
                 continue
+            registered_nav = dataset == "fund_nav" and provider == "csrc_eid"
             if symbol:
-                selected = ([entities[symbol]] if symbol in entities else []) + [entry for key, entry in entities.items() if key.startswith("__all__")]
+                selected = _symbol_entries(entities, symbol, registered_nav=registered_nav)
             else:
                 selected = list(entities.values())
             for entry in sorted(selected, key=lambda item: item.get("updated_at", "")):
@@ -287,7 +341,9 @@ class ResearchStore:
                     continue
                 if end and entry.get("first_date") and entry["first_date"] > end:
                     continue
-                records.extend(self._read_object(entry, symbol=symbol, start=start, end=end))
+                records.extend(self._read_object(entry, symbol=symbol, start=start, end=end, registered_nav=registered_nav))
+        if dataset == "fund_nav" and symbol:
+            records = _resolve_nav_registration_reads(records)
         records = list({(row.get("source"), _row_key(row)): row for row in records}.values())
         records.sort(key=lambda row: (row["date"], row["symbol"]))
         return records[-max(1, min(limit, 1000000)):]
@@ -298,8 +354,8 @@ class ResearchStore:
         return [
             source for source, entries in providers.items()
             if symbol in entries or any(
-                self._read_object(entry, symbol=symbol, tail=1)
-                for key, entry in sorted(entries.items(), reverse=True) if key.startswith("__all__")
+                self._read_object(entry, symbol=symbol, tail=1, registered_nav=dataset == "fund_nav" and source == "csrc_eid")
+                for entry in reversed(_symbol_entries(entries, symbol, registered_nav=dataset == "fund_nav" and source == "csrc_eid"))
             )
         ]
 

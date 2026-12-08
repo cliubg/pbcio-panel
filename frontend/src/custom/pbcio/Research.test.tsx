@@ -297,6 +297,22 @@ it('resolves the legacy policy-bond code and keeps spread benchmarks in the same
   expect(api.pbcioSpread).toHaveBeenLastCalledWith(expect.objectContaining({ credit_symbol: 'CFETS_CDB.CN', benchmark_symbol: 'CFETS_CGB.CN' }))
 })
 
+it('links a confirmed listed NAV registration to the same disclosed share', async () => {
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol: '160001.SZ', dataset, source: 'csrc_eid', generation: 1,
+    summary: dataset === 'fund_nav' ? { nav_registration_dates: 1 } : {},
+    rows: dataset === 'fund_nav' ? [{
+      date: '2026-12-04', symbol: '160001.SZ', unit_nav: 1.2, nav_canonical_symbol: '160001.OF',
+      nav_registration_evidence: { evidence_url: 'https://example.com/registration' },
+    }] : [],
+  }))
+  await mount(<Funds />, '/research/funds?symbol=160001.SZ&view=nav')
+  expect(host.textContent).toContain('160001.SZ 与 160001.OF 共用已核验的份额净值')
+  expect(host.querySelector('a[href="https://example.com/registration"]')?.textContent).toBe('登记核验证据')
+  expect(host.querySelector('a[href="/research/sources?source=csrc_eid&dataset=fund_nav&symbol=160001.SZ"]')?.textContent).toBe('管理净值来源')
+  expect(getResearchContext()).toMatchObject({ symbol: '160001.SZ', dataset: 'fund_nav' })
+})
+
 it('shows a single fund holdings report and carries its selected period to the assistant', async () => {
   vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: '000001.OF', dataset, source: 'eastmoney', generation: 1, summary: dataset === 'fund_holdings' ? { by_period: { '2026-06-30': { count: 2, nav_weight_sum: .35 } } } : {}, rows: dataset === 'fund_holdings' ? [
     { period_end: '2026-03-31', holding_name: '旧期持仓', holding_code: 'OLD', weight_nav_ratio: .9 },

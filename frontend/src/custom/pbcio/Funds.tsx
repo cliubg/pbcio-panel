@@ -99,6 +99,9 @@ export function Funds() {
     })),
   ]
   const navRows: ResearchRow[] = (nav.data?.rows ?? []).map(row => ({ ...row, value: row.unit_nav ?? row.net_asset_value ?? row.nav ?? row.value }))
+  const linkedNav = navRows.filter(row => !!row.nav_canonical_symbol).at(-1)
+  const navEvidence = linkedNav?.nav_registration_evidence as ResearchRow | undefined
+  const navEvidenceUrl = String(navEvidence?.evidence_url ?? '')
   const holdingPeriods = [...new Set((extra.data?.rows ?? []).map(row => String(row.period_end || '')).filter(Boolean))].sort().reverse()
   const holdingPeriod = params.get('report_period') || holdingPeriods[0] || ''
   const holdingRows = (extra.data?.rows ?? []).filter(row => String(row.period_end || '') === holdingPeriod)
@@ -139,11 +142,12 @@ export function Funds() {
             <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
               <Button disabled={chooseNavSource || sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')} onClick={() => sync.mutate()}>同步当前资料</Button>
               {chooseNavSource && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ dataset: 'fund_nav', symbol })}>选择净值来源</Link>}
+              {view === 'nav' && nav.data?.source && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: nav.data.source, dataset: 'fund_nav', symbol })}>管理净值来源</Link>}
               {syncJob.data && <span role="status">任务 {syncJob.data.job.status}{syncJob.data.job.error ? ' · ' + syncJob.data.job.error : ''}</span>}
             </div>
             <Notice error={profile.error ?? managers.error} loading={profile.isLoading} />
             {view === 'profile' && <><dl className="pbcio-profile-grid">{fields.filter(field => !['基金名称', '来源'].includes(field.label)).map(field => <div key={field.label} className={field.label === '业绩比较基准' ? 'pbcio-profile-wide' : ''}><dt>{field.label}</dt><dd>{field.label === '登记市场（E场内/O场外）' ? ({ E: '场内登记（E）', O: '场外登记（O）' } as Record<string, string>)[String(field.value)] || displayValue(field.value) : displayValue(field.value)}</dd></div>)}</dl><p className="text-xs text-secondary">档案来源 {String(profile.data?.source || known?.source || '待发布')}{fineClass?.classification_provider ? ' · 分类来源 ' + String(fineClass.classification_provider) : ''}</p></>}
-            {view === 'profile' && (sameCode.data?.items.filter(row => row.symbol !== symbol).length || 0) > 0 && <section className="space-y-2"><h3 className="text-sm font-medium">同码其他登记档案</h3><p className="text-xs text-secondary">按相同六位代码列作参考；通道或转型关系尚需原披露核实，各记录净值与费用保持独立。</p><Records rows={sameCode.data?.items.filter(row => row.symbol !== symbol) ?? []} columns={[['name', '名称'], ['symbol', '登记代码'], ['fund_market', '登记市场']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '', share_class: '' })} /></section>}
+            {view === 'profile' && (sameCode.data?.items.filter(row => row.symbol !== symbol).length || 0) > 0 && <section className="space-y-2"><h3 className="text-sm font-medium">同码其他登记档案</h3><p className="text-xs text-secondary">按相同六位代码列出档案。只有登记关系已核实的同一份额才共用净值，核验范围在净值页查看。</p><Records rows={sameCode.data?.items.filter(row => row.symbol !== symbol) ?? []} columns={[['name', '名称'], ['symbol', '登记代码'], ['fund_market', '登记市场']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '', share_class: '' })} /></section>}
             {view === 'managers' && <>
               <h3 className="text-sm font-medium">现任经理与任期</h3>
               {!!managers.data?.summary.as_of && <p className="text-xs text-secondary">观察日 {String(managers.data.summary.as_of)}{managers.data.source ? ' · 来源 ' + managers.data.source : ''}</p>}
@@ -196,6 +200,13 @@ export function Funds() {
               </section>}
               {showEarnings && <h3 className="text-sm font-semibold">基金份额净值</h3>}
               <Notice error={nav.error} loading={nav.isLoading} empty={!nav.isLoading && !navRows.length ? nav.data?.reason || '该份额和区间尚无已发布净值。' : undefined} />
+              {linkedNav && <p className="text-xs text-secondary">
+                {symbol} 与 {String(linkedNav.nav_canonical_symbol)} 共用已核验的份额净值。当前区间共 {String(nav.data?.summary.nav_registration_dates ?? '—')} 个估值日。
+                {/^https?:\/\//.test(navEvidenceUrl) && <a href={navEvidenceUrl} target="_blank" rel="noreferrer" className="ml-1 text-accent underline">登记核验证据</a>}
+              </p>}
+              {Number(nav.data?.summary.nav_registration_conflicts ?? 0) > 0 && <p role="status" className="text-xs text-secondary">
+                {String(nav.data?.summary.nav_registration_conflicts)} 个估值日的登记净值有差异，当前显示原已发布记录。
+              </p>}
               {compareNav && <>
               <LineChart rows={navRows} scope={symbol + '-nav'} unit="基金份额净值（按披露币种）" />
               <label className="text-sm">比较参考指数 <select className={inputClass} value={benchmark} onChange={event => update({ benchmark: event.target.value })}><option value="000300.SH">沪深300</option><option value="000905.SH">中证500</option><option value="000852.SH">中证1000</option><option value="000001.SH">上证综指</option></select></label>

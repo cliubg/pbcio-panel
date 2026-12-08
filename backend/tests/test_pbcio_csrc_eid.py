@@ -5,6 +5,11 @@ import pytest
 
 from app.custom.pbcio.service import ResearchService
 from app.data_providers import pbcio
+from app.data_providers.pbcio.fund_nav_registrations import (
+    FUND_NAV_REGISTRATIONS_FILE,
+    FundNavRegistrations,
+    read_fund_nav_registrations,
+)
 
 DAY = "2026-12-04"
 
@@ -15,6 +20,15 @@ def disclosure(record, code, *, fund=17, nav="1.2", accumulated="2.3", day=DAY, 
         "shareNetValue": nav, "totalNetValue": accumulated, "gainPerWan": "0.45",
         "uploadInfoDetail": {"idStr": bulletin}, "classification": {"code": form},
     }
+
+
+def registered_nav(*, listed_symbol="160001.SZ", **overrides):
+    fields = {
+        "fund_id": "17", "symbol": "160001.OF", "listed_symbol": listed_symbol,
+        "first_date": DAY, "last_date": DAY, "share_form": "2030-1010",
+        "share_name": "测试基金（LOF）A", "evidence_url": "https://example.com/disclosure",
+    }
+    return FundNavRegistrations.model_validate({"registrations": [{**fields, **overrides}]})
 
 
 def provider(monkeypatch, rows, symbols, *, alter=lambda _offset, payload: payload, page_size=4):
@@ -172,6 +186,91 @@ def test_single_share_uses_disclosed_history_with_stable_record_selection(monkey
     with pytest.raises(pbcio.SourceError, match="份额代码"):
         source.fetch("fund_nav", {"symbol": "510300.OF", "date": DAY})
     assert len(requests) == 1
+
+
+def test_reviewed_nav_registration_keeps_one_fact_for_two_registrations(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    symbols = {"160001.OF", "160001.SZ"}
+    service.store.publish("catalog", "fixture", [
+        {"symbol": symbol, "market": "CN", "asset_type": "fund"} for symbol in sorted(symbols)
+    ])
+    (service.store.root / FUND_NAV_REGISTRATIONS_FILE).write_text(registered_nav().model_dump_json(), encoding="utf-8")
+    rows = [
+        {**disclosure(1, "160001", nav="1.2", bulletin=71, form="2030-1030"), "shortName": "测试基金"},
+        {**disclosure(2, "160001", nav="1.3", bulletin=71, form="2030-1010"), "shortName": "测试基金(LOF) A"},
+    ]
+    source, requests = provider(monkeypatch, rows, {})
+
+    def create_provider(name, config):
+        assert name == "csrc_eid"
+        source.config.update(config)
+        return source
+
+    monkeypatch.setattr(pbcio, "create_provider", create_provider)
+    service.configure_source("csrc_eid", {}, True)
+    manual = service.submit("csrc_eid", "fund_nav", {"symbol": "160001.SZ", "date": DAY})["job"]
+    result = service.jobs.run_one(manual["id"])
+    assert result["status"] == "succeeded"
+    assert result["result"]["metadata"]["linked_nav_channels"] == 1
+    assert requests[0]["fundCode"] == "160001"
+    bulk = service.submit("csrc_eid", "fund_nav", {"date": DAY})["job"]
+    assert service.jobs.run_one(bulk["id"])["status"] == "succeeded"
+    assert requests[-1]["fundCode"] == ""
+
+    reopened = ResearchService(tmp_path)
+    rows = reopened.store.rows("fund_nav")
+    assert [(row["symbol"], row["unit_nav"]) for row in rows] == [("160001.OF", 1.3)]
+    linked = reopened.observations("fund_nav", "160001.SZ")
+    assert linked["source"] == "csrc_eid"
+    assert linked["summary"]["nav_registration_dates"] == 1
+    row, = linked["rows"]
+    assert (row["symbol"], row["nav_canonical_symbol"], row["source_record_id"]) == ("160001.SZ", "160001.OF", "2")
+    assert row["nav_registration_evidence"]["evidence_url"] == "https://example.com/disclosure"
+    assert reopened.observations("daily", "160001.SZ")["rows"] == []
+
+    # An older direct record for the same venue and date can disagree with a verified link.
+    reopened.store.publish("fund_nav", "csrc_eid", [
+        {"symbol": "160001.SZ", "date": DAY, "unit_nav": 1.5, "source_fund_id": "17"}
+    ])
+    linked = reopened.observations("fund_nav", "160001.SZ")
+    assert linked["summary"]["nav_registration_conflicts"] == 1
+    assert [row["unit_nav"] for row in linked["rows"]] == [1.5]
+
+
+def test_off_exchange_proof_and_exact_share_do_not_create_a_venue_alias(monkeypatch):
+    source, _ = provider(monkeypatch, [
+        {**disclosure(2, "160001", nav="1.3", form="2030-1010"), "shortName": "测试基金(LOF) A"},
+    ], {"160001": {"160001.OF", "160001.SZ"}})
+    source.config["fund_nav_registrations"] = registered_nav(listed_symbol=None)
+    result = source.fetch("fund_nav", {"date": DAY})
+    row, = result.rows
+    assert row["symbol"] == "160001.OF"
+    assert result.metadata["unverified_nav_channels"] == 1
+    assert result.metadata["partial"] is True
+    with pytest.raises(pbcio.SourceError, match="份额代码"):
+        source.fetch("fund_nav", {"symbol": "160001.SZ", "date": DAY})
+
+    for changed_link in (
+        registered_nav(fund_id="19"),
+        registered_nav(share_name="测试基金 C"),
+        registered_nav(first_date="2026-12-01", last_date="2026-12-03"),
+    ):
+        source.config["fund_nav_registrations"] = changed_link
+        result = source.fetch("fund_nav", {"date": DAY})
+        assert not result.rows
+        assert result.metadata["ambiguous_fund_shares"] == 1
+
+
+def test_nav_registration_file_rejects_ambiguous_periods_and_nonmatching_codes(tmp_path):
+    assert read_fund_nav_registrations(tmp_path).registrations == ()
+    path = tmp_path / FUND_NAV_REGISTRATIONS_FILE
+    binding = registered_nav().model_dump(mode="json")["registrations"][0]
+    path.write_text(json.dumps({"registrations": [binding, binding]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="格式无效"):
+        read_fund_nav_registrations(tmp_path)
+    path.write_text(json.dumps({"registrations": [{**binding, "listed_symbol": "160002.SZ"}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="格式无效"):
+        read_fund_nav_registrations(tmp_path)
 
 
 def test_money_template_keeps_signed_income_and_dimensions_separate(monkeypatch):

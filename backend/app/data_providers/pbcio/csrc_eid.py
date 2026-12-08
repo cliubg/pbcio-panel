@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from .base import FetchResult, ResearchProvider, SourceError, numeric
+from .fund_nav_registrations import FundNavRegistrations
 
 _PUBLIC_PAGE = "http://eid.csrc.gov.cn/fund/disclose/index.html"
 _API = "http://eid.csrc.gov.cn/fund/disclose/getPublicFundJZInfoMore.do"
@@ -32,6 +33,7 @@ _SHARED_MONEY_FUND = {
 _ISSUES = {
     "unregistered_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
     "ambiguous_fund_shares": ("identity", "披露代码无法唯一对应基金份额"),
+    "unverified_nav_channels": ("identity", "该渠道的份额登记仍待核实"),
     "conflicting_nav_shares": ("conflicting_nav", "同日披露净值存在冲突"),
     "missing_disclosed_share_nav": ("missing_share_nav", "同份公告的份额净值缺失"),
     "conflicting_yield_shares": ("conflicting_yield", "同一份额的同日收益披露存在冲突"),
@@ -45,6 +47,7 @@ class _NavDisclosure:
     record_id: int
     disclosure_id: str
     form: str
+    share_name: str
     unit_nav: float | None
     accum_nav: float | None
 
@@ -167,11 +170,16 @@ class CsrcEidProvider(ResearchProvider):
         shares = self.config.get("fund_share_symbols", {})
         match = FUND_SHARE_CODE.fullmatch(str(symbol)) if symbol else None
         code = match[1] if match else ""
-        if params.get("symbols") or (symbol and (not code or shares.get(code) != {symbol})):
+        first, last = request_window(params)
+        links = self.config.get("fund_nav_registrations", FundNavRegistrations())
+        verified_request = dataset == "fund_nav" and any(
+            link.code == code and symbol in link.symbols and link.symbols <= shares.get(code, set())
+            and first <= link.last_date and link.first_date <= last for link in links.registrations
+        )
+        if params.get("symbols") or (symbol and (not code or (shares.get(code) != {symbol} and not verified_request))):
             raise SourceError(self.name, "input", "请使用目录中唯一对应的完整基金份额代码")
         if not shares:
             raise SourceError(self.name, "configuration", "请先同步境内公募基金目录，再同步已登记份额的披露数据")
-        first, last = request_window(params)
         if not code and first != last:
             raise SourceError(self.name, "input", "全市场基金披露须按单一估值日同步")
         if dataset == "fund_money_yield":
@@ -180,7 +188,7 @@ class CsrcEidProvider(ResearchProvider):
             result.metadata["market_batch"] = not code
             return result
         raw = self._pages(code, first, last)
-        return self._normalize(raw, shares, first, last)
+        return self._normalize(raw, shares, first, last, links=links, requested_symbol=symbol)
 
     def _normalize_money_yield(self, raw: list[dict], shares: dict, first: date, last: date) -> FetchResult:
         metadata = {
@@ -268,14 +276,22 @@ class CsrcEidProvider(ResearchProvider):
         metadata.update(partial=bool(failures), failed_symbols=failures)
         return FetchResult(rows, self.name, metadata)
 
-    def _normalize(self, raw: list[dict], shares: dict, first: date, last: date) -> FetchResult:
+    def _normalize(
+        self, raw: list[dict], shares: dict, first: date, last: date, *, links: FundNavRegistrations | None = None,
+        requested_symbol: str = "",
+    ) -> FetchResult:
         observations: dict[tuple[str, str], list[_NavDisclosure]] = defaultdict(list)
         fund_ids = defaultdict(set)
+        links_by_code = defaultdict(list)
+        if links:
+            for link in links.registrations:
+                links_by_code[link.code].append(link)
         metadata = {
             "observation_kind": "fund_nav_date", "valuation_start": first.isoformat(), "valuation_end": last.isoformat(),
             "raw_record_count": len(raw), "missing_unit_nav_rows": 0, "invalid_nav_rows": 0,
             "unregistered_fund_shares": 0, "ambiguous_fund_shares": 0, "conflicting_nav_shares": 0,
             "resolved_fund_level_conflicts": 0, "missing_disclosed_share_nav": 0,
+            "verified_nav_registrations": 0, "linked_nav_channels": 0, "unverified_nav_channels": 0,
         }
         for entry in raw:
             code = str(entry.get("code") or "")
@@ -288,20 +304,38 @@ class CsrcEidProvider(ResearchProvider):
             form = str(classification.get("code") or "") if isinstance(classification, dict) else ""
             observations[(code, entry["valuationDate"])].append(
                 _NavDisclosure(int(entry["idStr"]), _object_id(entry.get("uploadInfoDetail")),
-                               form, unit_nav, _positive(entry.get("totalNetValue"))),
+                               form, str(entry.get("shortName") or "").strip(),
+                               unit_nav, _positive(entry.get("totalNetValue"))),
             )
         rows, failures = [], []
+
+        def report_issue(field: str, symbol: str) -> None:
+            metadata[field] += 1
+            if len(failures) < 30:
+                reason, message = _ISSUES[field]
+                failures.append({"symbol": symbol, "category": reason, "message": message})
+
         for (code, day), disclosed in sorted(observations.items()):
             records = [record for record in disclosed if record.unit_nav is not None]
             if not records:
                 continue
             symbols = shares.get(code, set())
+            fund_id = next(iter(fund_ids[code])) if len(fund_ids[code]) == 1 else ""
+            registration = None
+            if len(symbols) > 1 and fund_id and code in links_by_code:
+                observed = date.fromisoformat(day)
+                registration = next((
+                    link for link in links_by_code[code]
+                    if link.fund_id == fund_id and link.symbols <= symbols
+                    and link.first_date <= observed <= link.last_date
+                    and (not requested_symbol or requested_symbol in link.symbols)
+                ), None)
             field = ""
             fund_level_ids = []
             resolved_conflict = False
             if not symbols:
                 field = "unregistered_fund_shares"
-            elif len(symbols) != 1 or len(fund_ids[code]) != 1 or "" in fund_ids[code]:
+            elif not fund_id or (len(symbols) != 1 and registration is None):
                 field = "ambiguous_fund_shares"
             else:
                 bulletins = {record.disclosure_id for record in disclosed}
@@ -315,21 +349,20 @@ class CsrcEidProvider(ResearchProvider):
                         field = "missing_disclosed_share_nav"
             if not field and len({record.amounts for record in records}) != 1:
                 field = "conflicting_nav_shares"
+            if not field and registration and not all(
+                registration.matches(fund_id, record.form, record.share_name) for record in records
+            ):
+                field = "ambiguous_fund_shares"
             if field:
-                metadata[field] += 1
-                if len(failures) < 30:
-                    reason, message = _ISSUES[field]
-                    failures.append({
-                        "symbol": next(iter(symbols)) if len(symbols) == 1 else code,
-                        "category": reason, "message": message,
-                    })
+                report_issue(field, requested_symbol or (next(iter(symbols)) if len(symbols) == 1 else code))
                 continue
             record = min(records, key=lambda item: item.record_id)
             row = {
-                "symbol": next(iter(symbols)), "native_symbol": code, "date": day, "date_role": "fund_nav_date",
+                "symbol": registration.symbol if registration else next(iter(symbols)),
+                "native_symbol": code, "date": day, "date_role": "fund_nav_date",
                 "value": record.unit_nav, "unit_nav": record.unit_nav, "accum_nav": record.accum_nav, "currency": None,
                 "unit": "source_currency/share", "source_record_id": str(record.record_id),
-                "source_fund_id": next(iter(fund_ids[code])), "publication_source": "证监会基金电子披露",
+                "source_fund_id": fund_id, "publication_source": "证监会基金电子披露",
                 "source_url": _PUBLIC_PAGE,
             }
             if record.disclosure_id:
@@ -337,6 +370,13 @@ class CsrcEidProvider(ResearchProvider):
             if fund_level_ids:
                 row.update(source_nav_scope="share_class",
                            source_fund_level_record_ids=[str(record_id) for record_id in fund_level_ids])
+            if registration:
+                row["nav_registration_evidence"] = registration.model_dump(mode="json")
+                metadata["verified_nav_registrations"] += 1
+                metadata["linked_nav_channels"] += int(registration.listed_symbol is not None)
+                if not requested_symbol:
+                    for unverified in sorted(symbols - registration.symbols):
+                        report_issue("unverified_nav_channels", unverified)
             metadata["resolved_fund_level_conflicts"] += int(resolved_conflict)
             rows.append(row)
         metadata["partial"] = bool(failures or metadata["invalid_nav_rows"])

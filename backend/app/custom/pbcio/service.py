@@ -34,8 +34,19 @@ from .analytics import (
 )
 from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
-from .fund_reference import WIND_SECONDARY_CLASSIFICATION, manager_appointments, manager_source, profile_classification, select_classification
-from .incremental import MAX_BATCH_CALENDAR_DAYS, date_batches, scope_watermark_key, watermark_after_publish
+from .fund_reference import (
+    WIND_SECONDARY_CLASSIFICATION,
+    manager_appointments,
+    manager_source,
+    profile_classification,
+    select_classification,
+)
+from .incremental import (
+    MAX_BATCH_CALENDAR_DAYS,
+    date_batches,
+    scope_watermark_key,
+    watermark_after_publish,
+)
 from .jobs import ResearchJobs
 from .standard_tables import FundHoldingsTable, FundManagerTable, YieldCurveTable
 from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
@@ -457,6 +468,7 @@ class ResearchService:
                 }, priority=int(request.get("priority", 1))) for offset in range(days)]
                 return {"queued_jobs": len(jobs), "child_job_ids": [job["id"] for job in jobs]}
             params["date"] = first.isoformat()
+        registrations = None
         try:
             connection_config = resolve_credentials(spec, saved, self.data_dir)
             provider_config = dict(connection_config)
@@ -470,6 +482,9 @@ class ResearchService:
                 }
             if source == "csrc_eid":
                 provider_config["fund_share_symbols"] = self._registered_fund_share_codes()
+                if request["dataset"] == "fund_nav":
+                    registrations = self._fund_nav_registrations()
+                    provider_config["fund_nav_registrations"] = registrations
             provider = create_provider(source, provider_config)
             result = provider.fetch(request["dataset"], params)
         except Exception as exc:
@@ -541,6 +556,8 @@ class ResearchService:
         with self._lock:
             if self.config()["sources"].get(source, {}) != saved:
                 raise SourceError(source, "configuration_changed", "来源配置在取数期间改变，本次未发布，保留上次有效数据")
+            if registrations is not None and self._fund_nav_registrations() != registrations:
+                raise SourceError(source, "configuration_changed", "基金份额登记证据在取数期间改变，请按当前证据重试")
             committed = self.store.publish(dataset, source, result.rows, metadata, entity_metadata=result.entity_metadata)
         issues_path = self.store.root / "source_issues.json"
         with self.store._publish_guard():
@@ -732,6 +749,11 @@ class ResearchService:
                     shares[match[1]].add(row["symbol"])
         return shares
 
+    def _fund_nav_registrations(self):
+        from app.data_providers.pbcio.fund_nav_registrations import read_fund_nav_registrations
+
+        return read_fund_nav_registrations(self.store.root)
+
     def catalog(self, *, q: str = "", market: str = "", asset_type: str = "", category: str = "", operation: str = "", investment: str = "", invest_type: str = "", exchange: str = "", security_type: str = "", common_only: bool = False, offset: int = 0, limit: int = 50) -> dict:
         frames = self._native_catalog_frames()
         with self._lock:
@@ -883,6 +905,12 @@ class ResearchService:
             dates = {row["date"] for row in rows if row.get("unit_nav") is not None and row.get("date")}
             summary = {"count": len(dates), "start_date": min(dates, default=None), "end_date": max(dates, default=None),
                        "date_role": "fund_nav_date"}
+            linked_dates = {row["date"] for row in rows if row.get("nav_canonical_symbol")}
+            conflict_dates = {row["date"] for row in rows if row.get("nav_registration_conflict")}
+            if linked_dates:
+                summary["nav_registration_dates"] = len(linked_dates)
+            if conflict_dates:
+                summary["nav_registration_conflicts"] = len(conflict_dates)
         if dataset == "fund_money_yield" and symbol:
             dates = {row["date"] for row in rows if row.get("date")}
             summary = {"count": len(dates), "start_date": min(dates, default=None), "end_date": max(dates, default=None),
