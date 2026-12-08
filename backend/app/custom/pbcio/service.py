@@ -975,6 +975,21 @@ class ResearchService:
         return analyze(daily.get("rows") or [], valuation.get("rows") or [], bond.get("rows") or [],
                        symbol, bond_market)
 
+    def index_risk_matrix(self) -> dict:
+        from .index_analysis import BOND_10Y, BROAD_BENCHMARKS, cross_market_erp
+        valuations = {
+            symbol: self.observations("index_valuation", symbol, limit=100000).get("rows") or []
+            for symbol, _, _ in BROAD_BENCHMARKS
+        }
+        bonds = {
+            market: self.observations("yield_curve", symbol, limit=100000).get("rows") or []
+            for market, symbol in BOND_10Y.items()
+        }
+        return {
+            **cross_market_erp(valuations, bonds),
+            "generation": self.store.manifest()["generation"],
+        }
+
     def _observation_source(self, dataset: str, symbol: str, source: str = "") -> tuple[str, list[str]]:
         routes = self.config()["routes"]
         market_route = ""

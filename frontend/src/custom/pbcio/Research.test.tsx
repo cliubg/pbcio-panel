@@ -9,6 +9,7 @@ import { QK } from '@/lib/queryKeys'
 import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import { Funds } from './Funds'
 import { IndexResearch, Stocks } from './Stocks'
+import { IndexAnalysisPanel } from './IndexAnalysisPanel'
 import { Assets } from './Assets'
 import { Strategies, Tracking } from './Strategies'
 import { StrategyDashboard } from './StrategyDashboard'
@@ -46,6 +47,16 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioObservations').mockResolvedValue({ symbol: '', dataset: '', rows: [], summary: {}, generation: 1 })
   vi.spyOn(api, 'pbcioSources').mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
   vi.spyOn(api, 'pbcioFinancialMetrics').mockResolvedValue({ rows: [{ label: '净利率', value: 25, unit: '%' }] })
+  vi.spyOn(api, 'pbcioIndexAnalysis').mockResolvedValue({
+    symbol: '', bond_market: 'CN',
+    fear_greed: { available: false, reason: '样本不足' },
+    erp: { available: false, reason: '样本不足' },
+    metrics: { available: false, reason: '样本不足' },
+    sources: { daily: [], valuation: [], bond: [] },
+  })
+  vi.spyOn(api, 'pbcioIndexRiskMatrix').mockResolvedValue({
+    available: false, benchmarks: [], note: '', generation: 1,
+  })
   vi.spyOn(api, 'pbcioQuantDashboard').mockResolvedValue({
     schema_version: 1, generated_at: '', formal_enabled: false, strategies: [],
     summary: {}, comparison: { available: false, series: [] }, notes: [],
@@ -124,6 +135,65 @@ it('shows an actionable index-specific gap and the existing source update entry'
   expect(host.textContent).toContain('A股指数会优先读取本机指数仓库')
   expect(host.textContent).toContain('选择数据源并同步该指数')
   expect(host.textContent).toContain('来源与更新')
+})
+
+it('renders ERP decomposition, valuation lag and the four-combination broad index matrix', async () => {
+  vi.mocked(api.pbcioIndexAnalysis).mockResolvedValue({
+    symbol: 'SPX.US',
+    bond_market: 'CN',
+    fear_greed: {
+      available: true, score: 36.5, label: '恐惧', observations: 500,
+      components: [{ key: 'momentum', label: '价格动量', available: true, value: -2.1, unit: '%', score: 36, note: '样本' }],
+      note: '简化版恐贪指数',
+    },
+    erp: {
+      available: true, latest: -0.94, latest_date: '2026-09-01', latest_pe: 25.9,
+      latest_bond_yield: 1.68, samples: 60, mean: -1.1, std: 0.5, zscore: -1.4,
+      percentile: 8.8, band_low: -1.6, band_high: -0.6, bond_source: '国债曲线',
+      series: [
+        { date: '2026-07-01', erp: -1.3, pe: 27.3, bond_yield: 1.74 },
+        { date: '2026-08-01', erp: -1.1, pe: 27.1, bond_yield: 1.71 },
+        { date: '2026-09-01', erp: -0.94, pe: 25.9, bond_yield: 1.68 },
+      ],
+    },
+    metrics: {
+      available: true, as_of: '2026-12-07', observations: 500, momentum_20d: 1.2,
+      momentum_60d: 3.1, volatility_20d: 14.2, drawdown_52w: -3.4, rsi_14: 58.2,
+      ma20_deviation: 0.8, ma60_deviation: 2.1,
+    },
+    sources: { daily: ['yahoo'], valuation: ['shiller'], bond: ['chinabond'] },
+  })
+  vi.mocked(api.pbcioIndexRiskMatrix).mockResolvedValue({
+    available: true,
+    generation: 67,
+    note: '四个格子的最新日期可能不同。',
+    benchmarks: [
+      {
+        symbol: '000300.SH', name: '沪深300', market: 'CN',
+        combinations: {
+          CN: { available: true, latest: 6.08, latest_date: '2026-12-08', latest_pe: 13.11, latest_bond_yield: 1.55, percentile: 74.5, zscore: 0.68 },
+          US: { available: true, latest: 2.62, latest_date: '2026-12-08', latest_pe: 13.11, latest_bond_yield: 5.01, percentile: 9.6, zscore: -1.48 },
+        },
+      },
+      {
+        symbol: 'SPX.US', name: '标普500', market: 'US',
+        combinations: {
+          CN: { available: true, latest: 2.17, latest_date: '2026-09-01', latest_pe: 25.9, latest_bond_yield: 1.68, percentile: 94.1, zscore: 1.3 },
+          US: { available: true, latest: -0.94, latest_date: '2026-09-01', latest_pe: 25.9, latest_bond_yield: 5.01, percentile: 8.8, zscore: -1.4 },
+        },
+      },
+    ],
+  })
+
+  await mount(<IndexAnalysisPanel symbol="SPX.US" name="标普500" />, '/research/indices?market=US&symbol=SPX.US')
+
+  expect(host.textContent).toContain('盈利收益率')
+  expect(host.textContent).toContain('股债收益差')
+  expect(host.textContent).toContain('估值截止 2026-09-01，行情截止 2026-12-07')
+  expect(host.textContent).toContain('宽基基准四组合')
+  expect(host.textContent).toContain('沪深300')
+  expect(host.textContent).toContain('历史分位 74.5%')
+  expect(host.textContent).toContain('Z -1.40σ')
 })
 
 it('opens an index detail from the full directory and returns without losing its filters', async () => {

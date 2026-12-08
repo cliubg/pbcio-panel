@@ -2902,6 +2902,8 @@ export const api = {
     request<import('./pbcioTypes').IndexAnalysis>(
       '/api/custom/pbcio/index-analysis?' + new URLSearchParams({ symbol, bond_market: bondMarket }),
     ),
+  pbcioIndexRiskMatrix: () =>
+    request<import('./pbcioTypes').IndexRiskMatrix>('/api/custom/pbcio/index-risk-matrix'),
   pbcioObservations: (dataset: string, params: Record<string, string | number> = {}) =>
     request<import('./pbcioTypes').ResearchObservations>(
       '/api/custom/pbcio/observations/' + encodeURIComponent(dataset) + '?' +

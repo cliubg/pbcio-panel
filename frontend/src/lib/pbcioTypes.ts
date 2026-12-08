@@ -201,6 +201,37 @@ export interface ErpResult {
   series?: ErpSeriesPoint[]
 }
 
+export interface ErpMatrixCell {
+  available: boolean
+  reason?: string
+  latest?: number
+  latest_date?: string
+  latest_pe?: number
+  latest_bond_yield?: number
+  samples?: number
+  bond_source?: string
+  mean?: number
+  std?: number
+  zscore?: number
+  percentile?: number
+  band_low?: number
+  band_high?: number
+  valuation_sources?: string[]
+  bond_sources?: string[]
+}
+
+export interface IndexRiskMatrix {
+  available: boolean
+  benchmarks: {
+    symbol: string
+    name: string
+    market: 'CN' | 'US'
+    combinations: Record<'CN' | 'US', ErpMatrixCell>
+  }[]
+  note: string
+  generation: number
+}
+
 export interface IndexTrendMetrics {
   available: boolean
   reason?: string

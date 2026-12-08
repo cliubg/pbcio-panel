@@ -13,6 +13,10 @@ from typing import Any
 from app.data_providers.pbcio.macro import TREASURY_CURVE_SYMBOL
 
 BOND_10Y = {"CN": "CGB.CN", "US": TREASURY_CURVE_SYMBOL}
+BROAD_BENCHMARKS = (
+    ("000300.SH", "沪深300", "CN"),
+    ("SPX.US", "标普500", "US"),
+)
 FEAR_GREED_BANDS = (
     (20, "极度恐惧"), (40, "恐惧"), (60, "中性"), (80, "贪婪"), (101, "极度贪婪"),
 )
@@ -219,6 +223,55 @@ def equity_risk_premium(
             "band_low": round(average - deviation, 2), "band_high": round(average + deviation, 2),
         })
     return result
+
+
+def _erp_matrix_cell(
+    valuation_rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    result = equity_risk_premium(valuation_rows, bond_rows)
+    if not result.get("available"):
+        return {
+            "available": False,
+            "reason": result.get("reason") or "股债收益差不可计算",
+        }
+    fields = (
+        "latest", "latest_date", "latest_pe", "latest_bond_yield", "samples",
+        "bond_source", "mean", "std", "zscore", "percentile", "band_low", "band_high",
+    )
+    return {
+        "available": True,
+        **{field: result.get(field) for field in fields},
+        "valuation_sources": sorted({str(row.get("source")) for row in valuation_rows if row.get("source")}),
+        "bond_sources": sorted({str(row.get("source")) for row in bond_rows if row.get("source")}),
+    }
+
+
+def cross_market_erp(
+    valuations: dict[str, list[dict[str, Any]]],
+    bonds: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Compare registered broad indices against CN and US 10-year curves."""
+    benchmarks = []
+    for symbol, name, market in BROAD_BENCHMARKS:
+        combinations = {
+            bond_market: _erp_matrix_cell(valuations.get(symbol, []), bonds.get(bond_market, []))
+            for bond_market in ("CN", "US")
+        }
+        benchmarks.append({
+            "symbol": symbol,
+            "name": name,
+            "market": market,
+            "combinations": combinations,
+        })
+    return {
+        "available": any(
+            cell.get("available")
+            for benchmark in benchmarks
+            for cell in benchmark["combinations"].values()
+        ),
+        "benchmarks": benchmarks,
+        "note": "盈利收益率为 1/PE；债券腿分别为中债和美国财政部 10 年期收益率。四个格子的最新日期可能不同，不能把缺失日期补成当日值。",
+    }
 
 
 def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:

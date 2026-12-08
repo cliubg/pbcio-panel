@@ -137,6 +137,11 @@ def index_analysis(
     return _service(request).index_analysis(symbol, bond_market)
 
 
+@router.get("/index-risk-matrix")
+def index_risk_matrix(request: Request):
+    return _service(request).index_risk_matrix()
+
+
 @router.get("/sources")
 def sources(request: Request):
     return _service(request).sources()
