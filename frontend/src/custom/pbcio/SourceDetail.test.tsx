@@ -67,6 +67,33 @@ it('returns to the index coverage context after valuation source setup', async (
   }
 })
 
+it('returns to the current index after any index input source setup', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:chinabond', source_name: 'chinabond', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '中债收益率曲线', datasets: ['yield_curve'], dataset_labels: { yield_curve: '国债收益率' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/settings?tab=data-sources&source_view=routing&dataset=yield_curve&return_to=index-analysis&symbol=000001.SH']}>
+        <QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider>
+      </MemoryRouter>,
+    ))
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('a')]
+      .filter(link => link.textContent?.includes('返回当前指数'))
+    expect(links.length).toBeGreaterThanOrEqual(2)
+    expect(links[0].getAttribute('href')).toBe('/research/indices?market=CN&symbol=000001.SH')
+    expect(host.textContent).toContain('当前指数分析会重新读取最新发布结果')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
+
 it('uses the original Fuyao card for derivatives research and requires a contract code', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const plugin = { name: 'fuyao', display_name: 'Fuyao', datasets: ['daily'], runtime: 'python',

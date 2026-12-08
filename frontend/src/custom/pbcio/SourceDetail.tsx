@@ -17,10 +17,11 @@ const IFIND_MCP_FIELDS = new Set(['mcp_config_path', 'mcp_url', 'server', 'serve
 const IFIND_HTTP_FIELDS = new Set(['refresh_token', 'refresh_token_env'])
 const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
 
-type ReturnLink = { to: string; label: string }
+type ReturnLink = { to: string; label: string; note: string }
 
 function indexResearchReturn(search: URLSearchParams): ReturnLink | null {
-  if (search.get('dataset') !== 'index_valuation') return null
+  const explicitIndexReturn = search.get('return_to') === 'index-analysis'
+  if (!explicitIndexReturn && search.get('dataset') !== 'index_valuation') return null
   const symbol = search.get('symbol') || ''
   const market = search.get('market') || (symbol.endsWith('.HK') ? 'HK' : symbol.endsWith('.US') ? 'US' : 'CN')
   const category = search.get('category') || ''
@@ -30,6 +31,9 @@ function indexResearchReturn(search: URLSearchParams): ReturnLink | null {
   return {
     to: '/research/indices?' + params,
     label: symbol ? '返回当前指数' : '返回指数覆盖地图',
+    note: explicitIndexReturn
+      ? '同步完成后返回，当前指数分析会重新读取最新发布结果。'
+      : '同步完成后返回，覆盖地图会重新读取最新发布结果。',
   }
 }
 
@@ -156,7 +160,7 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
     </div>
       {returnLink && <div className="flex flex-wrap items-center gap-2 rounded-btn border border-accent/20 bg-accent/5 px-3 py-2 text-xs">
         <Link to={returnLink.to} className="font-medium text-accent underline">{returnLink.label} ↗</Link>
-        <span className="text-secondary">同步完成后返回，覆盖地图会重新读取最新发布结果。</span>
+        <span className="text-secondary">{returnLink.note}</span>
       </div>}
     {toggleSource.isSuccess && !enabled && <p className="text-xs text-secondary">该来源的自动更新已暂停，已同步的历史可以继续查询。</p>}
     {source.usage_note && <p className="text-xs leading-relaxed text-secondary">{source.usage_note}

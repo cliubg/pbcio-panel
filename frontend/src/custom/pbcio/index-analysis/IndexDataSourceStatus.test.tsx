@@ -56,6 +56,10 @@ it('shows the actual row count and cutoff for every available input', async () =
   expect(host.textContent).toContain('未找到指数估值来源')
   expect(host.querySelector('a[href*="dataset=daily"]')).not.toBeNull()
   expect(host.querySelector('a[href*="dataset=yield_curve"]')).not.toBeNull()
+  expect(host.querySelector('a[href*="return_to=index-analysis"]')).not.toBeNull()
+  expect(host.querySelector('a[href*="dataset=daily"][href*="source_view=market"]')).not.toBeNull()
+  expect(host.querySelector('a[href*="dataset=daily"][href*="source=tsp"]')).toBeNull()
+  expect(host.querySelector('a[href*="dataset=yield_curve"][href*="source=chinabond"]')).not.toBeNull()
 })
 
 it('distinguishes a registered source from a missing source when no rows exist', async () => {

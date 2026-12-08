@@ -43,6 +43,8 @@ export function IndexDataSourceStatus({ data, symbol }: { data: IndexAnalysis; s
           const registered = input?.source_registered ?? legacy.length > 0
           const date = input?.latest_date ?? item.fallbackDate?.(data)
           const count = rowCountLabel(input?.row_count)
+          const nativeRepository = sources.includes('tsp')
+          const source = nativeRepository ? '' : input?.source || sources[0] || ''
           const status = available ? '已发布' : registered ? '来源已登记' : '缺口'
           const statusClass = available
             ? 'bg-success/10 text-success'
@@ -51,9 +53,11 @@ export function IndexDataSourceStatus({ data, symbol }: { data: IndexAnalysis; s
               : 'bg-danger/10 text-danger'
           const link = '/settings?' + new URLSearchParams({
             tab: 'data-sources',
-            source_view: 'routing',
+            source_view: nativeRepository ? 'market' : 'routing',
             dataset: item.dataset,
             symbol,
+            return_to: 'index-analysis',
+            ...(source ? { source } : {}),
           })
           return (
             <div key={item.dataset} className="rounded-md border border-border bg-base/30 p-2">
@@ -77,7 +81,9 @@ export function IndexDataSourceStatus({ data, symbol }: { data: IndexAnalysis; s
               {!available && input?.reason && (
                 <div className="mt-0.5 text-[9px] leading-4 text-muted">{input.reason}</div>
               )}
-              <Link to={link} className="mt-1 inline-flex text-[10px] text-accent underline">打开来源卡片 ↗</Link>
+              <Link to={link} className="mt-1 inline-flex text-[10px] text-accent underline">
+                {nativeRepository ? '查看行情来源与同步 ↗' : '打开来源卡片 ↗'}
+              </Link>
             </div>
           )
         })}

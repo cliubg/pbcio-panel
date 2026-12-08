@@ -83,7 +83,8 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
     queryKey: ['pbcio', 'index-analysis', symbol, bondMarket],
     queryFn: () => api.pbcioIndexAnalysis(symbol, bondMarket),
     enabled: Boolean(symbol),
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: 'always',
   })
   const matrix = useQuery({
     queryKey: ['pbcio', 'index-risk-matrix'],
