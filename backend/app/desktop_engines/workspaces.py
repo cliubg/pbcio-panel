@@ -162,7 +162,7 @@ def _adopt_inplace_upgrade(anchor):
     """
     from app.services.mining_process_lock import MiningProcessLockError
 
-    with anchor.guard(maintenance=True, coordinator=True) as db, ExitStack() as locks:
+    with anchor.guard(maintenance=True, coordinator=True, adopting=True) as db, ExitStack() as locks:
         state = current_workspace(anchor, db)
         if state["active"] == anchor.baseline_id:
             return

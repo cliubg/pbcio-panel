@@ -7,6 +7,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from threading import Event, Timer, get_ident
 
 import pytest
 from tivelo_contracts import API_MAJOR
@@ -282,6 +283,63 @@ def test_inplace_upgrade_tolerates_concurrent_adoption_while_peer_holds_read_loc
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: worker(), range(4)))
     assert results == [data_dir.resolve()] * 4
+
+
+def test_startup_waits_for_the_peer_holding_the_adoption_transaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    data_dir = tmp_path / "data"
+    original = DesktopStore(_write_bundle(tmp_path / "b041", "0.4.1"), data_dir)
+    bundle = _write_bundle(tmp_path / "b042", "0.4.2")
+    follower = DesktopStore(bundle, data_dir)
+    peer = DesktopStore(bundle, data_dir)
+    with route(original, data_dir):
+        pass
+
+    locked, release = Event(), Event()
+    require_idle = peer.require_idle_jobs
+
+    def held_adoption():
+        locked.set()
+        assert release.wait(5)
+        require_idle()
+
+    monkeypatch.setattr(peer, "require_idle_jobs", held_adoption)
+    connect = sqlite3.connect
+    follower_thread = get_ident()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = None
+        timer = None
+
+        class StartupConnection(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                nonlocal pending, timer
+                cursor = super().execute(sql, parameters)
+                if sql == "BEGIN" and get_ident() == follower_thread and pending is None:
+                    # BEGIN is deferred. The peer can acquire the exclusive lease before the first read.
+                    pending = pool.submit(workspaces_mod._adopt_inplace_upgrade, peer)
+                    assert locked.wait(3)
+                    timer = Timer(.2, release.set)
+                    timer.start()
+                return cursor
+
+        def coordinated_connect(*args, **kwargs):
+            return connect(*args, factory=StartupConnection, **kwargs)
+
+        monkeypatch.setattr(sqlite3, "connect", coordinated_connect)
+        try:
+            with route(follower, data_dir) as store:
+                assert store.data_dir == data_dir.resolve()
+        finally:
+            release.set()
+            if timer is not None:
+                timer.join()
+            if pending is not None:
+                pending.result(timeout=5)
+        assert locked.is_set()
+
+    with follower.guard(coordinator=True) as db:
+        state = current_workspace(follower, db)
+    assert state["active"] == follower.baseline_id
+    assert list(state["hosts"]) == [follower.baseline_id]
 
 
 def test_inplace_upgrade_reports_busy_when_old_instance_holds_lock(

@@ -90,7 +90,7 @@ class DesktopStore:
             raise ValueError("核心发行状态路径无效")
 
     @contextmanager
-    def guard(self, *, maintenance=False, coordinator=False):
+    def guard(self, *, maintenance=False, coordinator=False, adopting=False):
         # Rollback-mode SQLite holds a shared OS lock across the complete process
         # lifetime (GUI, CLI or spawned worker). Process death releases it on all OSes.
         from .workspaces import draft_installation, logical_root, register_original
@@ -122,11 +122,16 @@ class DesktopStore:
                             register_original(db, self.baseline_id)
                             db.execute("PRAGMA user_version=1")
                     db.commit()
-                db.execute("PRAGMA busy_timeout=0")
+                if maintenance:
+                    # Only in-place adoption queues an exclusive lease behind short routing reads.
+                    db.execute("PRAGMA busy_timeout=350" if adopting else "PRAGMA busy_timeout=0")
                 db.execute("BEGIN EXCLUSIVE" if maintenance else "BEGIN")
                 supported = (3,) if managed else ((1, 2) if coordinator else (1,))
+                # BEGIN is deferred for readers. Keep the connection timeout until this first read
+                # establishes the shared snapshot, including when a peer is committing adoption.
                 if db.execute("PRAGMA user_version").fetchone()[0] not in supported:
                     raise ValueError("当前程序不支持此核心发行状态库版本")
+                db.execute("PRAGMA busy_timeout=0")
                 yield db
                 if maintenance:
                     db.commit()
