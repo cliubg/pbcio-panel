@@ -5,11 +5,12 @@ import argparse
 import json
 import os
 import re
+from hashlib import file_digest
 from pathlib import Path
 
 PRODUCT_REPO = "cliubg/pbcio-panel"
 PLATFORMS = {
-    "macos": ("macos-26", "PBCIO-macos-arm64-{version}.dmg", "macos-arm64"),
+    "macos": ("macos-26", "PBCIO-workbench-macos-arm64-{version}.dmg", "macos-arm64"),
     "windows": ("windows-latest", "PBCIO-Setup-x64-{version}.exe", "windows"),
     "linux": ("ubuntu-24.04", "PBCIO-linux-x64-{version}.tar.gz", "linux-x64"),
 }
@@ -23,23 +24,50 @@ def plan(root: Path, tag: str, platforms: str, *, publish: bool, repo: str, ref:
     selected = [name.strip() for name in platforms.split(",") if name.strip()]
     if not selected or len(set(selected)) != len(selected) or any(name not in PLATFORMS for name in selected):
         raise ValueError("请选择一个或多个不同的平台：macos、windows、linux")
+    legacy_engines = any(name != "macos" for name in selected)
     if publish:
         if repo != PRODUCT_REPO or ref != "refs/heads/main" or "-" in version:
             raise ValueError("只在 PBCIO 仓库的 main 分支发布正式产品版本")
-        spec = (root / "packaging/tsp.spec").read_text(encoding="utf-8")
-        bundled = []
-        for package in sorted((root / "packages").glob("tivelo-*")):
-            license_file = package / "LICENSE"
-            versioned_module = package.name.replace("-", "_")
-            if versioned_module in spec and license_file.is_file() and "PolyForm Noncommercial" in license_file.read_text(encoding="utf-8"):
-                bundled.append(package.name)
-        if bundled:
-            raise ValueError(f"正式银行用途构建仍打包待完成许可核验的组件：{', '.join(bundled)}")
+        if legacy_engines:
+            raise ValueError("Windows 和 Linux 的现有兼容构建仍须完成随包引擎的银行用途许可核验")
     matrix = []
     for name in selected:
-        runner, artifact, channel = PLATFORMS[name]
-        matrix.append({"os": runner, "platform": name, "artifact": artifact.format(version=version), "channel": channel})
-    return {"version": version, "matrix": {"include": matrix}}
+        runner, pattern, channel = PLATFORMS[name]
+        artifact = pattern.format(version=version)
+        matrix.append({
+            "os": runner, "platform": name, "artifact": artifact, "channel": channel,
+            "evidence": Path(artifact).with_suffix(".json").name if name == "macos" else "",
+        })
+    return {"version": version, "matrix": {"include": matrix}, "legacy_engines": legacy_engines}
+
+
+def verify_macos_artifact(image: Path, version: str, commit: str) -> str:
+    """Bind the signed-image audit and its fresh launch to the uploaded bytes."""
+    try:
+        receipt = json.loads(image.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"缺少有效的 macOS 验收记录：{image.name}") from exc
+    expected = {
+        "artifact": image.name, "version": version, "commit": commit, "profile": "workbench",
+        "engine_entries": [], "tickflow_sdk_entries": [],
+    }
+    if not isinstance(receipt, dict) or any(receipt.get(key) != value for key, value in expected.items()):
+        raise ValueError(f"macOS 验收记录与正式制品身份或组件范围不一致：{image.name}")
+
+    build_id = receipt.get("build_id")
+    smoke = receipt.get("runtime_smoke")
+    if (not isinstance(smoke, dict) or not isinstance(build_id, str) or not re.fullmatch(r"[a-f0-9]{64}", build_id)
+            or smoke.get("build_id") != build_id or smoke.get("commit") != commit
+            or smoke.get("product_version") != version or smoke.get("fresh_data_root") is not True
+            or smoke.get("browser_entry") is not True or type(smoke.get("source_catalog_size")) is not int
+            or smoke["source_catalog_size"] < 1):
+        raise ValueError(f"macOS 验收记录缺少同一构建的首次启动结果：{image.name}")
+
+    with image.open("rb") as stream:
+        actual = file_digest(stream, "sha256").hexdigest()
+    if actual != receipt.get("dmg_sha256"):
+        raise ValueError(f"macOS 安装镜像校验失败：{image.name}")
+    return actual
 
 
 def main() -> None:
@@ -58,6 +86,7 @@ def main() -> None:
         with Path(output).open("a", encoding="utf-8") as target:
             print("ver=" + result["version"], file=target)
             print("matrix=" + json.dumps(result["matrix"], separators=(",", ":")), file=target)
+            print("legacy_engines=" + json.dumps(result["legacy_engines"]), file=target)
     else:
         print(json.dumps(result, ensure_ascii=False))
 

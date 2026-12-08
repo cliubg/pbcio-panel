@@ -1,13 +1,20 @@
 name: PBCIO 桌面版构建与发布
 
 on:
+  push:
+    branches: [custom/quant-workbench]
+    paths:
+      - '.github/workflows/release.yml'
+      - 'scripts/build_pbcio_macos.py'
+      - 'scripts/audit_pbcio_workbench_bundle.py'
+      - 'scripts/pbcio_release_plan.py'
   workflow_dispatch:
     inputs:
       version:
         description: '与 PBCIO_VERSION 一致的版本（带 v 前缀）'
         required: true
       platforms:
-        description: '要构建的平台，用逗号分隔（macos、windows、linux）'
+        description: '要构建的平台（macos 工作台，windows / linux 兼容验证）'
         required: true
         default: 'macos'
       verify_only:
@@ -34,22 +41,28 @@ jobs:
         name: 验证产品版本和交付范围
         env:
           RELEASE_TAG: ${{ inputs.version }}
-          RELEASE_PLATFORMS: ${{ inputs.platforms }}
-          VERIFY_ONLY: ${{ inputs.verify_only }}
+          RELEASE_PLATFORMS: ${{ inputs.platforms || 'macos' }}
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only == false }}
         run: |
           args=()
-          if [[ "$VERIFY_ONLY" == 'false' ]]; then
+          if [[ "$PUBLISH" == 'true' ]]; then
             args+=(--publish)
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == 'push' ]]; then
+            RELEASE_TAG="v$(tr -d '\r\n' < PBCIO_VERSION)"
           fi
           python3 scripts/pbcio_release_plan.py --version "$RELEASE_TAG" --platforms "$RELEASE_PLATFORMS" "${args[@]}"
 
       - uses: astral-sh/setup-uv@v3
+        if: steps.filter.outputs.legacy_engines == 'true'
       - name: 构建引擎和共享基础库
+        if: steps.filter.outputs.legacy_engines == 'true'
         run: |
           for package in pbcio-host-core tivelo-contracts tivelo-data tivelo-market-cn tivelo-backtest tivelo-extensions; do
             uv build --wheel --out-dir dist/tivelo-public-wheels "packages/$package"
           done
       - uses: actions/upload-artifact@v4
+        if: steps.filter.outputs.legacy_engines == 'true'
         with:
           name: tivelo-public-wheels
           path: dist/tivelo-public-wheels/*.whl
@@ -69,6 +82,7 @@ jobs:
       # issue #513: 构建产物内的 VERSION / pyproject / _FALLBACK_VERSION 从
       # frontend/package.json 派生, 防止发版只改 package.json 时版本漂移。
       - name: 同步版本号 (从 frontend/package.json 派生)
+        if: matrix.platform != 'macos'
         run: python3 scripts/sync_versions.py
 
       - name: 安装 pnpm
@@ -84,6 +98,7 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: 构建前端
+        if: matrix.platform != 'macos'
         working-directory: frontend
         run: |
           pnpm install --frozen-lockfile
@@ -97,7 +112,18 @@ jobs:
       - name: 设置 Python
         run: uv python install 3.12
 
+      - name: 构建和验收 macOS 工作台
+        if: matrix.platform == 'macos'
+        env:
+          IMAGE: ${{ matrix.artifact }}
+          RECEIPT: ${{ matrix.evidence }}
+        run: |
+          output="$RUNNER_TEMP/pbcio-workbench"
+          uv run --no-project --python 3.12 python scripts/build_pbcio_macos.py --output "$output"
+          mv "$output/$IMAGE" "$output/$RECEIPT" .
+
       - name: 安装后端依赖 (含 desktop + legacy-cpu)
+        if: matrix.platform != 'macos'
         working-directory: backend
         # --no-dev 排除 pytest/ruff/mypy; --extra desktop 装 pywebview
         # --extra legacy-cpu 装 polars[rtcompat] 运行时兼容内核:
@@ -107,6 +133,7 @@ jobs:
         run: uv sync --frozen --no-editable --no-dev --extra desktop --extra legacy-cpu --python 3.12
 
       - name: 安装 PyInstaller
+        if: matrix.platform != 'macos'
         # 必须装进 backend 的 uv 环境 (pywebview/polars 等依赖都在那里),
         # 否则根目录 uv run 找不到依赖, 打包出来的产物启动即崩。
         # 注意: 不用 `uv pip install --project backend` —— 在 macos runner 上
@@ -116,10 +143,12 @@ jobs:
         run: uv pip install "pyinstaller==6.22.3"
 
       - uses: actions/download-artifact@v4
+        if: matrix.platform != 'macos'
         with:
           name: tivelo-public-wheels
           path: ${{ runner.temp }}/tivelo-public-wheels
       - name: 安装发布用的公开引擎包
+        if: matrix.platform != 'macos'
         working-directory: backend
         env:
           WHEELHOUSE: ${{ runner.temp }}/tivelo-public-wheels
@@ -136,6 +165,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth xdotool
 
       - name: 打包 (PyInstaller)
+        if: matrix.platform != 'macos'
         # 在 backend 目录跑 (用该目录的 venv: pywebview/polars 等依赖)。
         # 产物输出到 backend/dist/ (PyInstaller 默认路径), 与 packaging/tsp.iss
         # 的 Source 路径 (..\backend\dist\TSP\*) 保持一致。
@@ -159,16 +189,14 @@ jobs:
           uv run --no-sync pyinstaller ../packaging/tsp.spec --noconfirm
 
       - name: 校验策略提示词并生成升级保护清单
-        # 清单以实际交付的程序目录为基准，macOS 的可定制文件位于 .app/Contents/Resources。
+        if: matrix.platform != 'macos'
+        # 清单以实际交付的程序目录为基准。
         # 保护清单与软件产品版本使用同一版本号。
         # shell: bash —— Windows runner 默认是 pwsh, 不认识 FOO=$(...) 语法;
         # 三平台 runner 均自带 bash, 显式指定即可统一。
         shell: bash
         run: |
           package_root=backend/dist/TSP/_internal
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            package_root=backend/dist/TSP.app/Contents/Resources
-          fi
           uv run --no-project python - "$package_root" <<'PY'
           import sys
           from pathlib import Path
@@ -185,11 +213,6 @@ jobs:
           PY
           APP_VER=$(tr -d '\r\n' < PBCIO_VERSION)
           uv run --no-project python scripts/generate_manifest.py --root "$package_root" --output "$package_root/app/upgrade_manifest.json" --version "$APP_VER"
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            # 清单加入后重签外层 .app，嵌套二进制沿用 PyInstaller 的签名。
-            codesign --force --sign - backend/dist/TSP.app
-            codesign --verify --deep --strict backend/dist/TSP.app
-          fi
 
       - name: 检查 Polars 兼容内核 (仅 Windows)
         if: matrix.platform == 'windows'
@@ -223,31 +246,6 @@ jobs:
           Move-Item packaging/Output/TSP-Setup-$ver.exe ${{ matrix.artifact }} -Force
         shell: pwsh
 
-      - name: 生成 DMG (macOS)
-        if: matrix.platform == 'macos'
-        # 用 create-dmg 生成标准 macOS DMG:
-        # 挂载后显示一个带背景的卷, 左侧 app 图标, 右侧 Applications 替身,
-        # 用户直接把图标拖进 Applications 即完成安装 (符合 mac 习惯)。
-        # --app-drop-link 在指定坐标生成 Applications 替身 (即"拖拽安装"箭头的目标);
-        # --skip-jenkins 跳过 Finder 排图标动画 (CI 无 GUI, 否则 AppleScript 卡住)。
-        # 工作目录是项目根 (与 Windows/Linux 步骤一致), 产物输出到根。
-        # create-dmg 语法: create-dmg [选项] <输出.dmg> <源目录或.app>
-        run: |
-          brew install create-dmg
-          create-dmg \
-            --volname "PBCIO" \
-            --volicon "brand/icon.icns" \
-            --window-pos 200 120 \
-            --window-size 600 400 \
-            --icon-size 100 \
-            --icon "TSP.app" 175 190 \
-            --app-drop-link 425 190 \
-            --hide-extension "TSP.app" \
-            --skip-jenkins \
-            --no-internet-enable \
-            "${{ matrix.artifact }}" \
-            backend/dist/TSP.app
-
       - name: 压缩产物 (Linux)
         if: matrix.platform == 'linux'
         run: |
@@ -255,6 +253,7 @@ jobs:
           tar -czf ../../${{ matrix.artifact }} TSP
 
       - name: 验证安装包中的引擎
+        if: matrix.platform != 'macos'
         shell: bash
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
@@ -265,19 +264,6 @@ jobs:
           set -euo pipefail
           verification=$(mktemp -d)
           case "$TARGET_PLATFORM" in
-            macos)
-              volume="$verification/volume"
-              mkdir "$volume"
-              hdiutil attach -nobrowse -readonly -mountpoint "$volume" "$DESKTOP_ARTIFACT"
-              trap 'hdiutil detach "$volume"' EXIT
-              cmp brand/icon.icns "$volume/.VolumeIcon.icns"
-              cmp brand/icon.icns "$volume/TSP.app/Contents/Resources/icon.icns"
-              ditto "$volume/TSP.app" "$verification/TSP.app"
-              hdiutil detach "$volume"
-              trap - EXIT
-              test -s "$verification/TSP.app/Contents/Resources/app/upgrade_manifest.json"
-              codesign --verify --deep --strict "$verification/TSP.app"
-              executable="$verification/TSP.app/Contents/MacOS/TSP" ;;
             windows)
               executable="$verification/installed/TSP.exe" ;;
             linux)
@@ -402,12 +388,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}
+            ${{ matrix.evidence }}
           if-no-files-found: error
 
   publish:
     needs: [prepare, build]
-    if: ${{ !inputs.verify_only && github.repository == 'cliubg/pbcio-panel' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only == false && github.repository == 'cliubg/pbcio-panel' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -415,6 +403,7 @@ jobs:
       group: pbcio-release
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: PBCIO-*
@@ -426,11 +415,13 @@ jobs:
           PRODUCT_VERSION: ${{ needs.prepare.outputs.ver }}
         run: |
           python3 - <<'PYTHON'
-          import hashlib
           import json
           import os
+          import runpy
           from datetime import datetime, timezone
           from pathlib import Path
+
+          verify_macos_artifact = runpy.run_path("scripts/pbcio_release_plan.py")["verify_macos_artifact"]
 
           version = os.environ['PRODUCT_VERSION']
           tag = f'v{version}'
@@ -444,11 +435,12 @@ jobs:
               '', '| 安装包 | SHA256 |', '| :--- | :--- |',
           ]
           for row in rows:
+              if row['platform'] != 'macos':
+                  raise SystemExit(f"平台缺正式制品验收：{row['platform']}")
               file = Path('assets') / row['artifact']
               if not file.is_file() or not file.stat().st_size:
                   raise SystemExit(f'缺少已通过验证的安装包：{file.name}')
-              with file.open('rb') as stored:
-                  checksum = hashlib.file_digest(stored, 'sha256').hexdigest()
+              checksum = verify_macos_artifact(file, version, os.environ['GITHUB_SHA'])
               channels[row['channel']] = {
                   'name': file.name, 'url': f'{release}/download/{tag}/{file.name}',
                   'size': file.stat().st_size, 'sha256': checksum,
