@@ -1,8 +1,8 @@
 """macOS 数据目录移出 .app 包 — 路径解析与包内旧数据迁移。
 
-背景: ≤0.3.6 的 frozen data 目录 = exe 同级, mac 上落在 TSP.app 包内,
+背景: ≤0.3.6 的 frozen data 目录 = exe 同级, mac 上落在应用包内,
 覆盖安装替换 App 时旧包(含数据)整体进废纸篓, 用户数据全部"清空"。
-修复: darwin frozen 默认 → ~/Library/Application Support/TSP (包外),
+修复: darwin frozen 默认 → ~/Library/Application Support/PBCIO (包外),
 启动时自动把包内/兄弟目录的旧数据搬过来。
 """
 from __future__ import annotations
@@ -22,7 +22,21 @@ def test_darwin_frozen_uses_app_support_outside_bundle(tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod, "_IS_FROZEN", True)
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(Path, "home", lambda: home)
-    assert _user_data_root() == home / "Library" / "Application Support" / "TSP"
+    assert _user_data_root() == home / "Library" / "Application Support" / "PBCIO"
+
+
+def test_darwin_frozen_migrates_legacy_tsp_data_dir(tmp_path, monkeypatch):
+    home = tmp_path / "fakehome"
+    legacy = home / "Library" / "Application Support" / "TSP"
+    legacy.mkdir(parents=True)
+    (legacy / "marker.txt").write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(config_mod, "_IS_FROZEN", True)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    root = _user_data_root()
+    assert root == home / "Library" / "Application Support" / "PBCIO"
+    assert (root / "marker.txt").read_text(encoding="utf-8") == "keep"
+    assert not legacy.exists()
 
 
 def test_windows_frozen_keeps_exe_sibling_data(tmp_path, monkeypatch):

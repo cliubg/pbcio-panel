@@ -116,7 +116,7 @@ def build(output: Path) -> tuple[Path, Path]:
         )
         payload = stage / "payload"
         payload.mkdir()
-        bundle = payload / "TSP.app"
+        bundle = payload / "PBCIO.app"
         (dist / bundle.name).rename(bundle)
         (payload / "Applications").symlink_to("/Applications")
         resources = bundle / "Contents" / "Resources"
@@ -148,7 +148,7 @@ def build(output: Path) -> tuple[Path, Path]:
                 [python, str(ROOT / "scripts" / "audit_pbcio_workbench_bundle.py"), str(installed)], text=True,
             )
             report = json.loads(observed)
-            report["runtime_smoke"] = verify_fresh_launch(installed / "Contents" / "MacOS" / "TSP", stage, report)
+            report["runtime_smoke"] = verify_fresh_launch(installed / "Contents" / "MacOS" / "PBCIO", stage, report)
         finally:
             subprocess.run(["hdiutil", "detach", str(mount)], check=True)
         with candidate.open("rb") as stream:

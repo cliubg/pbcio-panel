@@ -116,7 +116,9 @@ def audit(bundle: Path) -> dict:
 
     bundle = bundle.resolve()
     resources = bundle / "Contents" / "Resources"
-    binary = bundle / "Contents" / "MacOS" / "TSP"
+    binary = bundle / "Contents" / "MacOS" / "PBCIO"
+    if not binary.is_file():
+        binary = bundle / "Contents" / "MacOS" / "TSP"
     marker = json.loads((resources / "app" / "pbcio-build.json").read_text(encoding="utf-8"))
     if marker.get("product") != "PBCIO" or marker.get("profile") != "workbench":
         raise ValueError("该应用的构建记录与 PBCIO 工作台候选不符")

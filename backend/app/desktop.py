@@ -28,7 +28,7 @@ from typing import BinaryIO
 
 logger = logging.getLogger(__name__)
 
-_APP_NAME = "TSP"
+_APP_NAME = "PBCIO"
 _BASE_PORT = 3018
 _PORT_PROBE_RANGE = 50  # 从 3018 起最多试 50 个端口
 _instance_lock: BinaryIO | None = None
