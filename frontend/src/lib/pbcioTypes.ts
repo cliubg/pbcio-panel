@@ -602,6 +602,19 @@ export interface IndexHoldingPeriodAnalysis {
   note?: string
 }
 
+export interface IndexInputStatus {
+  dataset: 'daily' | 'index_valuation' | 'yield_curve'
+  available: boolean
+  source?: string
+  sources?: string[]
+  available_sources?: string[]
+  source_registered: boolean
+  row_count: number
+  first_date?: string | null
+  latest_date?: string | null
+  reason?: string | null
+}
+
 export interface IndexAnalysis {
   symbol: string
   bond_market: 'CN' | 'US'
@@ -613,4 +626,9 @@ export interface IndexAnalysis {
   holding_periods?: IndexHoldingPeriodAnalysis
   monthly_returns?: IndexMonthlyReturns
   sources: { daily: string[]; valuation: string[]; bond: string[] }
+  inputs?: {
+    daily: IndexInputStatus
+    valuation: IndexInputStatus
+    bond: IndexInputStatus
+  }
 }

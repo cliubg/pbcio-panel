@@ -920,3 +920,28 @@ def test_filing_announcement_date_remains_a_visible_filing_date_for_old_tables(t
     service = ResearchService(tmp_path)
     service.store.publish("filings", "sec", [{"symbol": "AAPL.US", "date": "2025-11-01", "announcement_date": "2025-11-01", "form": "10-K", "source_url": "https://www.sec.gov/example.htm"}])
     assert service.observations("filings", "AAPL.US")["rows"][0]["filing_date"] == "2025-11-01"
+
+
+def test_index_analysis_source_status_keeps_bond_date_when_erp_needs_valuation(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("daily", "tsp", [
+        {"symbol": "000001.SH", "date": "2026-12-07", "close": 3600},
+        {"symbol": "000001.SH", "date": "2026-12-08", "close": 3639},
+    ])
+    service.configure_source("csi", {}, True)
+    service.set_routes({"index_valuation": "csi"})
+    service.store.publish("yield_curve", "chinabond", [
+        {"symbol": "CGB.CN", "date": "2026-12-07", "term_years": 10, "yield": 1.6},
+        {"symbol": "CGB.CN", "date": "2026-12-08", "term_years": 10, "yield": 1.55},
+    ])
+
+    result = service.index_analysis("000001.SH", "CN")
+
+    assert result["erp"]["available"] is False
+    assert result["inputs"]["daily"]["available"] is True
+    assert result["inputs"]["daily"]["latest_date"] == "2026-12-08"
+    assert result["inputs"]["valuation"]["available"] is False
+    assert result["inputs"]["valuation"]["source_registered"] is True
+    assert result["inputs"]["bond"]["available"] is True
+    assert result["inputs"]["bond"]["source"] == "chinabond"
+    assert result["inputs"]["bond"]["latest_date"] == "2026-12-08"

@@ -1167,13 +1167,24 @@ class ResearchService:
         return result
 
     def index_analysis(self, symbol: str, bond_market: str = "CN") -> dict:
-        from .index_analysis import BOND_10Y, analyze
+        from .index_analysis import BOND_10Y, analyze, observation_input_status
         daily = self.observations("daily", symbol, limit=100000)
         valuation = self.observations("index_valuation", symbol, limit=100000)
         bond_symbol = BOND_10Y.get(bond_market, "")
         bond = self.observations("yield_curve", bond_symbol, limit=100000) if bond_symbol else {"rows": []}
-        return analyze(daily.get("rows") or [], valuation.get("rows") or [], bond.get("rows") or [],
-                       symbol, bond_market)
+        result = analyze(
+            daily.get("rows") or [],
+            valuation.get("rows") or [],
+            bond.get("rows") or [],
+            symbol,
+            bond_market,
+        )
+        result["inputs"] = {
+            "daily": observation_input_status("daily", daily),
+            "valuation": observation_input_status("index_valuation", valuation),
+            "bond": observation_input_status("yield_curve", bond),
+        }
+        return result
 
     def index_risk_matrix(self) -> dict:
         from .index_analysis import BOND_10Y, BROAD_BENCHMARKS, cross_market_erp

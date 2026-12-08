@@ -12,6 +12,7 @@ from app.custom.pbcio.index_analysis import (
     holding_period_analysis,
     index_cross_section,
     monthly_returns,
+    observation_input_status,
     relative_index_analysis,
     trend_metrics,
     valuation_history,
@@ -277,6 +278,43 @@ def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
     assert result["valuation_history"]["available"] is True
     assert result["valuation_history"]["latest_date"] == valuation_rows(count=24)[-1]["date"]
     assert result["sources"]["daily"] == []
+
+
+def test_observation_input_status_reports_the_rows_actually_read():
+    result = observation_input_status("daily", {
+        "source": "tsp",
+        "rows": [
+            {"date": "2025-01-02", "source": "tsp"},
+            {"date": "2025-01-03", "source": "tsp"},
+        ],
+    })
+
+    assert result == {
+        "dataset": "daily",
+        "available": True,
+        "source": "tsp",
+        "sources": ["tsp"],
+        "available_sources": [],
+        "source_registered": True,
+        "row_count": 2,
+        "first_date": "2025-01-02",
+        "latest_date": "2025-01-03",
+        "reason": None,
+    }
+
+
+def test_observation_input_status_distinguishes_registered_source_from_empty_rows():
+    result = observation_input_status("index_valuation", {
+        "source": "csi",
+        "rows": [],
+        "reason": "来源已登记但没有估值记录",
+    })
+
+    assert result["available"] is False
+    assert result["source_registered"] is True
+    assert result["row_count"] == 0
+    assert result["latest_date"] is None
+    assert result["reason"] == "来源已登记但没有估值记录"
 
 
 def test_cross_market_erp_compares_registered_broad_indices_with_two_bond_markets():

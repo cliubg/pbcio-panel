@@ -183,6 +183,20 @@ beforeEach(() => {
       note: '按每个自然月最后一个已发布收盘计算。',
     },
     sources: { daily: ['tsp'], valuation: ['csi'], bond: ['chinabond'] },
+    inputs: {
+      daily: {
+        dataset: 'daily', available: true, source: 'tsp', source_registered: true,
+        row_count: 1924, first_date: '2019-01-02', latest_date: '2026-12-08',
+      },
+      valuation: {
+        dataset: 'index_valuation', available: true, source: 'csi', source_registered: true,
+        row_count: 1438, first_date: '2021-01-01', latest_date: '2026-12-08',
+      },
+      bond: {
+        dataset: 'yield_curve', available: true, source: 'chinabond', source_registered: true,
+        row_count: 2240, first_date: '2019-01-02', latest_date: '2026-12-08',
+      },
+    },
   })
   vi.spyOn(api, 'pbcioIndexRelative').mockResolvedValue({
     available: true,

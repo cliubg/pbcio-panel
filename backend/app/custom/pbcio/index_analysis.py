@@ -88,6 +88,46 @@ def _closes(rows: list[dict[str, Any]]) -> list[tuple[str, float]]:
     return sorted(dedup.items())
 
 
+def observation_input_status(dataset: str, observation: dict[str, Any]) -> dict[str, Any]:
+    """Describe the exact snapshot an index analysis consumed.
+
+    The analysis endpoint receives observation responses rather than bare row
+    lists so the UI can distinguish "no registered source" from "source is
+    registered but has not published any rows". Dates come from the rows the
+    calculation actually read, not from the request date.
+    """
+    rows = observation.get("rows") or []
+    row_sources = sorted({
+        str(row.get("source"))
+        for row in rows
+        if isinstance(row, dict) and row.get("source")
+    })
+    response_source = str(observation.get("source") or "")
+    available_sources = sorted({
+        str(item)
+        for item in observation.get("available_sources") or []
+        if item
+    })
+    dates = sorted({
+        str(row.get("date"))[:10]
+        for row in rows
+        if isinstance(row, dict) and row.get("date")
+    })
+    reason = str(observation.get("reason") or "")
+    return {
+        "dataset": dataset,
+        "available": bool(rows),
+        "source": response_source or (row_sources[0] if len(row_sources) == 1 else ""),
+        "sources": row_sources,
+        "available_sources": available_sources,
+        "source_registered": bool(response_source or available_sources or row_sources),
+        "row_count": len(rows),
+        "first_date": dates[0] if dates else None,
+        "latest_date": dates[-1] if dates else None,
+        "reason": reason or None,
+    }
+
+
 def _rsi(closes: list[float], period: int = 14) -> float | None:
     if len(closes) < period + 1:
         return None
