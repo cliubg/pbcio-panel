@@ -332,7 +332,9 @@ def test_original_fund_source_keeps_daily_yield_partitions_independent_of_nav(tm
     source.get_json = fetch_page
     service.configure_source("csrc_eid", {}, True)
     service.configure_source("csrc_eid", {}, True)
-    assert [x["request"]["dataset"] for x in service.config()["schedules"]] == ["fund_nav", "fund_money_yield"]
+    schedules = service.config()["schedules"]
+    assert [x["request"]["dataset"] for x in schedules] == ["fund_nav", "fund_money_yield", "fund_filings"]
+    assert all(not plan["enabled"] for plan in schedules)
     job = service.submit("csrc_eid", "fund_money_yield", {"date": DAY})["job"]
     assert service.jobs.run_one(job["id"])["status"] == "succeeded"
     assert len(calls) == 1 and calls[0]["fundType"] == "6020-6020"

@@ -94,7 +94,7 @@ export function Records({ rows, columns, onSelect, renderers = {} }: {
     <tbody>{rows.map((row, index) => <tr key={String(row.record_id ?? row.id ?? '') + index}>
       {columns.map(([key], columnIndex) => <td key={key} className={typeof row[key] === 'number' ? 'pbcio-cell-number' : ''}>
         {onSelect && columnIndex === 0 ? <button type="button" className="text-left text-accent hover:underline" onClick={() => onSelect(row)}>{renderers[key] ? renderers[key](row) : <RecordValue value={row[key]} field={key} />}</button> : renderers[key] ? renderers[key](row) :
-          key === 'source_url' && typeof row[key] === 'string' && /^https:\/\//.test(row[key] as string) ?
+          key === 'source_url' && typeof row[key] === 'string' && /^(?:https:\/\/|http:\/\/eid\.csrc\.gov\.cn\/fund\/disclose\/)/.test(row[key] as string) ?
             <a href={row[key] as string} target="_blank" rel="noreferrer" className="whitespace-nowrap text-accent underline">原始资料 ↗</a> : <RecordValue value={row[key]} field={key} />}
       </td>)}
     </tr>)}</tbody>

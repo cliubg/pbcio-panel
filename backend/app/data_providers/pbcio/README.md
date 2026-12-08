@@ -35,6 +35,7 @@ result = source.fetch("daily", {
 | nasdaq | catalog, trading_status, daily | 官方挂牌目录、当前停牌RSS及网站历史报价。日线起止日期须 ISO，最多每批25证券、每证券5000条，核对响应代码及总行数。股票历史复权口径未明时标 source_adjustment_basis_unverified。目录剔除已证实非普通证券，未定型继续保留报告。 |
 | sec | catalog, company_profiles, financials, filings | EDGAR submissions 与 companyfacts，US GAAP/IFRS。档案、财报和申报最多每批 25 个代码。每家保留单独的发行人和报表覆盖。访问拒绝或限流时停止剩余标的。catalog 用于定位发行人，市场覆盖以挂牌目录为分母。旧 CIK 候选须经 SEC 当前证券列表核实。 |
 | tushare | catalog, daily, fund_profiles, fund_managers, fund_nav, fund_dividends, fund_holdings, fund_assets, adj_factor, futures_contracts, futures_daily, price_limits, yield_curve, series, etf_profiles | 所有接口按现有真实权益查询。官方接口存在不等于账户有权。标准化保留原字段。 |
+| csrc_eid | fund_nav, fund_money_yield, fund_filings, fund_profiles, fund_managers | 公告保留送出日、上传日、基金主代码、公告编号与原文。概要逐份额核对代码与送出日。经理任职日期未披露或有后续变更公告时，保留待核实记录。 |
 | cffex | futures_daily | 中金所公开日统计。按文件中的实际交易日读取 IF、IH、IC、IM 的真实合约，保留收盘价与结算价。最多一次请求区间 31 个自然日。 |
 | alpaca | daily | 现有 Key 的 IEX/SIP 权益，明确 feed、交易所时区和复权设置。 |
 | yahoo | catalog, daily, series | 原美股、原指数、ICE DXY。规范版本 `yahoo-daily-v2`，默认 OHLC 已拆股调整；`adjusted` 再含分红调整。保留 `raw_quote_ohlc` 及其口径。firstTradeDate 是源方首交易日元数据，不能单独当官方 IPO 确认。 |

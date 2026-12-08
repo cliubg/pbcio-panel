@@ -63,7 +63,7 @@ export function Funds() {
   const performance = useQuery({ queryKey: ['pbcio', 'fundPerformance', symbol, benchmark, start, end], queryFn: () => api.pbcioFundPerformance(symbol, benchmark, start, end), enabled: !!symbol && view === 'nav' && compareNav })
   const dividends = useQuery({ queryKey: QK.pbcioObservations('fund_dividends', selectedQuery), queryFn: () => api.pbcioObservations('fund_dividends', selectedQuery), enabled: !!symbol && view === 'dividends' })
   const extraDataset = view === 'nav' && showEarnings ? 'fund_money_yield' : DATASETS[view] || 'fund_profiles'
-  const extraQuery = { symbol }
+  const extraQuery = { symbol, ...(view === 'filings' ? { start_date: start, end_date: end } : {}) }
   const extra = useQuery({ queryKey: QK.pbcioObservations(extraDataset, extraQuery), queryFn: () => api.pbcioObservations(extraDataset, extraQuery), enabled: !!symbol && ['holdings', 'assets', 'filings'].includes(view), refetchInterval: 15000 })
   const navSource = showEarnings ? earnings.data?.source || 'csrc_eid' : nav.data?.source || ''
   const sync = useMutation({
@@ -71,7 +71,7 @@ export function Funds() {
       symbol,
       ...(['nav', 'dividends', 'filings'].includes(view) ? { start_date: start, end_date: end } : {}),
       ...(view === 'holdings' && holdingPeriod ? { period_end: holdingPeriod } : {}),
-      ...(view === 'filings' ? { category: 'manager' } : {}),
+      ...(view === 'filings' && extra.data?.source !== 'csrc_eid' ? { category: 'manager' } : {}),
     }, 0),
     onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioRoot }), onError: actionError,
   })
@@ -86,7 +86,7 @@ export function Funds() {
   const otherManagers = (managers.data?.rows ?? []).filter(row => row.appointment_state === 'unverified' || row.appointment_state === 'upcoming')
   const managerNames = Array.isArray(managers.data?.summary.current_managers)
     ? managers.data.summary.current_managers.join('、') : [...new Set(currentManagers.map(row => String(row.manager_name ?? row.name ?? '')))].join('、')
-  const managerColumns = [['name', '基金经理'], ['begin_date', '任职日'], ['end_date', '离任日'], ['announcement_date', '公告日']] as const
+  const managerColumns = [['name', '基金经理'], ['begin_date', '任职日'], ['end_date', '离任日'], ['announcement_date', '公告日'], ['source_url', '来源']] as const
   const reportedOperation = ['ETF', 'LOF', '开放式', '封闭式', '契约型开放式', '契约型封闭式'].includes(String(latest?.operation_type)) ? latest?.operation_type : undefined
   const fields = [
     { label: fineClass || known?.classification_status === 'detailed_published' ? '细分类' : '登记类别',
@@ -138,19 +138,27 @@ export function Funds() {
             <h2 className="text-lg font-semibold">{String(latest?.name ?? known?.name ?? symbol)}</h2>
             <div className="text-sm text-secondary">现任基金经理 {managerNames || (managers.data?.reason ? '读取来源待选择' : '任职记录待核实')}</div>
             {managers.data?.reason && <p className="text-xs text-secondary">{managers.data.reason}</p>}
-            <Tabs value={view} choices={[['profile', '基金档案'], ['nav', showEarnings ? '净值与收益' : '净值'], ['managers', '基金经理'], ['dividends', '分红'], ['holdings', '披露持仓'], ['assets', '披露规模'], ['filings', '人事公告原文']]} onChange={value => update({ view: value })} />
+            <Tabs value={view} choices={[['profile', '基金档案'], ['nav', showEarnings ? '净值与收益' : '净值'], ['managers', '基金经理'], ['dividends', '分红'], ['holdings', '披露持仓'], ['assets', '披露规模'], ['filings', '基金公告']]} onChange={value => update({ view: value })} />
             <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
               <Button disabled={chooseNavSource || sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')} onClick={() => sync.mutate()}>同步当前资料</Button>
               {chooseNavSource && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ dataset: 'fund_nav', symbol })}>选择净值来源</Link>}
               {view === 'nav' && nav.data?.source && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: nav.data.source, dataset: 'fund_nav', symbol })}>管理净值来源</Link>}
+              {view === 'filings' && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: 'csrc_eid', dataset: 'fund_filings', symbol, start_date: start, end_date: end })}>管理证监会公告来源</Link>}
+              {(view === 'profile' || view === 'managers') && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: 'csrc_eid', dataset: extraDataset, symbol })}>从官方概要补资料</Link>}
               {syncJob.data && <span role="status">任务 {syncJob.data.job.status}{syncJob.data.job.error ? ' · ' + syncJob.data.job.error : ''}</span>}
             </div>
             <Notice error={profile.error ?? managers.error} loading={profile.isLoading} />
+            {view === 'profile' && latest?.source === 'csrc_eid' && <p className="text-xs text-secondary">
+              概要送出日 {displayValue(latest.announcement_date)} · 原文基金类型 {displayValue(latest.fund_type)}
+              {typeof latest.source_fund_subtype === 'string' && ' · 原文细分 ' + latest.source_fund_subtype}
+              {typeof latest.source_url === 'string' && <> · <a href={latest.source_url} target="_blank" rel="noreferrer" className="text-accent underline">查看原概要</a></>}
+            </p>}
             {view === 'profile' && <><dl className="pbcio-profile-grid">{fields.filter(field => !['基金名称', '来源'].includes(field.label)).map(field => <div key={field.label} className={field.label === '业绩比较基准' ? 'pbcio-profile-wide' : ''}><dt>{field.label}</dt><dd>{field.label === '登记市场（E场内/O场外）' ? ({ E: '场内登记（E）', O: '场外登记（O）' } as Record<string, string>)[String(field.value)] || displayValue(field.value) : displayValue(field.value)}</dd></div>)}</dl><p className="text-xs text-secondary">档案来源 {String(profile.data?.source || known?.source || '待发布')}{fineClass?.classification_provider ? ' · 分类来源 ' + String(fineClass.classification_provider) : ''}</p></>}
             {view === 'profile' && (sameCode.data?.items.filter(row => row.symbol !== symbol).length || 0) > 0 && <section className="space-y-2"><h3 className="text-sm font-medium">同码其他登记档案</h3><p className="text-xs text-secondary">按相同六位代码列出档案。只有登记关系已核实的同一份额才共用净值，核验范围在净值页查看。</p><Records rows={sameCode.data?.items.filter(row => row.symbol !== symbol) ?? []} columns={[['name', '名称'], ['symbol', '登记代码'], ['fund_market', '登记市场']]} onSelect={row => update({ symbol: String(row.symbol), report_period: '', share_class: '' })} /></section>}
             {view === 'managers' && <>
               <h3 className="text-sm font-medium">现任经理与任期</h3>
               {!!managers.data?.summary.as_of && <p className="text-xs text-secondary">观察日 {String(managers.data.summary.as_of)}{managers.data.source ? ' · 来源 ' + managers.data.source : ''}</p>}
+              {otherManagers.some(row => row.verification_pending_date) && <p className="text-xs text-secondary">部分经理变更尚待核实，原名单暂列在下方。可在基金公告查看变更原文。</p>}
               <Records rows={currentManagers} columns={managerColumns}
                 renderers={{ begin_date: row => row.appointment_start_status === 'unverified' ? '待核实' : displayValue(row.begin_date) }} />
               <ManagerProfiles rows={currentManagers} />
@@ -231,7 +239,9 @@ export function Funds() {
               <p className="text-xs text-secondary">金额按源披露的每份单位，未报告原币时保留空值，不默认换成人民币。</p>
               <Records rows={[...(dividends.data?.rows ?? [])].sort((a, b) => String(b.ex_date).localeCompare(String(a.ex_date)))} columns={[['announcement_date', '公告日'], ['ex_date', '除息日'], ['cash_per_share', '源每份分红'], ['cash_currency', '原币'], ['distribution_status', '实施进度'], ['pay_date', '派息日']]} /></>}
             {['holdings', 'assets', 'filings'].includes(view) && <>
-              <Notice error={extra.error} loading={extra.isLoading} empty={!extra.isLoading && !extra.data?.rows.length ? '当前份额资料尚未发布，可同步当前资料。' : undefined} />
+              {view === 'filings' && <DateRange start={start} end={end} onChange={update} />}
+              <Notice error={extra.error} loading={extra.isLoading} empty={!extra.isLoading && !extra.data?.rows.length ?
+                (extra.data?.reason || (view === 'filings' ? '所选区间还没有已同步的公告。证监会按基金主代码索引原文。' : '当前份额资料尚未发布，可同步当前资料。')) : undefined} />
               {view === 'holdings' && <>
                 <div className="pbcio-controls"><label>披露报告期 <select aria-label="披露报告期" className={inputClass} value={holdingPeriod} onChange={event => update({ report_period: event.target.value })}>{holdingPeriods.map(period => <option key={period}>{period}</option>)}</select></label></div>
                 <Metrics items={[
@@ -243,7 +253,7 @@ export function Funds() {
                 <Records rows={[...holdingRows].sort((a, b) => Number(b.weight_nav_ratio || b.weight_stock_assets_ratio || 0) - Number(a.weight_nav_ratio || a.weight_stock_assets_ratio || 0)).map(row => ({ ...row, weight_pct: typeof row.weight_nav_ratio === 'number' ? (row.weight_nav_ratio * 100).toFixed(2) + '%' : typeof row.weight_stock_assets_ratio === 'number' ? (row.weight_stock_assets_ratio * 100).toFixed(2) + '%' : '—', weight_basis: typeof row.weight_nav_ratio === 'number' ? '占净值' : typeof row.weight_stock_assets_ratio === 'number' ? '占股票资产' : '未核' }))} columns={[['holding_name', '证券'], ['holding_code', '代码'], ['weight_pct', '披露权重'], ['weight_basis', '分母'], ['holding_shares', '股数'], ['market_value', '市值（元）']]} />
               </>}
               {view === 'assets' && <Records rows={extra.data?.rows ?? []} columns={[['period_end', '报告期'], ['net_asset', '披露净资产（元）'], ['currency', '币种'], ['source_url', '来源']]} />}
-              {view === 'filings' && <><p className="text-xs text-secondary">以下为本基金的人事公告，现任和历任经理以任职表为准。</p><Records rows={[...(extra.data?.rows ?? [])].sort((a, b) => String(b.announcement_date).localeCompare(String(a.announcement_date)))} columns={[['announcement_date', '公告日'], ['title', '公告'], ['source_url', '原文']]} /></>}
+              {view === 'filings' && <><p className="text-xs text-secondary">{extra.data?.source === 'csrc_eid' ? '公告日期为原文送出日。份额代码和任职日期以各公告原文为准。' : '现任和历任经理可在任职表查阅。'}</p><Records rows={[...(extra.data?.rows ?? [])].sort((a, b) => String(b.announcement_date).localeCompare(String(a.announcement_date)))} columns={[['announcement_date', '公告日'], ['title', '公告'], ['source_url', '原文']]} /></>}
             </>}
           </>}
         </section>

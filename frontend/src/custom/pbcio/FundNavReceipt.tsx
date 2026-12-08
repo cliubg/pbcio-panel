@@ -24,12 +24,19 @@ const YIELD_FIELDS = [
   ['unverified_yield_share', '披露份额待核'],
 ] as const
 
+const NOTICE_FIELDS = [
+  ['raw_record_count', '源方公告数'],
+  ['unmatched_product_codes', '待核基金主代码数'],
+] as const
+
 export function FundNavReceipt({ metadata }: { metadata: unknown }) {
   if (!metadata || typeof metadata !== 'object' || !('raw_record_count' in metadata)) return null
   const counts = metadata as Record<string, unknown>
   const yields = counts.observation_kind === 'fund_yield_date'
-  return <dl aria-label={yields ? '收益披露核对' : '净值披露核对'} className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
-    {(yields ? YIELD_FIELDS : FIELDS).map(([field, label]) => {
+  const notices = typeof counts.first_notice_date === 'string'
+  return <dl aria-label={notices ? '基金公告核对' : yields ? '收益披露核对' : '净值披露核对'} className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
+    {notices && <div className="flex items-baseline gap-2"><dt>公告送出日</dt><dd>{String(counts.first_notice_date)} 至 {String(counts.last_notice_date)}</dd></div>}
+    {(notices ? NOTICE_FIELDS : yields ? YIELD_FIELDS : FIELDS).map(([field, label]) => {
       const count = counts[field]
       return typeof count === 'number' && (count > 0 || field === 'raw_record_count')
         ? <div className="flex items-baseline gap-2" key={field}><dt>{label}</dt><dd className="tabular-nums">{count.toLocaleString('zh-CN')}</dd></div>

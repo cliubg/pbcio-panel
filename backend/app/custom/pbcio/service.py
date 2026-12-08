@@ -110,6 +110,21 @@ _INDEX_CATEGORIES = {
 }
 
 
+def _with_csrc_plans(schedules: list[dict]) -> list[dict]:
+    datasets = {request.get("dataset") for plan in schedules
+                if (request := plan.get("request", {})).get("source") == "csrc_eid"}
+    defaults = (
+        ("fund_nav", "最近两个估值日的基金净值", 1),
+        ("fund_money_yield", "最近两个估值日的货币基金收益", 1),
+        ("fund_filings", "最近四个公告日的基金资料与经理变更", 3),
+    )
+    return [*schedules, *({
+        "id": "csrc-eid-" + dataset.replace("_", "-"), "label": label,
+        "enabled": False, "interval_minutes": 1440, "priority": 0,
+        "request": {"source": "csrc_eid", "dataset": dataset, "params": {"rolling_days": rolling_days}},
+    } for dataset, label, rolling_days in defaults if dataset not in datasets)]
+
+
 class ResearchService:
     def __init__(self, data_dir: Path, repository=None):
         self.data_dir = Path(data_dir)
@@ -131,8 +146,11 @@ class ResearchService:
         data = self.store.manifest().get("_research_config")
         if data is None:
             data = read_json(self.config_path, {})
-        return {"schema": 1, "sources": {}, "schedules": [], "favorites": [], "reminders": [], **data,
-                "routes": {"fund_assets": "eastmoney", "fund_holdings": "eastmoney", "fund_filings": "eastmoney", **data.get("routes", {})}}
+        config = {"schema": 1, "sources": {}, "schedules": [], "favorites": [], "reminders": [], **data,
+                  "routes": {"fund_assets": "eastmoney", "fund_holdings": "eastmoney", "fund_filings": "eastmoney", **data.get("routes", {})}}
+        if "csrc_eid" in config["sources"]:
+            config["schedules"] = _with_csrc_plans(config["schedules"])
+        return config
 
     def source_specs(self) -> list[dict]:
         from app.data_providers.pbcio import provider_specs
@@ -219,16 +237,7 @@ class ResearchService:
             config["sources"][name] = {**saved, "enabled": active}
             supported = configured_datasets(name, saved.get("config", {}))
             if name == "csrc_eid":
-                retained_datasets = {request.get("dataset") for plan in config["schedules"]
-                                     if (request := plan.get("request", {})).get("source") == name}
-                for dataset, label in (("fund_nav", "最近两个估值日的基金净值"),
-                                       ("fund_money_yield", "最近两个估值日的货币基金收益")):
-                    if dataset not in retained_datasets:
-                        config["schedules"].append({
-                            "id": "csrc-eid-" + dataset.replace("_", "-"), "label": label,
-                            "enabled": False, "interval_minutes": 1440, "priority": 0,
-                            "request": {"source": name, "dataset": dataset, "params": {"rolling_days": 1}},
-                        })
+                config["schedules"] = _with_csrc_plans(config["schedules"])
             for plan in config["schedules"]:
                 request = plan.get("request", {})
                 if request.get("source") != name or request.get("params", {}).get("follow_routes"):
@@ -326,6 +335,8 @@ class ResearchService:
     def submit(self, source: str, dataset: str, params: dict, priority: int = 1) -> dict:
         saved = self.config()["sources"].get(source, {})
         if source == "csrc_eid" and (params.get("all_symbols") or params.get("symbols")):
+            if dataset == "fund_filings":
+                raise ValueError("请填写一个基金主代码，或留空按公告日同步")
             raise ValueError("请选择一个完整基金份额代码，或留空按估值日同步")
         coordinator = bool(params.get("all_symbols") and params.get("follow_routes"))
         if not saved.get("enabled") and not coordinator:
@@ -524,8 +535,9 @@ class ResearchService:
             categories = {str(item.get("category") or "upstream") for item in blocking}
             category = next(iter(categories)) if len(categories) == 1 else "partial"
             raise SourceError(source, category, f"该批次全部标的未成功（{category}），保留上次有效数据", details={"partial": True, "failed_symbols": failures})
-        if not result.rows and result.metadata.get("no_new_filings"):
-            reason = "官方申报目录在所选日期内暂无新财报，保留已发布记录"
+        if not result.rows and (result.metadata.get("no_new_filings") or result.metadata.get("no_new_fund_notices")):
+            reason = ("所选日期内暂无基金资料或经理变更公告，保留已发布记录"
+                      if result.metadata.get("no_new_fund_notices") else "官方申报目录在所选日期内暂无新财报，保留已发布记录")
             self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "filing_window": result.metadata.get("filing_window")})
             return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0,
                     "reason": reason, "metadata": result.metadata}
@@ -697,7 +709,7 @@ class ResearchService:
             classifications_by_fund_code = {row["fund_code"]: row for row in published_classifications
                                             if row.get("source") == "eastmoney" and row.get("fund_code")
                                             and row.get("classification_basis") == "published_directory_field"}
-            secondary = {row["symbol"]: projected for row, dataset in rows
+            secondary = {(row["symbol"], row["source"]): projected for row, dataset in rows
                          if dataset == "fund_profiles" and (projected := profile_classification(row))}
             by_manager_source: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
             manager_rows = self.fund_managers.catalog_rows(manifest)
@@ -729,7 +741,9 @@ class ResearchService:
                     published = categories_by_source.get((symbol, explicit)) if explicit else categories.get(symbol)
                     if not published and explicit in ("", "eastmoney") and re.fullmatch(r"\d{6}\.(SH|SZ)", symbol):
                         published = classifications_by_fund_code.get(symbol.split(".")[0])
-                    classification = select_classification(published, secondary.get(symbol), explicit)
+                    projected = (secondary.get((symbol, explicit)) if explicit
+                                 else secondary.get((symbol, "wind")) or secondary.get((symbol, "csrc_eid")))
+                    classification = select_classification(published, projected, explicit)
                     fine = classification.get("category") or classification.get("fund_type")
                     if fine:
                         row.update(category=fine, classification_source=classification.get("source"),
@@ -977,9 +991,15 @@ class ResearchService:
                 for row in self.store.rows("fund_classifications", symbol=canonical + ".OF", source="eastmoney")
                 if row.get("fund_code") == canonical and row.get("classification_basis") == "published_directory_field"
             ]
-        profiles = self.store.rows("fund_profiles", symbol=symbol, source="wind", limit=1) if explicit in ("", "wind") else []
-        selected = select_classification(published[-1] if published else None,
-                                         profile_classification(profiles[-1]) if profiles else None, explicit)
+        projected = None
+        if not published:
+            for provider in ("wind", "csrc_eid"):
+                if explicit and explicit != provider:
+                    continue
+                profiles = self.store.rows("fund_profiles", symbol=symbol, source=provider, limit=1)
+                if profiles and (projected := profile_classification(profiles[-1])):
+                    break
+        selected = select_classification(published[-1] if published else None, projected, explicit)
         rows = [selected] if selected else []
         return {"symbol": symbol, "dataset": "fund_classifications", "source": selected.get("source", explicit),
                 "rows": rows, "summary": {}, "returned_count": len(rows),

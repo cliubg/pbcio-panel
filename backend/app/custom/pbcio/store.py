@@ -31,6 +31,7 @@ _COVERAGE_DATE_ROLES = {
     "fund_nav": "净值日",
     "fund_money_yield": "基金估值日",
     "fund_holdings": "持仓报告期末",
+    "fund_filings": "基金公告送出日",
     "financials": "财务报告期末",
     "filings": "公告或申报日期",
 }
@@ -239,7 +240,9 @@ class ResearchStore:
                     merged.update({row["symbol"]: row for row in incoming})
                 elif dataset in {"fund_profiles", "fund_classifications"}:
                     merged = {row["symbol"]: row for row in previous}
-                    merged.update({row["symbol"]: row for row in incoming})
+                    merged.update({row["symbol"]: row for row in incoming
+                                   if dataset != "fund_profiles" or source != "csrc_eid"
+                                   or row["date"] >= merged.get(row["symbol"], {}).get("date", "")})
                 else:
                     merged = {_row_key(row): row for row in previous}
                     merged.update({_row_key(row): row for row in incoming})

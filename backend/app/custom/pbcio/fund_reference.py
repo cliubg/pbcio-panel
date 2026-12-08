@@ -3,8 +3,9 @@
 from datetime import date
 from functools import lru_cache
 
-_PROFILE_SOURCES = {"fuyao", "wind"}
+_PROFILE_SOURCES = {"csrc_eid", "fuyao", "wind"}
 WIND_SECONDARY_CLASSIFICATION = "wind_investment_type_secondary"
+CSRC_DISCLOSED_CLASSIFICATION = "csrc_product_summary_subtype"
 
 
 @lru_cache(maxsize=8192)
@@ -18,7 +19,8 @@ def _day(value: str) -> str:
 
 
 def _observed(row: dict) -> str:
-    return _day(str(row.get("announcement_date") or row.get("ann_date") or row.get("profile_as_of") or row.get("date") or ""))
+    return _day(str(row.get("manager_snapshot_date") or row.get("announcement_date") or row.get("ann_date")
+                    or row.get("profile_as_of") or row.get("date") or ""))
 
 
 def _name(row: dict) -> str:
@@ -47,6 +49,8 @@ def manager_appointments(rows: list[dict], as_of: str) -> list[dict]:
         begin = key[3]
         end = _day(str(row.get("end_date") or ""))
         status = row.get("temporal_status")
+        pending = _day(str(row.get("verification_pending_date") or ""))
+        needs_recheck = bool(pending and pending <= as_of)
         from_profile = key[1] in _PROFILE_SOURCES
         current_profile = from_profile and status == "current" and observed and observed == latest_profile[key[:2]]
         current_identity = key[1] == "wind" and current_profile
@@ -56,7 +60,7 @@ def manager_appointments(rows: list[dict], as_of: str) -> list[dict]:
             state = "upcoming"
         elif end and end < as_of:
             state = "historical"
-        elif (not begin and not current_identity) or status in {"unverified", "ended"} or (from_profile and not current_profile):
+        elif needs_recheck or (not begin and not current_identity) or status in {"unverified", "ended"} or (from_profile and not current_profile):
             state = "unverified"
         else:
             state = "current"
@@ -76,16 +80,19 @@ def manager_source(rows_by_source: dict[str, list[dict]], explicit: str, catalog
 
 
 def profile_classification(row: dict) -> dict | None:
-    if row.get("source") != "wind" or row.get("classification_basis") != WIND_SECONDARY_CLASSIFICATION:
+    if row.get("source") == "wind" and row.get("classification_basis") == WIND_SECONDARY_CLASSIFICATION:
+        category, provider, basis = row.get("category"), "万得投资类型二级", WIND_SECONDARY_CLASSIFICATION
+    elif row.get("source") == "csrc_eid":
+        category, provider, basis = row.get("source_fund_subtype"), "基金产品资料概要", CSRC_DISCLOSED_CLASSIFICATION
+    else:
         return None
-    category = row.get("category")
     if not isinstance(category, str) or not category.strip():
         return None
     return {
         **{key: row.get(key) for key in ("symbol", "date", "name", "source", "source_url")},
         "market": "CN", "asset_type": "fund", "category": category.strip(),
-        "category_original": category, "classification_provider": "万得投资类型二级",
-        "classification_basis": WIND_SECONDARY_CLASSIFICATION, "published_dataset": "fund_profiles",
+        "category_original": category, "classification_provider": provider,
+        "classification_basis": basis, "published_dataset": "fund_profiles",
     }
 
 

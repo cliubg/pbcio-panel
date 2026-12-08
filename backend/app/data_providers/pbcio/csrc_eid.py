@@ -11,6 +11,8 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from .base import FetchResult, ResearchProvider, SourceError, numeric
+from .csrc_fund_filings import fetch_fund_filings
+from .csrc_fund_profiles import fetch_fund_summary
 from .fund_nav_registrations import FundNavRegistrations
 
 _PUBLIC_PAGE = "http://eid.csrc.gov.cn/fund/disclose/index.html"
@@ -56,7 +58,7 @@ class _NavDisclosure:
         return self.unit_nav, self.accum_nav
 
 
-def request_window(params: dict) -> tuple[date, date]:
+def request_window(params: dict, label: str = "基金净值") -> tuple[date, date]:
     today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
     daily_cutoff = today if params.get("symbol") else today - timedelta(days=1)
     start = params.get("date") or params.get("start_date")
@@ -65,9 +67,9 @@ def request_window(params: dict) -> tuple[date, date]:
         last = date.fromisoformat(end) if end else daily_cutoff
         first = date.fromisoformat(start) if start else (last - timedelta(days=14) if params.get("symbol") else last)
     except (TypeError, ValueError) as exc:
-        raise ValueError("基金净值日期须使用 YYYY-MM-DD") from exc
+        raise ValueError(f"{label}日期须使用 YYYY-MM-DD") from exc
     if first > last or last > today:
-        raise ValueError("基金净值区间须按日期先后选取，结束日期不能晚于今天")
+        raise ValueError(f"{label}区间须按日期先后选取，结束日期不能晚于今天")
     return first, last
 
 
@@ -115,7 +117,7 @@ def _disclosed_income(value) -> tuple[Decimal | None, int | None]:
 
 class CsrcEidProvider(ResearchProvider):
     name = "csrc_eid"
-    datasets = ("fund_nav", "fund_money_yield")
+    datasets = ("fund_nav", "fund_money_yield", "fund_filings", "fund_profiles", "fund_managers")
     minimum_interval = 6.0
 
     def _pages(self, code: str, first: date, last: date, *, fund_type: str = "") -> list[dict]:
@@ -168,6 +170,20 @@ class CsrcEidProvider(ResearchProvider):
         params = params or {}
         symbol = params.get("symbol") or ""
         shares = self.config.get("fund_share_symbols", {})
+        if dataset == "fund_filings":
+            first, last = request_window(params, "基金公告")
+            return fetch_fund_filings(self, shares, str(symbol), first, last)
+        if dataset in {"fund_profiles", "fund_managers"}:
+            first, last = request_window(params, "基金概要")
+            if not (params.get("date") or params.get("start_date")):
+                first = last - timedelta(days=365)
+
+            def identity_from_public_nav():
+                code = str(symbol).split(".", 1)[0]
+                identities = {_object_id(row.get("fund")) for row in self._pages(code, last - timedelta(days=28), last)}
+                return next(iter(identities)) if len(identities) == 1 else ""
+
+            return fetch_fund_summary(self, dataset, shares, str(symbol), first, last, identity_from_public_nav)
         match = FUND_SHARE_CODE.fullmatch(str(symbol)) if symbol else None
         code = match[1] if match else ""
         first, last = request_window(params)
