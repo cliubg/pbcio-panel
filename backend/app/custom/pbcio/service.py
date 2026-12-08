@@ -35,6 +35,7 @@ from .analytics import (
 from .bond_reference import bond_reference_rows
 from .catalog_metadata import fund_operations, issuer_attributes
 from .catalog_query import CatalogQuery
+from .fund_archive import REFERENCE_DATASETS, plan_archived_fund_summaries, read_archived_fund_summaries
 from .fund_reference import (
     WIND_SECONDARY_CLASSIFICATION,
     manager_appointments,
@@ -117,11 +118,15 @@ def _with_csrc_plans(schedules: list[dict]) -> list[dict]:
         ("fund_nav", "最近两个估值日的基金净值", 1),
         ("fund_money_yield", "最近两个估值日的货币基金收益", 1),
         ("fund_filings", "最近四个公告日的基金资料与经理变更", 3),
+        ("fund_profiles", "从近期归档公告更新基金档案", 3),
+        ("fund_managers", "从近期归档公告核对基金经理", 3),
     )
     return [*schedules, *({
         "id": "csrc-eid-" + dataset.replace("_", "-"), "label": label,
         "enabled": False, "interval_minutes": 1440, "priority": 0,
-        "request": {"source": "csrc_eid", "dataset": dataset, "params": {"rolling_days": rolling_days}},
+        "request": {"source": "csrc_eid", "dataset": dataset, "params": {
+            "rolling_days": rolling_days, **({"use_archived_filings": True} if dataset in REFERENCE_DATASETS else {}),
+        }},
     } for dataset, label, rolling_days in defaults if dataset not in datasets)]
 
 
@@ -334,6 +339,8 @@ class ResearchService:
 
     def submit(self, source: str, dataset: str, params: dict, priority: int = 1) -> dict:
         saved = self.config()["sources"].get(source, {})
+        if params.get("use_archived_filings") and (source != "csrc_eid" or dataset not in REFERENCE_DATASETS or params.get("symbol")):
+            raise ValueError("从归档公告批量补录适用于证监会基金档案和基金经理，请选公告日期")
         if source == "csrc_eid" and (params.get("all_symbols") or params.get("symbols")):
             if dataset == "fund_filings":
                 raise ValueError("请填写一个基金主代码，或留空按公告日同步")
@@ -474,6 +481,20 @@ class ResearchService:
                 params.update(filed_since=first.isoformat(), as_of=today.isoformat())
             else:
                 params.update(start_date=first.isoformat(), end_date=today.isoformat())
+        if source == "csrc_eid" and request["dataset"] in REFERENCE_DATASETS and params.get("use_archived_filings"):
+            plans, pending = plan_archived_fund_summaries(self.store, request["dataset"], params)
+            batch_metadata = {"from_archived_filings": True, "manager_products_without_summary": len(pending),
+                              "partial": bool(pending), "failed_symbols": pending}
+            if not plans:
+                reason = ("已归档经理变更公告，请补入对应基金的历史产品概要"
+                          if pending else "所选日期未找到归档概要，请先同步基金公告")
+                self._source_health(source, request["dataset"],
+                                    {"status": "partial" if pending else "skipped", "rows_received": 0, "error": reason})
+                return {"skipped": not pending, "rows_received": 0, "reason": reason, "metadata": batch_metadata}
+            priority = int(request.get("priority", 1))
+            jobs = self.jobs.submit_many(plans, priority=priority, reuse_succeeded=True)
+            return {"queued_jobs": len(jobs), "child_job_ids": [job["id"] for job in jobs], "symbols": len(plans),
+                    "metadata": batch_metadata}
         if source == "csrc_eid" and request["dataset"] in {"fund_nav", "fund_money_yield"} and not params.get("symbol"):
             from app.data_providers.pbcio.csrc_eid import request_window
 
@@ -490,6 +511,7 @@ class ResearchService:
                 return {"queued_jobs": len(jobs), "child_job_ids": [job["id"] for job in jobs]}
             params["date"] = first.isoformat()
         registrations = None
+        archived_fund_summaries = None
         try:
             connection_config = resolve_credentials(spec, saved, self.data_dir)
             provider_config = dict(connection_config)
@@ -506,6 +528,9 @@ class ResearchService:
                 if request["dataset"] == "fund_nav":
                     registrations = self._fund_nav_registrations()
                     provider_config["fund_nav_registrations"] = registrations
+                if request["dataset"] in REFERENCE_DATASETS and "archived_record_ids" in params:
+                    archived_fund_summaries = read_archived_fund_summaries(self.store, params)
+                    provider_config["archived_fund_summaries"] = archived_fund_summaries
             provider = create_provider(source, provider_config)
             result = provider.fetch(request["dataset"], params)
         except Exception as exc:
@@ -534,7 +559,10 @@ class ResearchService:
 
             categories = {str(item.get("category") or "upstream") for item in blocking}
             category = next(iter(categories)) if len(categories) == 1 else "partial"
-            raise SourceError(source, category, f"该批次全部标的未成功（{category}），保留上次有效数据", details={"partial": True, "failed_symbols": failures})
+            details = {"partial": True, "failed_symbols": failures}
+            if source == "csrc_eid" and request["dataset"] == "fund_filings":
+                details = {**result.metadata, **details}
+            raise SourceError(source, category, f"该批次全部标的未成功（{category}），保留上次有效数据", details=details)
         if not result.rows and (result.metadata.get("no_new_filings") or result.metadata.get("no_new_fund_notices")):
             reason = ("所选日期内暂无基金资料或经理变更公告，保留已发布记录"
                       if result.metadata.get("no_new_fund_notices") else "官方申报目录在所选日期内暂无新财报，保留已发布记录")
@@ -580,6 +608,8 @@ class ResearchService:
                 raise SourceError(source, "configuration_changed", "来源配置在取数期间改变，本次未发布，保留上次有效数据")
             if registrations is not None and self._fund_nav_registrations() != registrations:
                 raise SourceError(source, "configuration_changed", "基金份额登记证据在取数期间改变，请按当前证据重试")
+            if archived_fund_summaries is not None:
+                read_archived_fund_summaries(self.store, params)
             committed = self.store.publish(dataset, source, result.rows, metadata, entity_metadata=result.entity_metadata)
         issues_path = self.store.root / "source_issues.json"
         with self.store._publish_guard():

@@ -7,6 +7,7 @@ from datetime import date
 from hashlib import sha256
 from io import BytesIO
 from itertools import groupby, pairwise
+from urllib.parse import parse_qs, urlsplit
 
 from .base import FetchResult, ResearchProvider, SourceError, fund_operation_type
 from .csrc_fund_filings import fund_notices
@@ -16,6 +17,8 @@ _HEADERS = {"Referer": _SITE + "index.html", "X-Requested-With": "XMLHttpRequest
 _DAY = r"(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{1,2}-\d{1,2})"
 _SHARE_LABEL = re.compile(r"(?:下属基金代码|基金代码[A-Z](?:类)?)")
 _NAME = re.compile(r"[\u3400-\u9fff·•]{2,12}")
+_APPOINTMENT_DATE = "开始担任本基金基金经理的日期"
+_NO_DATE = {"-", "—", "–", "--"}
 _OPERATIONS = {"普通开放式": "开放式", "契约型、开放式": "契约型开放式", "契约型、封闭式": "契约型封闭式",
                "交易型开放式": "ETF", "上市开放式": "LOF"}
 
@@ -35,29 +38,31 @@ def _field(cells: list[list[str]], label: str) -> str:
     return next(iter(values)) if len(values) == 1 else ""
 
 
-def _printed_appointments(lines: list[str], cells: list[list[str]]) -> list[dict]:
+def _printed_appointments(cells: list[list[str]]) -> list[dict]:
     appointments = []
     for index, row in enumerate(cells):
         if not row or row[0] != "基金经理" or len(row) < 2:
             continue
-        if row[1] == "开始担任本基金基金经理的日期":
+        if row[1] == _APPOINTMENT_DATE:
             for detail in cells[index + 1:]:
                 if not detail or not _NAME.fullmatch(detail[0]) or len(detail) < 2:
                     break
                 began = _day(detail[1])
-                if not began and detail[1] not in {"-", "—", "–", "--"}:
+                if not began and detail[1] not in _NO_DATE:
                     break
                 appointments.append({"manager_name": detail[0], "begin_date": began})
-        elif _NAME.fullmatch(row[1]) and index and "基金经理的日期" in row[2:]:
-            above = "".join(lines[index - 1].split())
-            matched = re.fullmatch(rf"开始担任本基金(?:基金)?({_DAY}|[-—–]+)", above)
-            if not matched:
+        elif _NAME.fullmatch(row[1]):
+            previous = cells[index - 1] if index else []
+            if len(row) < 3 or len(previous) < 2 or previous[-2] + row[2] != _APPOINTMENT_DATE:
                 raise ValueError("经理姓名与任职日期未能在同一表格对应")
-            appointments.append({"manager_name": row[1], "begin_date": _day(matched[1])})
+            began = _day(previous[-1])
+            if not began and previous[-1] not in _NO_DATE:
+                raise ValueError("基金经理任职日期无效")
+            appointments.append({"manager_name": row[1], "begin_date": began})
     return appointments
 
 
-def _parse_product_summary(text: str, notice: dict, requested_code: str) -> tuple[dict, list[dict]] | None:
+def _parse_product_summary(text: str, notice: dict, share_code: str | None = None) -> tuple[dict[str, dict], list[dict]]:
     sections = re.split(r"一、\s*产品概况", text, maxsplit=1)
     if len(sections) != 2 or "基金产品资料概要" not in sections[0].replace(" ", ""):
         raise ValueError("缺少基金产品资料概要的产品概况")
@@ -77,12 +82,17 @@ def _parse_product_summary(text: str, notice: dict, requested_code: str) -> tupl
     if code != notice["source_product_code"]:
         raise ValueError("概要原文的基金主代码与证监会公告索引不一致")
     codes = {}
-    for row in cells:
+    for line, row in enumerate(cells):
         for index, label in enumerate(row[:-1]):
             if _SHARE_LABEL.fullmatch(label) and re.fullmatch(r"\d{6}", row[index + 1]):
-                codes[row[index + 1]] = " ".join(row[1:index]).strip() if index > 1 else ""
-    if requested_code not in (codes or {code: ""}):
-        return None
+                name = " ".join(row[1:index]).strip() if index > 1 else ""
+                suffix = re.fullmatch(r"基金代码([A-Z])(?:类)?", label)
+                if suffix and line + 1 < len(cells) and cells[line + 1] == [suffix[1]] and not name.endswith(suffix[1]):
+                    name += suffix[1]
+                codes[row[index + 1]] = name
+    codes = codes or {code: ""}
+    if share_code is not None and share_code not in codes:
+        return {}, []
     kind = _field(cells, "基金类型")
     if not kind:
         raise ValueError("该份额的基金类型未在概要表内取得")
@@ -94,13 +104,14 @@ def _parse_product_summary(text: str, notice: dict, requested_code: str) -> tupl
                              "".join(section.split())))
     subtype = next(iter(subtypes)) if len(subtypes) == 1 else None
     profile = {
-        "name": codes.get(requested_code) or _field(cells, "基金简称"), "fund_type": kind, "category": subtype or kind,
+        "fund_type": kind, "category": subtype or kind,
         "source_fund_subtype": subtype, "found_date": _day(_field(cells, "基金合同生效日")),
         "currency": currency, "operation_type": _OPERATIONS.get(operation) or fund_operation_type(operation),
         "operation_type_basis": "基金产品资料概要的运作方式", "source_operation_type": operation or None,
         "document_compiled_date": compiled_at,
     }
-    return profile, _printed_appointments(lines, cells)
+    product_name = _field(cells, "基金简称")
+    return {share: {**profile, "name": name or product_name} for share, name in codes.items()}, _printed_appointments(cells)
 
 
 def _product_code(provider: ResearchProvider, share_code: str, known_fund_id) -> tuple[str, str]:
@@ -138,16 +149,13 @@ def _read_document(provider: ResearchProvider, notice: dict) -> tuple[str, str]:
     return text, sha256(raw).hexdigest()
 
 
-def _read_summary(provider: ResearchProvider, notice: dict, share_code: str) -> tuple[dict, list[dict]] | None:
+def _read_summary(provider: ResearchProvider, notice: dict, share_code: str | None = None) -> tuple[dict[str, dict], list[dict]]:
     text, digest = _read_document(provider, notice)
     try:
-        parsed = _parse_product_summary(text, notice, share_code)
+        profiles, appointments = _parse_product_summary(text, notice, share_code)
     except ValueError as exc:
         raise SourceError(provider.name, "invalid_data", f"基金概要原文未通过核对（{notice['source_document_id']}）") from exc
-    if parsed is None:
-        return None
-    profile, appointments = parsed
-    return {**profile, "source_document_sha256": digest}, appointments
+    return {code: {**profile, "source_document_sha256": digest} for code, profile in profiles.items()}, appointments
 
 
 def _manager_event(provider: ResearchProvider, notice: dict) -> list[dict]:
@@ -197,19 +205,34 @@ def _apply_manager_event(appointments: dict, event: dict) -> None:
         appointments[key] = {**event, "begin_date": effective}
 
 
-def _manager_rows(provider: ResearchProvider, common: dict, appointments: list[dict], changes: list[dict]) -> tuple[list[dict], str | None]:
+def _event_for_snapshot(provider: ResearchProvider, notice: dict, cache: dict) -> list[dict]:
+    key = notice["record_id"]
+    if key not in cache:
+        try:
+            cache[key] = _manager_event(provider, notice)
+        except (ValueError, SourceError) as exc:
+            cache[key] = exc
+    value = cache[key]
+    if isinstance(value, Exception):
+        raise value
+    return value
+
+
+def _manager_rows(provider: ResearchProvider, common: dict, appointments: list[dict], changes: list[dict],
+                  event_cache: dict | None = None) -> tuple[list[dict], str | None]:
     stamp, symbol = common["profile_as_of"], common["symbol"]
     state = {(person["manager_name"], person["begin_date"]): {**common, **person, "name": person["manager_name"]}
              for person in appointments}
     snapshots = {}
     pending = None
-    changes.sort(key=lambda row: row["announcement_date"])
+    changes = sorted(changes, key=lambda row: row["announcement_date"])
+    cache = {} if event_cache is None else event_cache
     for day, notices in groupby(changes, key=lambda row: row["announcement_date"]):
         if day > stamp and stamp not in snapshots:
             snapshots[stamp] = dict(state)
         next_state = dict(state)
         try:
-            events = [event for notice in notices for event in _manager_event(provider, notice)]
+            events = [event for notice in notices for event in _event_for_snapshot(provider, notice, cache)]
             for event in sorted(events, key=lambda item: item["effective"]):
                 _apply_manager_event(next_state, event)
         except ValueError:
@@ -239,6 +262,82 @@ def _manager_rows(provider: ResearchProvider, common: dict, appointments: list[d
     return rows, pending
 
 
+def _summary_conflicts(choices: list[tuple[dict, dict, list[dict]]]) -> bool:
+    _, profile, people = choices[0]
+    fields = ("name", "fund_type", "source_fund_subtype", "found_date", "operation_type", "currency")
+    return any(any(other.get(key) != profile.get(key) for key in fields) or other_people != people
+               for _, other, other_people in choices[1:])
+
+
+def _share_summary(reference: dict, profile: dict, symbol: str) -> dict:
+    return {**reference, "symbol": symbol, "native_symbol": symbol.split(".", 1)[0],
+            "profile_as_of": reference["announcement_date"],
+            "document_compiled_date": profile["document_compiled_date"],
+            "source_document_sha256": profile["source_document_sha256"]}
+
+
+def _archive_origin_is_official(notice: dict) -> bool:
+    try:
+        url = urlsplit(notice["source_url"])
+        parameters = parse_qs(url.query)
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (url.scheme in {"http", "https"} and url.netloc == "eid.csrc.gov.cn"
+            and url.path == "/fund/disclose/instance_show_pdf_id.do"
+            and parameters.get("instanceid") == [notice["source_document_id"]]
+            and set(parameters) <= {"instanceid", "uploadInfoDetailId"}
+            and ("uploadInfoDetailId" not in parameters or
+                 parameters["uploadInfoDetailId"] == [notice["source_document_detail_id"]]))
+
+
+def fetch_archived_fund_summaries(provider: ResearchProvider, dataset: str, notices: list[dict], shares: dict,
+                                  verified_through: date) -> FetchResult:
+    identities = {(row["source_product_code"], row["source_fund_id"]) for row in notices}
+    if len(identities) != 1 or not all(_archive_origin_is_official(row) for row in notices):
+        raise SourceError(provider.name, "identity", "归档公告来源或基金身份未通过核对")
+    product_code, fund_id = next(iter(identities))
+    choices: dict[str, list[tuple[dict, dict, list[dict]]]] = {}
+    notices = sorted(notices, key=lambda row: row["announcement_date"], reverse=True)
+    for notice in notices:
+        profiles, appointments = _read_summary(provider, notice)
+        for code, profile in profiles.items():
+            matches = choices.setdefault(code, [])
+            if not matches or matches[0][0]["announcement_date"] == notice["announcement_date"]:
+                matches.append((notice, profile, appointments))
+    rows, failed = [], []
+    ownership = []
+    for code, matches in choices.items():
+        symbols = shares.get(code, set())
+        if len(symbols) != 1 or _summary_conflicts(matches):
+            failed.append({"symbol": code, "category": "identity", "message": "份额未唯一登记或同日概要有冲突"})
+            continue
+        reference, profile, people = matches[0]
+        ownership.append((_share_summary(reference, profile, next(iter(symbols))), profile, people))
+
+    changes, event_cache = [], {}
+    if dataset == "fund_managers" and ownership:
+        first = min(date.fromisoformat(profile["document_compiled_date"] or common["profile_as_of"])
+                    for common, profile, _ in ownership)
+        changes = fund_notices(provider, product_code, "FC100050", first, verified_through)
+        if any(row["source_fund_id"] != fund_id for row in changes):
+            raise SourceError(provider.name, "identity", "归档概要与经理公告的基金身份不一致")
+    for common, profile, people in ownership:
+        if dataset == "fund_profiles":
+            rows.append({**common, **profile, "date_role": "profile_as_of"})
+            continue
+        compiled = profile["document_compiled_date"] or common["profile_as_of"]
+        selected = [event for event in changes if event["announcement_date"] >= compiled]
+        managers, pending = _manager_rows(provider, common, people, selected, event_cache)
+        rows.extend(managers)
+        if pending or not managers:
+            failed.append({"symbol": common["symbol"], "category": "manager_change", "message": "经理名单或变更公告仍待核实"})
+    return FetchResult(rows, provider.name, {
+        "from_archived_filings": True, "archive_documents": len(notices), "reported_shares": len(choices),
+        "published_shares": len({row["symbol"] for row in rows}), "manager_change_notices": len(changes),
+        "partial": bool(failed), "failed_symbols": failed,
+    })
+
+
 def fetch_fund_summary(provider: ResearchProvider, dataset: str, shares: dict, symbol: str, first: date, last: date,
                        known_fund_id) -> FetchResult:
     share_code = symbol.split(".", 1)[0]
@@ -263,19 +362,15 @@ def fetch_fund_summary(provider: ResearchProvider, dataset: str, shares: dict, s
             examined += 1
             if examined > 20:
                 raise SourceError(provider.name, "coverage", "未能在最近 20 份概要内确认该份额，请缩小公告日期范围")
-            parsed = _read_summary(provider, notice, share_code)
-            if parsed is not None:
-                choices.append((notice, *parsed))
+            profiles, appointments = _read_summary(provider, notice, share_code)
+            if share_code in profiles:
+                choices.append((notice, profiles[share_code], appointments))
         if not choices:
             continue
         reference, profile, appointments = choices[0]
-        fields = ("name", "fund_type", "source_fund_subtype", "found_date", "operation_type", "currency")
-        if any(tuple(other.get(key) for key in fields) != tuple(profile.get(key) for key in fields) or other_people != appointments
-               for _, other, other_people in choices[1:]):
+        if _summary_conflicts(choices):
             raise SourceError(provider.name, "identity", "同一份额同日发布的产品概要存在不同资料，请核对公告原文")
-        common = {**reference, "symbol": symbol, "native_symbol": share_code, "profile_as_of": stamp,
-                  "document_compiled_date": profile["document_compiled_date"],
-                  "source_document_sha256": profile["source_document_sha256"]}
+        common = _share_summary(reference, profile, symbol)
         metadata = {"profile_as_of": stamp, "notice_documents_examined": examined,
                     "source_document_id": reference["source_document_id"]}
         if dataset == "fund_profiles":

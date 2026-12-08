@@ -22,6 +22,8 @@ from app.services.mining_process_lock import MiningProcessLock, MiningProcessLoc
 from .manifest_codec import compact_manifest, read_manifest_payload
 
 _NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_FUND_REFERENCE_PREFIX = "__all__fund_reference_"
+_FUND_REFERENCE_DATASETS = {"fund_profiles", "fund_managers"}
 _DIRECTORIES = {"catalog", "issuer_reference", "fund_profiles", "fund_classifications", "fund_managers", "futures_contracts"}
 _COVERAGE_DATE_ROLES = {
     "futures_contracts": "合约上市日",
@@ -106,8 +108,14 @@ def _symbol_entries(entities: dict, symbol: str, *, registered_nav: bool) -> lis
         entry = entities.get(canonical)
         if entry and entry.get("nav_registration_index", {}).get(symbol) == canonical:
             selected.append(entry)
-    selected.extend(entry for key, entry in entities.items() if key.startswith("__all__"))
+    bucket = _fund_reference_partition(symbol)
+    selected.extend(entry for key, entry in entities.items()
+                    if key.startswith("__all__") and (not key.startswith(_FUND_REFERENCE_PREFIX) or key == bucket))
     return selected
+
+
+def _fund_reference_partition(symbol: str) -> str:
+    return _FUND_REFERENCE_PREFIX + (symbol[0] if symbol and symbol[0].isascii() and symbol[0].isdigit() else "other")
 
 
 def _resolve_nav_registration_reads(rows: list[dict]) -> list[dict]:
@@ -213,6 +221,8 @@ class ResearchStore:
             # Enforce serializability before touching a published snapshot.
             json.dumps(row, allow_nan=False)
             entity = "__all__" if dataset in _DIRECTORIES else symbol
+            if dataset in _FUND_REFERENCE_DATASETS and source == "csrc_eid":
+                entity = _fund_reference_partition(symbol)
             if bulk_by_date:
                 entity = "__all__" + row["date"]
             if dataset in {"catalog", "issuer_reference"} and metadata and metadata.get("scope"):
@@ -348,6 +358,16 @@ class ResearchStore:
         if dataset == "fund_nav" and symbol:
             records = _resolve_nav_registration_reads(records)
         records = list({(row.get("source"), _row_key(row)): row for row in records}.values())
+        if dataset == "fund_profiles":
+            csrc: dict[str, dict] = {}
+            other = []
+            for row in records:
+                if row["source"] != "csrc_eid":
+                    other.append(row)
+                    continue
+                if row["date"] >= csrc.get(row["symbol"], {}).get("date", ""):
+                    csrc[row["symbol"]] = row
+            records = [*other, *csrc.values()]
         records.sort(key=lambda row: (row["date"], row["symbol"]))
         return records[-max(1, min(limit, 1000000)):]
 

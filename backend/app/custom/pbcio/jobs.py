@@ -111,22 +111,36 @@ class ResearchJobs:
         return deepcopy(output)
 
     def submit(self, request: dict, *, priority: int = 1) -> dict:
-        request = json.loads(json.dumps(request, allow_nan=False))
-        identity = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+        return self.submit_many([request], priority=priority)[0]
+
+    def submit_many(self, requests: list[dict], *, priority: int = 1, reuse_succeeded: bool = False) -> list[dict]:
+        requests = [json.loads(json.dumps(request, allow_nan=False)) for request in requests]
+        jobs: list[dict] = []
+        added: dict[str, dict] = {}
         with self._lock:
-            related = self._receipt_view().by_request.get(identity, [])
-            active = next((job for job in related if self._active(job)), None)
-            if active:
-                return deepcopy(active)
-            job = {
-                "id": str(uuid.uuid4()), "identity": identity, "request": request,
-                "priority": max(0, min(priority, 10)), "status": "queued",
-                "created_at": now_iso(), "started_at": None, "finished_at": None,
-                "attempts": 0, "error": None, "result": None,
-            }
-            write_json(self.root / f"{job['id']}.json", job)
-        self._event.set()
-        return job
+            try:
+                index = self._receipt_view().by_request
+                for request in requests:
+                    identity = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+                    reusable = added.get(identity) or next(
+                        (job for job in index.get(identity, []) if self._active(job)
+                         or (reuse_succeeded and job["status"] == "succeeded")), None)
+                    if reusable:
+                        jobs.append(deepcopy(reusable))
+                        continue
+                    job = {
+                        "id": str(uuid.uuid4()), "identity": identity, "request": request,
+                        "priority": max(0, min(priority, 10)), "status": "queued",
+                        "created_at": now_iso(), "started_at": None, "finished_at": None,
+                        "attempts": 0, "error": None, "result": None,
+                    }
+                    write_json(self.root / f"{job['id']}.json", job)
+                    added[identity] = job
+                    jobs.append(job)
+            finally:
+                if added:
+                    self._event.set()
+        return jobs
 
     def start(self) -> bool:
         with self._lock:

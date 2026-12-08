@@ -87,6 +87,11 @@ export function Funds() {
   const managerNames = Array.isArray(managers.data?.summary.current_managers)
     ? managers.data.summary.current_managers.join('、') : [...new Set(currentManagers.map(row => String(row.manager_name ?? row.name ?? '')))].join('、')
   const managerColumns = [['name', '基金经理'], ['begin_date', '任职日'], ['end_date', '离任日'], ['announcement_date', '公告日'], ['source_url', '来源']] as const
+  const managerDates = {
+    begin_date: (row: ResearchRow) => <span className="whitespace-nowrap">{row.appointment_start_status === 'unverified' ? '待核实' : displayValue(row.begin_date)}</span>,
+    end_date: (row: ResearchRow) => <span className="whitespace-nowrap">{displayValue(row.end_date)}</span>,
+    announcement_date: (row: ResearchRow) => <span className="whitespace-nowrap">{displayValue(row.announcement_date)}</span>,
+  }
   const reportedOperation = ['ETF', 'LOF', '开放式', '封闭式', '契约型开放式', '契约型封闭式'].includes(String(latest?.operation_type)) ? latest?.operation_type : undefined
   const fields = [
     { label: fineClass || known?.classification_status === 'detailed_published' ? '细分类' : '登记类别',
@@ -159,14 +164,13 @@ export function Funds() {
               <h3 className="text-sm font-medium">现任经理与任期</h3>
               {!!managers.data?.summary.as_of && <p className="text-xs text-secondary">观察日 {String(managers.data.summary.as_of)}{managers.data.source ? ' · 来源 ' + managers.data.source : ''}</p>}
               {otherManagers.some(row => row.verification_pending_date) && <p className="text-xs text-secondary">部分经理变更尚待核实，原名单暂列在下方。可在基金公告查看变更原文。</p>}
-              <Records rows={currentManagers} columns={managerColumns}
-                renderers={{ begin_date: row => row.appointment_start_status === 'unverified' ? '待核实' : displayValue(row.begin_date) }} />
+              <Records rows={currentManagers} columns={managerColumns} renderers={managerDates} />
               <ManagerProfiles rows={currentManagers} />
-              <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">历任经理与任期（{historicalManagers.length} 条）</summary><Records rows={historicalManagers} columns={managerColumns} /><ManagerProfiles rows={historicalManagers} /></details>
+              <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">历任经理与任期（{historicalManagers.length} 条）</summary><Records rows={historicalManagers} columns={managerColumns} renderers={managerDates} /><ManagerProfiles rows={historicalManagers} /></details>
               {otherManagers.length > 0 && <details className="space-y-3 rounded-lg border border-border p-3">
                 <summary className="cursor-pointer text-sm font-medium">待核实或未生效的任期（{otherManagers.length} 条）</summary>
                 <Records rows={otherManagers} columns={[...managerColumns, ['appointment_state', '任期状态']]}
-                  renderers={{ appointment_state: row => row.appointment_state === 'upcoming' ? '未生效' : '待核实' }} />
+                  renderers={{ ...managerDates, appointment_state: row => row.appointment_state === 'upcoming' ? '未生效' : '待核实' }} />
               </details>}
             </>}
             {view === 'nav' && <>

@@ -182,10 +182,13 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const officialFund = source.source_name === 'csrc_eid' && (base.dataset === 'fund_nav' || fundYield)
   const officialFilings = source.source_name === 'csrc_eid' && base.dataset === 'fund_filings'
   const officialSummary = source.source_name === 'csrc_eid' && ['fund_profiles', 'fund_managers'].includes(base.dataset)
-  const requiresSymbol = bond || officialSummary || Boolean(source.native_plugin && !nativeDirectory)
+  const requestedSymbol = search.get('symbol') || String(base.params.symbol || '')
+  const [useArchive, setUseArchive] = useState(Boolean(base.params.use_archived_filings && !requestedSymbol))
+  const archiveSummary = officialSummary && useArchive
+  const announcementRange = officialFilings || archiveSummary
+  const requiresSymbol = bond || (officialSummary && !archiveSummary) || Boolean(source.native_plugin && !nativeDirectory)
   const codeLabel = officialFilings ? '基金主代码' : officialFund || officialSummary ? '基金份额代码' : futures ? '实际合约代码' : bond ? '债券代码' : '股票、基金或指标代码'
   const codePlaceholder = officialSummary ? '例如 110022.OF' : fundYield ? '例如 000198.OF，留空同步货币型基金' : officialFund || officialFilings ? '例如 110022.OF，留空同步全市场' : futures ? '例如 IF2612.CFX' : bond ? '输入带市场后缀的完整债券代码' : requiresSymbol ? '例如 000300.SH 或 110022.OF' : '留空使用默认范围'
-  const requestedSymbol = search.get('symbol') || String(base.params.symbol || '')
   const [symbol, setSymbol] = useState(choices.length && !choices.some(choice => choice.symbol === requestedSymbol) ? choices[0].symbol : requestedSymbol)
   const [history, setHistory] = useState(false)
   const dates = initialDates()
@@ -194,17 +197,25 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''
   }
   const recentNoticeStart = new Date(Date.now() - 4 * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
-  const [start, setStart] = useState(String(linkedDate('start_date') || base.params.start_date || (officialFilings ? recentNoticeStart : dates.start)))
+  const [start, setStart] = useState(String(linkedDate('start_date') || base.params.start_date || (announcementRange ? recentNoticeStart : dates.start)))
   const [end, setEnd] = useState(String(linkedDate('end_date') || base.params.end_date || dates.end))
   const [jobId, setJobId] = useState('')
   const refreshedJob = useRef('')
   const timed = ['daily', 'series', 'yield_curve', 'fund_nav', 'fund_money_yield', 'fund_dividends', 'futures_daily', 'adj_factor'].includes(base.dataset) || officialFilings
-  const useDateRange = bondValuation || (history && timed) || (officialFilings && !!linkedDate('start_date') && !!linkedDate('end_date'))
-  const excessiveNoticeRange = officialFilings && !symbol.trim() && Date.parse(end) - Date.parse(start) > 30 * 86400000
+  const useDateRange = archiveSummary || bondValuation || (history && timed) || (officialFilings && !!linkedDate('start_date') && !!linkedDate('end_date'))
+  const excessiveNoticeRange = (archiveSummary || (officialFilings && !symbol.trim())) && Date.parse(end) - Date.parse(start) > 30 * 86400000
   const sync = useMutation({ mutationFn: () => {
     const params = { ...base.params }
-    if (symbol.trim()) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes; delete params.actual_equity_contracts }
+    if (symbol.trim() && !archiveSummary) { params.symbol = symbol.trim(); delete params.symbols; delete params.all_symbols; delete params.follow_routes; delete params.actual_equity_contracts }
     if (officialFund && symbol.trim()) { delete params.rolling_days; delete params.latest_business_days }
+    if (officialSummary) {
+      delete params.use_archived_filings
+      delete params.rolling_days
+      if (archiveSummary) {
+        delete params.symbol
+        params.use_archived_filings = true
+      }
+    }
     if (choices.length) {
       delete params.series_id
       if (source.source_name === 'chinabond') delete params.curve
@@ -231,7 +242,8 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
     return api.pbcioSchedules(state.schedules.map(item => item.id === id ? { ...item, enabled: !item.enabled } : item))
   }, onSuccess: refresh, onError: actionError })
   const defaultScope = fundYield ? '按估值日同步目录可确认的货币基金份额' : officialFund ? '按估值日同步目录可确认的基金份额' : officialFilings ? '按公告送出日同步目录可确认的基金产品' : base.dataset === 'catalog' ? '该来源的标的名单' : '按所选数据的默认范围同步'
-  const scope = choices.find(choice => choice.symbol === symbol)?.label || symbol.trim() || (Array.isArray(base.params.symbols) ? base.params.symbols.join('、') : base.params.all_symbols ? '全部已登记标的' : defaultScope)
+  const scope = archiveSummary ? '按公告送出日补录已归档的基金产品'
+    : choices.find(choice => choice.symbol === symbol)?.label || symbol.trim() || (Array.isArray(base.params.symbols) ? base.params.symbols.join('、') : base.params.all_symbols ? '全部已登记标的' : defaultScope)
   const toggleHistory = (checked: boolean) => {
     if (checked && officialFund && !symbol.trim() && start === dates.start) {
       const yesterday = new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
@@ -247,29 +259,41 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
           const selected = event.target.value
           const next = syncPlans.find(item => item.id === selected)
           const request = next ? requestOf(next) : undefined
-          const options = source.dataset_choices?.[request?.dataset || selected] ?? []
+          const nextDataset = request?.dataset || selected
+          const options = source.dataset_choices?.[nextDataset] ?? []
           setOperation(selected)
           setSymbol(String(request?.params.symbol || options[0]?.symbol || ''))
-          if (source.source_name === 'csrc_eid' && (request?.dataset || selected) === 'fund_filings') {
+          setUseArchive(Boolean(request?.params.use_archived_filings))
+          if (source.source_name === 'csrc_eid' && (nextDataset === 'fund_filings' || request?.params.use_archived_filings)) {
             setStart(recentNoticeStart)
             setEnd(dates.end)
           }
           setHistory(false)
-        }}>{syncPlans.map(item => <option key={String(item.id)} value={String(item.id)}>{String(item.label || item.name || source.dataset_labels?.[requestOf(item).dataset] || requestOf(item).dataset)}</option>)}{datasets.filter(dataset => !syncPlans.some(item => requestOf(item).dataset === dataset)).map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
+        }}>{syncPlans.map(item => {
+          const request = requestOf(item)
+          const label = request.params.use_archived_filings ? source.dataset_labels?.[request.dataset] : item.label || item.name
+          return <option key={String(item.id)} value={String(item.id)}>{String(label || source.dataset_labels?.[request.dataset] || request.dataset)}</option>
+        })}{datasets.filter(dataset => !syncPlans.some(item => requestOf(item).dataset === dataset)).map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
+        {officialSummary && <label className="flex min-w-0 flex-col gap-1 text-sm">同步范围<select aria-label="同步范围" className={inputClass} value={archiveSummary ? 'archive' : 'single'} onChange={event => {
+          const archived = event.target.value === 'archive'
+          setUseArchive(archived)
+          if (archived) { setStart(recentNoticeStart); setEnd(dates.end) }
+        }}><option value="single">指定基金份额</option><option value="archive">按归档公告批量补录</option></select></label>}
         {choices.length ? <label className="flex min-w-0 flex-col gap-1 text-sm">选择指标<select aria-label="选择指标" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)}>{choices.map(choice => <option key={choice.symbol} value={choice.symbol}>{choice.label}</option>)}</select></label>
-          : !source.dataset_choices && !nativeDirectory && <label className="flex min-w-0 flex-col gap-1 text-sm">{codeLabel}{!requiresSymbol && '（可选）'}<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder={codePlaceholder} /></label>}
+          : !source.dataset_choices && !nativeDirectory && !archiveSummary && <label className="flex min-w-0 flex-col gap-1 text-sm">{codeLabel}{!requiresSymbol && '（可选）'}<input aria-label="指定代码" className={inputClass} value={symbol} onChange={event => setSymbol(event.target.value)} placeholder={codePlaceholder} /></label>}
       </div>
       <p className="text-xs text-secondary">同步范围 {scope}。</p>
       {timed && !(officialFilings && linkedDate('start_date') && linkedDate('end_date')) && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={history} onChange={event => toggleHistory(event.target.checked)} />补齐指定历史区间</label>}
       {useDateRange && <div className="flex flex-wrap gap-3">
-        <label className="text-sm">开始日期<input aria-label={bondValuation ? '估值开始日期' : officialFilings ? '公告开始日期' : '历史开始日期'} className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label>
-        <label className="text-sm">结束日期<input aria-label={bondValuation ? '估值结束日期' : officialFilings ? '公告结束日期' : '历史结束日期'} className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
+        <label className="text-sm">开始日期<input aria-label={bondValuation ? '估值开始日期' : announcementRange ? '公告开始日期' : '历史开始日期'} className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label>
+        <label className="text-sm">结束日期<input aria-label={bondValuation ? '估值结束日期' : announcementRange ? '公告结束日期' : '历史结束日期'} className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
       </div>}
       {history && officialFund && !symbol.trim() && <p className="text-xs text-secondary">多日历史按估值日分批，每次可选 90 个自然日。</p>}
       {officialFilings && <p className="text-xs text-secondary">包含产品资料概要和基金经理变更公告。公告按主代码登记，全市场一次可选 31 个自然日。</p>}
-      {officialSummary && <p className="text-xs text-secondary">从最近一年公告中核对该份额的产品资料概要，保留原文和公告日期。任职日期缺失或有后续经理变更时会列为待核实。</p>}
+      {officialSummary && <p className="text-xs text-secondary">{archiveSummary ? '请先同步基金公告。每批可选 31 个自然日，任务详情会显示各基金的处理结果。'
+        : '从最近一年公告中核对所选份额的概要和任职资料，保留原文和公告日期。'}</p>}
       <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim()) ||
-        (officialFilings && useDateRange && excessiveNoticeRange) || ((bondValuation || officialFilings) && useDateRange && (!start || !end || start > end))}>立即同步</Button>
+        (announcementRange && useDateRange && excessiveNoticeRange) || ((bondValuation || announcementRange) && useDateRange && (!start || !end || start > end))}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
       {batchCount > 1 ? <div role="status" className="rounded-btn bg-elevated/30 p-3 text-sm">
@@ -277,7 +301,8 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
       </div> : receipt && <div role="status" className="space-y-1 rounded-btn bg-elevated/30 p-3 text-sm">
         <p>{receipt.status === 'dispatched' && !syncInProgress(receipt) ? '分批任务已结束' : STATUS[receipt.status] || receipt.status}{receipt.result?.rows_received != null && ' · 接收 ' + receipt.result.rows_received + ' 条'}</p>
         {historyCoverage && <p className="text-xs text-secondary">{historyCoverage}</p>}
-        {officialFund && <FundNavReceipt metadata={receipt.result?.metadata} />}
+        {(officialFund || officialFilings || officialSummary) && <FundNavReceipt metadata={receipt.result?.metadata} />}
+        {typeof receipt.result?.reason === 'string' && <p className="text-xs text-secondary">{receipt.result.reason}</p>}
         {source.source_name === 'tickflow_free' && <KlineBatchReceipt metadata={receipt.result?.metadata} />}
         {receipt.error && <p className="text-danger">{receipt.error}</p>}
         <Link className="text-accent underline" to={detailPath(receipt.id)}>查看任务</Link>

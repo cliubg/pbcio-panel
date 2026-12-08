@@ -1,3 +1,6 @@
+import type { ResearchRow } from '@/lib/pbcioTypes'
+import { Records } from './ui'
+
 const FIELDS = [
   ['raw_record_count', '原始披露'],
   ['missing_unit_nav_rows', '未披露单位净值'],
@@ -30,11 +33,20 @@ const NOTICE_FIELDS = [
 ] as const
 
 export function FundNavReceipt({ metadata }: { metadata: unknown }) {
-  if (!metadata || typeof metadata !== 'object' || !('raw_record_count' in metadata)) return null
+  if (!metadata || typeof metadata !== 'object') return null
   const counts = metadata as Record<string, unknown>
+  if (typeof counts.manager_products_without_summary === 'number' && counts.manager_products_without_summary > 0) {
+    const pending = Array.isArray(counts.failed_symbols) ? counts.failed_symbols as ResearchRow[] : []
+    return <details className="space-y-2">
+      <summary className="cursor-pointer text-xs text-secondary">有经理变更但缺历史概要（{counts.manager_products_without_summary} 只）</summary>
+      <Records rows={pending} columns={[['symbol', '基金代码'], ['message', '下一步']]} />
+    </details>
+  }
+  if (!('raw_record_count' in counts)) return null
   const yields = counts.observation_kind === 'fund_yield_date'
   const notices = typeof counts.first_notice_date === 'string'
-  return <dl aria-label={notices ? '基金公告核对' : yields ? '收益披露核对' : '净值披露核对'} className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
+  const unlinked = Array.isArray(counts.unlinked_fund_notices) ? counts.unlinked_fund_notices as ResearchRow[] : []
+  return <><dl aria-label={notices ? '基金公告核对' : yields ? '收益披露核对' : '净值披露核对'} className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
     {notices && <div className="flex items-baseline gap-2"><dt>公告送出日</dt><dd>{String(counts.first_notice_date)} 至 {String(counts.last_notice_date)}</dd></div>}
     {(notices ? NOTICE_FIELDS : yields ? YIELD_FIELDS : FIELDS).map(([field, label]) => {
       const count = counts[field]
@@ -42,5 +54,8 @@ export function FundNavReceipt({ metadata }: { metadata: unknown }) {
         ? <div className="flex items-baseline gap-2" key={field}><dt>{label}</dt><dd className="tabular-nums">{count.toLocaleString('zh-CN')}</dd></div>
         : null
     })}
-  </dl>
+  </dl>{notices && unlinked.length > 0 && <details className="space-y-2">
+    <summary className="cursor-pointer text-xs text-secondary">查看待匹配公告（{unlinked.length} 份）</summary>
+    <Records rows={unlinked} columns={[['source_product_code', '基金主代码'], ['announcement_date', '公告送出日'], ['title', '名称'], ['source_url', '原文']]} />
+  </details>}</>
 }

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from .base import FetchResult, ResearchProvider, SourceError, numeric
 from .csrc_fund_filings import fetch_fund_filings
-from .csrc_fund_profiles import fetch_fund_summary
+from .csrc_fund_profiles import fetch_archived_fund_summaries, fetch_fund_summary
 from .fund_nav_registrations import FundNavRegistrations
 
 _PUBLIC_PAGE = "http://eid.csrc.gov.cn/fund/disclose/index.html"
@@ -175,6 +175,10 @@ class CsrcEidProvider(ResearchProvider):
             return fetch_fund_filings(self, shares, str(symbol), first, last)
         if dataset in {"fund_profiles", "fund_managers"}:
             first, last = request_window(params, "基金概要")
+            archive = self.config.get("archived_fund_summaries")
+            if archive:
+                through = date.fromisoformat(params["verified_through"]) if "verified_through" in params else last
+                return fetch_archived_fund_summaries(self, dataset, archive, shares, through)
             if not (params.get("date") or params.get("start_date")):
                 first = last - timedelta(days=365)
 

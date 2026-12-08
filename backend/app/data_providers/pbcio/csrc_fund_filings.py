@@ -115,7 +115,7 @@ def fetch_fund_filings(provider: ResearchProvider, shares: dict, symbol: str, fi
     if not code and (last - first).days > 30:
         raise SourceError(provider.name, "input", "全市场基金公告一次最多查询相差 30 天的公告日区间")
 
-    rows, missing = [], set()
+    rows, missing, unlinked = [], set(), []
     notices = [row for kind in _NOTICE_TYPES for row in fund_notices(provider, code, kind, first, last)]
     if len({row["record_id"] for row in notices}) != len(notices):
         raise SourceError(provider.name, "invalid_data", "不同公告类型出现重复编号，未发布本批公告")
@@ -124,12 +124,15 @@ def fetch_fund_filings(provider: ResearchProvider, shares: dict, symbol: str, fi
         registered = shares.get(product_code, set())
         if len(registered) != 1:
             missing.add(product_code)
+            unlinked.append({key: row[key] for key in ("source_product_code", "source_fund_id", "source_document_id",
+                                                      "announcement_date", "title", "source_url")})
             continue
         rows.append({**row, "symbol": next(iter(registered))})
     failures = [{"symbol": product_code, "category": "identity", "message": "基金主代码在本机目录缺失或登记不唯一"}
                 for product_code in sorted(missing)]
     return FetchResult(rows, provider.name, {
         "raw_record_count": len(notices), "unmatched_product_codes": len(missing),
+        "unlinked_fund_notices": unlinked,
         "first_notice_date": first.isoformat(), "last_notice_date": last.isoformat(),
         "no_new_fund_notices": not notices, "partial": bool(failures), "failed_symbols": failures,
     })
