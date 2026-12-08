@@ -126,6 +126,7 @@ export interface QuantDashboardCurveSeries extends ResearchRow {
 export interface QuantDashboardStrategy extends QuantStrategy {
   latest_run?: ResearchRow | null
   signal_count?: number
+  signal_change?: ResearchRow
   top_signals?: ResearchRow[]
   schedule?: ResearchRow
   training_schedule?: ResearchRow

@@ -80,6 +80,104 @@ def signal_sort_value(row: dict[str, Any]) -> float:
     return 0.0
 
 
+def _finite(value: Any, default: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _symbol(row: dict[str, Any]) -> str:
+    return str(row.get("symbol") or row.get("code") or row.get("ts_code") or "").strip().upper()
+
+
+def signal_change(
+    current: dict[str, Any] | None, previous: dict[str, Any] | None, limit: int = 12,
+) -> dict[str, Any]:
+    """Compare actual target weights, falling back to top scores for score-only runs."""
+    if not isinstance(current, dict) or not isinstance(previous, dict):
+        return {"available": False, "reason": "尚无可比较的两次成功信号运行"}
+
+    def selected(result: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+        rows = [row for row in result.get("signals", []) if isinstance(row, dict) and _symbol(row)]
+        weighted = [row for row in rows if _finite(row.get("weight")) > 0]
+        if weighted:
+            return weighted, "positive_target_weights"
+        ranked = sorted(rows, key=signal_sort_value, reverse=True)[:20]
+        return ranked, "top_scores"
+
+    current_rows, current_basis = selected(current)
+    previous_rows, previous_basis = selected(previous)
+    if not current_rows or not previous_rows:
+        return {
+            "available": False,
+            "reason": "至少一次运行没有可比较的信号",
+            "current_input_as_of": current.get("input_as_of"),
+            "previous_input_as_of": previous.get("input_as_of"),
+        }
+
+    def mapping(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        ranked = sorted(rows, key=signal_sort_value, reverse=True)
+        return {
+            _symbol(row): {
+                "symbol": _symbol(row),
+                "weight": _finite(row.get("weight")),
+                "score": _finite(row.get("score")),
+                "rank": index + 1,
+            }
+            for index, row in enumerate(ranked)
+        }
+
+    current_map, previous_map = mapping(current_rows), mapping(previous_rows)
+    current_symbols, previous_symbols = set(current_map), set(previous_map)
+    retained = current_symbols & previous_symbols
+    denominator = max(len(current_symbols), len(previous_symbols), 1)
+    weight_turnover = 0.5 * sum(
+        abs(current_map.get(symbol, {}).get("weight", 0) - previous_map.get(symbol, {}).get("weight", 0))
+        for symbol in current_symbols | previous_symbols
+    )
+    changes = []
+    for symbol in current_symbols | previous_symbols:
+        now, before = current_map.get(symbol), previous_map.get(symbol)
+        current_weight = now["weight"] if now else 0.0
+        previous_weight = before["weight"] if before else 0.0
+        changes.append({
+            "symbol": symbol,
+            "status": "new" if before is None else "exit" if now is None else "retained",
+            "current_weight": current_weight,
+            "previous_weight": previous_weight,
+            "delta_weight": current_weight - previous_weight,
+            "current_rank": now["rank"] if now else None,
+            "previous_rank": before["rank"] if before else None,
+        })
+    changes.sort(key=lambda row: abs(row["delta_weight"]), reverse=True)
+    entrants = sorted(
+        (row for row in changes if row["status"] == "new"),
+        key=lambda row: row["current_weight"], reverse=True,
+    )
+    exits = sorted(
+        (row for row in changes if row["status"] == "exit"),
+        key=lambda row: row["previous_weight"], reverse=True,
+    )
+    return {
+        "available": True,
+        "basis": current_basis if current_basis == previous_basis else "mixed",
+        "current_input_as_of": current.get("input_as_of"),
+        "previous_input_as_of": previous.get("input_as_of"),
+        "current_count": len(current_symbols),
+        "previous_count": len(previous_symbols),
+        "retained_count": len(retained),
+        "overlap_pct": len(retained) / denominator * 100,
+        "turnover_pct": weight_turnover * 100 if current_basis == previous_basis == "positive_target_weights" else None,
+        "entrants_count": len(entrants),
+        "exits_count": len(exits),
+        "entrants": entrants[:limit],
+        "exits": exits[:limit],
+        "changes": changes[:limit],
+    }
+
+
 def sampled_points(points: list[dict[str, Any]], limit: int = 320) -> list[dict[str, Any]]:
     if len(points) <= limit:
         return points

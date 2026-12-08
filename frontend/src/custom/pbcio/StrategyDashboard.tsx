@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { QuantDashboardCurvePoint, QuantDashboardStrategy, ResearchRow } from '@/lib/pbcioTypes'
-import { ComparisonChart, Metrics, Notice, Records, formatNumber, statusLabel } from './ui'
+import { ComparisonChart, Metrics, Notice, Records, formatNumber, inputClass, statusLabel } from './ui'
 
 const modeLabel: Record<string, string> = {
   infer: '生成信号',
@@ -33,6 +34,52 @@ function DrawdownBars({ rows }: { rows: QuantDashboardStrategy[] }) {
       })}
     </div>
     {!available.length && <p className="text-sm text-secondary">暂无两日以上连续曲线，等待日更后形成可计算回撤。</p>}
+  </section>
+}
+
+function SignalChangePanel({ rows }: { rows: QuantDashboardStrategy[] }) {
+  const available = rows.filter(row => row.signal_change?.available === true)
+  const [chosen, setChosen] = useState('')
+  const selected = available.find(row => row.id === chosen) || available[0]
+  const change = selected?.signal_change as ResearchRow | undefined
+  const changes = Array.isArray(change?.changes) ? change.changes as ResearchRow[] : []
+  const entrants = Array.isArray(change?.entrants) ? change.entrants as ResearchRow[] : []
+  const exits = Array.isArray(change?.exits) ? change.exits as ResearchRow[] : []
+  const maximum = Math.max(0.0001, ...changes.map(row => Math.abs(Number(row.delta_weight || 0))))
+  const basis = change?.basis === 'positive_target_weights' ? '按实际目标权重' : change?.basis === 'top_scores' ? '按评分前20名' : '按原始信号记录'
+  const hasWeights = change?.basis === 'positive_target_weights'
+  const weight = (value: unknown) => typeof value === 'number' ? (value * 100).toFixed(2) + '%' : '—'
+  return <section aria-label="策略信号迭代变化" className="space-y-3 rounded-lg border border-border p-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h3 className="font-medium">信号变化与迭代</h3><p className="mt-1 text-xs text-secondary">比较相邻两个不同输入日的成功信号，观察换手与持仓迁移。</p></div>
+      {available.length > 1 && <label className="text-xs text-secondary">策略 <select aria-label="信号变化策略" className={inputClass} value={selected?.id || ''} onChange={event => setChosen(event.target.value)}>{available.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
+    </div>
+    {!selected || !change ? <p className="py-6 text-sm text-secondary">至少需要两次不同输入日的成功非 HALT 信号才能计算变化。</p> : <>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-secondary"><span className="rounded bg-elevated px-2 py-1">{selected.name}</span><span>{String(change.previous_input_as_of || '—')} → {String(change.current_input_as_of || '—')}</span><span>{basis}</span></div>
+      <Metrics items={[
+        { label: '信号留存', value: `${formatNumber(change.overlap_pct, 1)}%`, note: `${Number(change.retained_count || 0)} 个共同标的` },
+        { label: '单边换手', value: hasWeights ? `${formatNumber(change.turnover_pct, 1)}%` : '不适用', note: hasWeights ? '按两次权重差的一半计算' : '评分信号没有目标权重' },
+        { label: '新进', value: `${Number(change.entrants_count ?? entrants.length)} 个`, note: '本次新增目标' },
+        { label: '退出', value: `${Number(change.exits_count ?? exits.length)} 个`, note: '上次存在、本次移除' },
+      ]} />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]">
+        {hasWeights ? <div className="space-y-2">
+          <h4 className="text-sm font-medium">权重变化最大的标的</h4>
+          {changes.map(row => {
+            const delta = Number(row.delta_weight || 0)
+            return <div key={String(row.symbol)} className="grid grid-cols-[6rem_1fr_8rem] items-center gap-2 text-xs">
+              <span className="font-medium">{String(row.symbol)}</span>
+              <div className="flex h-2.5 overflow-hidden rounded-full bg-elevated"><div className={`h-full ${delta >= 0 ? 'bg-accent/75' : 'bg-success/70'}`} style={{ width: Math.max(2, Math.abs(delta) / maximum * 100) + '%' }} /></div>
+              <span className={delta >= 0 ? 'text-accent' : 'text-success'}>{weight(row.previous_weight)} → {weight(row.current_weight)}</span>
+            </div>
+          })}
+        </div> : <div className="rounded-md border border-border bg-overlay/40 p-3 text-xs text-secondary">本次信号没有目标权重，不计算权重变化或单边换手；下方保留新进与退出标的。</div>}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
+          <div><h4 className="mb-2 text-sm font-medium">新进目标</h4><div className="flex flex-wrap gap-1.5">{entrants.map(row => <span key={String(row.symbol)} className="rounded bg-accent/10 px-2 py-1 text-xs text-accent">{String(row.symbol)}{hasWeights ? ' · ' + weight(row.current_weight) : ''}</span>)}{!entrants.length && <span className="text-xs text-secondary">无</span>}</div></div>
+          <div><h4 className="mb-2 text-sm font-medium">退出目标</h4><div className="flex flex-wrap gap-1.5">{exits.map(row => <span key={String(row.symbol)} className="rounded bg-success/10 px-2 py-1 text-xs text-success">{String(row.symbol)}{hasWeights ? ' · ' + weight(row.previous_weight) : ''}</span>)}{!exits.length && <span className="text-xs text-secondary">无</span>}</div></div>
+        </div>
+      </div>
+    </>}
   </section>
 }
 
@@ -95,6 +142,7 @@ export function StrategyDashboard({ onSelect }: { onSelect?: (strategyId: string
         </section>
         <DrawdownBars rows={strategies} />
       </div>
+      <SignalChangePanel rows={strategies} />
       <Records
         rows={dashboardRows(strategies)}
         columns={[

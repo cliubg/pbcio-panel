@@ -632,6 +632,16 @@ it('renders the cross-strategy status, curve comparison and drawdown risks in on
         schedule: { enabled: true, hour: 23, minute: 5 }, next_daily_at: '2026-12-09T23:05:00+08:00',
         top_signals: [{ symbol: '600000.SH', weight: 0.025 }],
         curve: { available: true, return_pct: 8.2, max_drawdown_pct: -6.4 },
+        signal_change: {
+          available: true, basis: 'positive_target_weights', current_input_as_of: '2026-12-08',
+          previous_input_as_of: '2026-12-04', overlap_pct: 75, turnover_pct: 25,
+          retained_count: 3, entrants: [{ symbol: '300750.SZ', current_weight: 0.1 }],
+          exits: [{ symbol: '000001.SZ', previous_weight: 0.08 }],
+          changes: [
+            { symbol: '600000.SH', previous_weight: 0.02, current_weight: 0.03, delta_weight: 0.01 },
+            { symbol: '000001.SZ', previous_weight: 0.08, current_weight: 0, delta_weight: -0.08 },
+          ],
+        },
       },
       {
         id: 'V6', name: 'V6', status: 'WATCH', input_as_of: '2026-12-08', signal_count: 1800,
@@ -658,6 +668,10 @@ it('renders the cross-strategy status, curve comparison and drawdown risks in on
   expect(host.textContent).toContain('-11.30%')
   expect(host.textContent).toContain('600000.SH')
   expect(host.textContent).toContain('2026-12-08 21:00:00')
+  expect(host.textContent).toContain('信号变化与迭代')
+  expect(host.textContent).toContain('75.0%')
+  expect(host.textContent).toContain('300750.SZ')
+  expect(host.textContent).toContain('000001.SZ')
   const first = host.querySelector('[aria-label="策略跟踪总览"] tbody button') as HTMLButtonElement
   await act(async () => first.click())
   expect(selected).toEqual(['V3'])

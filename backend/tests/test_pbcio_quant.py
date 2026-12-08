@@ -15,7 +15,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.auth import require_management
-from app.custom.pbcio_quant.dashboard import aligned_comparison, curve_metrics, nav_points
+from app.custom.pbcio_quant.dashboard import (
+    aligned_comparison,
+    curve_metrics,
+    nav_points,
+    signal_change,
+)
 from app.custom.pbcio_quant.routes import build_router
 from app.custom.pbcio_quant.service import QuantService, atomic_json, clean_result
 
@@ -541,6 +546,7 @@ def test_dashboard_returns_source_metrics_and_never_merges_account_curves(tmp_pa
     assert dashboard["formal_enabled"] is True
     assert row["latest_run"]["id"] == task["id"]
     assert row["signal_count"] == 1
+    assert row["signal_change"]["available"] is False
     assert row["top_signals"][0]["symbol"] == "600000.SH"
     assert row["curve"]["return_pct"] == pytest.approx(-1.0)
     assert row["curve"]["max_drawdown_pct"] == pytest.approx(-(1 - 99 / 102) * 100)
@@ -567,6 +573,54 @@ def test_strategy_curve_comparison_uses_one_common_rebased_start():
     assert comparison["series"][0]["points"][0]["value"] == pytest.approx(100)
     assert comparison["series"][1]["points"][0]["value"] == pytest.approx(100)
     assert comparison["series"][0]["points"][-1]["value"] == pytest.approx(110)
+
+
+def test_signal_change_reports_turnover_entrants_exits_and_retention():
+    previous = {
+        "input_as_of": "2026-12-04",
+        "signals": [
+            {"symbol": "600000.SH", "weight": 0.5},
+            {"symbol": "000001.SZ", "weight": 0.5},
+        ],
+    }
+    current = {
+        "input_as_of": "2026-12-08",
+        "signals": [
+            {"symbol": "600000.SH", "weight": 0.4},
+            {"symbol": "300750.SZ", "weight": 0.3},
+            {"symbol": "688001.SH", "weight": 0.3},
+        ],
+    }
+    change = signal_change(current, previous)
+    assert change["available"] is True
+    assert change["basis"] == "positive_target_weights"
+    assert change["current_input_as_of"] == "2026-12-08"
+    assert change["previous_input_as_of"] == "2026-12-04"
+    assert change["retained_count"] == 1
+    assert change["overlap_pct"] == pytest.approx(100 / 3)
+    assert change["turnover_pct"] == pytest.approx(60)
+    assert change["entrants_count"] == 2
+    assert change["exits_count"] == 1
+    assert {row["symbol"] for row in change["entrants"]} == {"300750.SZ", "688001.SH"}
+    assert [row["symbol"] for row in change["exits"]] == ["000001.SZ"]
+
+
+def test_signal_change_uses_top_scores_when_target_weights_are_absent():
+    current = {"input_as_of": "2026-12-08", "signals": [
+        {"code": "600000.SH", "score": 0.2},
+        {"code": "000001.SZ", "score": 0.1},
+    ]}
+    previous = {"input_as_of": "2026-12-04", "signals": [
+        {"code": "600000.SH", "score": 0.3},
+        {"code": "300750.SZ", "score": 0.2},
+    ]}
+    change = signal_change(current, previous)
+    assert change["available"] is True
+    assert change["basis"] == "top_scores"
+    assert change["retained_count"] == 1
+    assert change["turnover_pct"] is None
+    assert change["entrants_count"] == 1
+    assert change["exits_count"] == 1
 
 
 def test_nav_curve_metrics_reject_empty_sections_and_keep_explicit_drawdown():

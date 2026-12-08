@@ -33,6 +33,7 @@ from .dashboard import (
     curve_metrics,
     nav_points,
     sampled_points,
+    signal_change,
     signal_sort_value,
 )
 
@@ -326,12 +327,26 @@ class QuantService:
                 ).fetchone()
                 result_row = db.execute(
                     "SELECT * FROM runs WHERE strategy_id=? AND status='succeeded' "
-                    "AND mode IN ('infer','replay') ORDER BY (mode='infer') DESC,finished_at DESC,rowid DESC LIMIT 1",
+                    "AND mode IN ('infer','replay') "
+                    "AND COALESCE(json_extract(result,'$.health'),'HEALTHY')!='HALT' "
+                    "ORDER BY (mode='infer') DESC,finished_at DESC,rowid DESC LIMIT 1",
                     (strategy_id,),
                 ).fetchone()
             latest = self._run_record(latest_row) if latest_row else None
             published = self._run_record(result_row) if result_row else None
             result = (published or {}).get("result") or {}
+            previous_signal = None
+            if published:
+                current_input = result.get("input_as_of")
+                with self._db() as db:
+                    previous_signal_row = db.execute(
+                        "SELECT * FROM runs WHERE strategy_id=? AND mode='infer' AND status='succeeded' "
+                        "AND COALESCE(json_extract(result,'$.health'),'HEALTHY')!='HALT' "
+                        "AND COALESCE(json_extract(result,'$.input_as_of'),'')!=COALESCE(?, '') "
+                        "AND id!=? ORDER BY finished_at DESC,rowid DESC LIMIT 1",
+                        (strategy_id, current_input, published["id"]),
+                    ).fetchone()
+                previous_signal = self._run_record(previous_signal_row) if previous_signal_row else None
             signals = result.get("signals", []) if isinstance(result.get("signals"), list) else []
             eligible = [row for row in signals if isinstance(row, dict)]
             eligible.sort(key=signal_sort_value, reverse=True)
@@ -374,6 +389,9 @@ class QuantService:
                 **summary,
                 "latest_run": latest_view,
                 "signal_count": len(signals),
+                "signal_change": signal_change(
+                    result, (previous_signal or {}).get("result"),
+                ),
                 "top_signals": [
                     {
                         "symbol": str(row.get("symbol") or row.get("code") or row.get("ts_code") or ""),
