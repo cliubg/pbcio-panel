@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import type { IndexAnalysis, IndexInputStatus } from '@/lib/pbcioTypes'
+import type { IndexAnalysis, IndexInputStatus, ResearchSource } from '@/lib/pbcioTypes'
 
 type DatasetKey = 'daily' | 'valuation' | 'bond'
 
@@ -27,7 +27,19 @@ function rowCountLabel(value: number | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toLocaleString('zh-CN')} 行` : ''
 }
 
-export function IndexDataSourceStatus({ data, symbol }: { data: IndexAnalysis; symbol: string }) {
+function healthLabel(status: unknown): string {
+  return ({ succeeded: '同步正常', partial: '同步部分完成', failed: '最近同步失败', running: '同步进行中', queued: '等待同步' } as Record<string, string>)[String(status || '')] || String(status || '')
+}
+
+function inputHealth(sources: ResearchSource[] | undefined, source: string, dataset: string) {
+  return sources?.find(item => item.name === source)?.health?.[dataset]
+}
+
+export function IndexDataSourceStatus({ data, symbol, sources: availableSources }: {
+  data: IndexAnalysis
+  symbol: string
+  sources?: ResearchSource[]
+}) {
   return (
     <section className="space-y-2 rounded-lg border border-border p-3" aria-label="指数分析来源状态">
       <div>
@@ -45,6 +57,8 @@ export function IndexDataSourceStatus({ data, symbol }: { data: IndexAnalysis; s
           const count = rowCountLabel(input?.row_count)
           const nativeRepository = sources.includes('tsp')
           const source = nativeRepository ? '' : input?.source || sources[0] || ''
+          const health = inputHealth(availableSources, source, item.dataset)
+          const healthStatus = String(health?.status || '')
           const status = available ? '已发布' : registered ? '来源已登记' : '缺口'
           const statusClass = available
             ? 'bg-success/10 text-success'
@@ -80,6 +94,14 @@ export function IndexDataSourceStatus({ data, symbol }: { data: IndexAnalysis; s
               )}
               {!available && input?.reason && (
                 <div className="mt-0.5 text-[9px] leading-4 text-muted">{input.reason}</div>
+              )}
+              {health && (
+                <div className={`mt-1 border-t border-border/60 pt-1 text-[9px] leading-4 ${['failed', 'partial'].includes(healthStatus) ? 'text-warning' : 'text-muted'}`}>
+                  <span>{healthLabel(healthStatus)}</span>
+                  {typeof health.checked_at === 'string' && <span className="ml-1">· {health.checked_at.slice(0, 16).replace('T', ' ')}</span>}
+                  {typeof health.job_id === 'string' && health.job_id && <Link to={'/research/tasks?job=' + encodeURIComponent(health.job_id)} className="ml-1 text-accent underline">查看任务 ↗</Link>}
+                  {typeof health.error === 'string' && health.error && <span className="block truncate" title={health.error}>{health.error}</span>}
+                </div>
               )}
               <Link to={link} className="mt-1 inline-flex text-[10px] text-accent underline">
                 {nativeRepository ? '查看行情来源与同步 ↗' : '打开来源卡片 ↗'}

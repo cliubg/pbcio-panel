@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { IndexAnalysis } from '@/lib/pbcioTypes'
+import { QK } from '@/lib/queryKeys'
 import { ErpCard } from './index-analysis/ErpCard'
 import { DrawdownAnalysisCard } from './index-analysis/DrawdownAnalysisCard'
 import { FearGreedCard } from './index-analysis/FearGreedCard'
@@ -86,6 +87,12 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
     staleTime: 0,
     refetchOnMount: 'always',
   })
+  const sources = useQuery({
+    queryKey: QK.pbcioSources,
+    queryFn: api.pbcioSources,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  })
   const matrix = useQuery({
     queryKey: ['pbcio', 'index-risk-matrix'],
     queryFn: api.pbcioIndexRiskMatrix,
@@ -117,7 +124,7 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
         <div className="space-y-3">
           <IndexAnalysisOverview data={data} />
           <AnalysisSummary data={data} bondMarket={bondMarket} />
-          <IndexDataSourceStatus data={data} symbol={symbol} />
+          <IndexDataSourceStatus data={data} symbol={symbol} sources={sources.data?.sources} />
           <div className="grid gap-3 xl:grid-cols-2">
             <FearGreedCard result={data.fear_greed} />
             <ErpCard result={data.erp} bondMarket={bondMarket} symbol={symbol} marketAsOf={data.metrics?.as_of} />

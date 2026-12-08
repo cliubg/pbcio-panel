@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import type { IndexAnalysis } from '@/lib/pbcioTypes'
+import type { IndexAnalysis, ResearchSource } from '@/lib/pbcioTypes'
 import { IndexDataSourceStatus } from './IndexDataSourceStatus'
 
 let root: Root
@@ -73,4 +73,22 @@ it('distinguishes a registered source from a missing source when no rows exist',
   expect(host.textContent).toContain('csi')
   expect(host.textContent).toContain('尚无已发布记录')
   expect(host.textContent).toContain('缺口')
+})
+
+it('surfaces a recent failed sync beside still-published rows', async () => {
+  const source: ResearchSource = {
+    name: 'yahoo', display_name: 'Yahoo', datasets: ['daily'], config_fields: [], config: {}, enabled: true, configured: true,
+    health: { daily: { status: 'failed', error: 'HTTP 404', job_id: 'job-404', checked_at: '2026-12-08T15:56:38Z' } },
+  }
+  const view = data({
+    daily: { dataset: 'daily', available: true, source: 'yahoo', source_registered: true, row_count: 10, latest_date: '2026-12-08' },
+    valuation: { dataset: 'index_valuation', available: false, source_registered: false, row_count: 0 },
+    bond: { dataset: 'yield_curve', available: false, source_registered: false, row_count: 0 },
+  })
+  view.sources.daily = ['yahoo']
+  await act(async () => root.render(<MemoryRouter><IndexDataSourceStatus symbol="SPX.US" data={view} sources={[source]} /></MemoryRouter>))
+
+  expect(host.textContent).toContain('最近同步失败')
+  expect(host.textContent).toContain('HTTP 404')
+  expect(host.querySelector('a[href="/research/tasks?job=job-404"]')).not.toBeNull()
 })

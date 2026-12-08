@@ -198,6 +198,7 @@ beforeEach(() => {
       },
     },
   })
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
   vi.spyOn(api, 'pbcioIndexRelative').mockResolvedValue({
     available: true,
     symbol: '000300.SH', benchmark: '000905.SH',
