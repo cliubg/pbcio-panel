@@ -213,6 +213,29 @@ export interface ErpResult {
   series?: ErpSeriesPoint[]
 }
 
+export interface IndexValuationHistory {
+  available: boolean
+  reason?: string
+  observations?: number
+  latest_date?: string
+  latest_pe?: number
+  samples?: number
+  start_date?: string
+  mean?: number
+  median?: number
+  std?: number
+  zscore?: number | null
+  percentile?: number
+  band_low?: number
+  band_high?: number
+  minimum?: number
+  maximum?: number
+  source?: string
+  valuation_field?: string
+  series?: { date: string; pe: number }[]
+  note?: string
+}
+
 export interface ErpMatrixCell {
   available: boolean
   reason?: string
@@ -584,6 +607,7 @@ export interface IndexAnalysis {
   bond_market: 'CN' | 'US'
   fear_greed: FearGreedResult
   erp: ErpResult
+  valuation_history?: IndexValuationHistory
   metrics: IndexTrendMetrics
   drawdown?: IndexDrawdownAnalysis
   holding_periods?: IndexHoldingPeriodAnalysis

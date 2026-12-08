@@ -35,6 +35,30 @@ beforeEach(() => {
       samples: 60, bond_source: '国债曲线', mean: 2.1, std: 0.6, percentile: 80, band_low: 1.5, band_high: 2.7,
       series: [{ date: '2026-11-01', erp: 2.2, pe: 13.2, bond_yield: 1.8 }, { date: '2026-12-01', erp: 2.4, pe: 13.1, bond_yield: 1.8 }],
     },
+    valuation_history: {
+      available: true,
+      latest_date: '2026-12-08',
+      latest_pe: 13.11,
+      samples: 1438,
+      start_date: '2021-01-01',
+      mean: 14.2,
+      median: 13.8,
+      std: 1.6,
+      zscore: -0.68,
+      percentile: 25,
+      band_low: 12.6,
+      band_high: 15.8,
+      minimum: 9.5,
+      maximum: 18.9,
+      source: 'csi',
+      valuation_field: 'csindex.index-perf.peg',
+      series: [
+        { date: '2021-01-01', pe: 16.2 },
+        { date: '2024-09-13', pe: 10.4 },
+        { date: '2026-12-08', pe: 13.11 },
+      ],
+      note: '市盈率口径以来源披露为准。',
+    },
     metrics: {
       available: true, as_of: '2026-12-08', observations: 300, close: 4013.84,
       momentum_20d: 1.5, momentum_60d: -2.1, volatility_20d: 18.9, rsi_14: 47.7,
@@ -233,6 +257,11 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('贪婪')
   expect(host.textContent).toContain('股债收益差')
   expect(host.textContent).toContain('2.40')
+  expect(host.textContent).toContain('指数估值分位')
+  expect(host.textContent).toContain('最新 PE')
+  expect(host.textContent).toContain('历史分位')
+  expect(host.querySelector('[aria-label="指数估值分位"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label*="指数估值历史曲线"]')).not.toBeNull()
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('20 日动量')
   expect(host.textContent).toContain('回撤与修复')

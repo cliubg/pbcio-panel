@@ -340,6 +340,57 @@ def equity_risk_premium(
     return result
 
 
+def valuation_history(
+    valuation_rows: list[dict[str, Any]],
+    history_limit: int = 756,
+) -> dict[str, Any]:
+    """Describe the source-reported PE level and its historical position."""
+    points: dict[str, tuple[float, str, str]] = {}
+    for row in valuation_rows:
+        pe = row.get("pe")
+        day = str(row.get("date") or "")
+        if isinstance(pe, (int, float)) and pe > 0 and day:
+            points[day] = (
+                float(pe),
+                str(row.get("source") or ""),
+                str(row.get("valuation_field") or ""),
+            )
+    ordered = sorted(points.items())
+    if len(ordered) < 12:
+        return {
+            "available": False,
+            "reason": "至少需要 12 个已发布市盈率观察日才能计算估值分位",
+            "observations": len(ordered),
+        }
+    values = [value[0] for _, value in ordered]
+    latest_date, (latest_pe, source, valuation_field) = ordered[-1]
+    average = mean(values)
+    deviation = pstdev(values)
+    return {
+        "available": True,
+        "latest_date": latest_date,
+        "latest_pe": round(latest_pe, 2),
+        "samples": len(values),
+        "start_date": ordered[0][0],
+        "mean": round(average, 2),
+        "median": round(median(values), 2),
+        "std": round(deviation, 2),
+        "zscore": round((latest_pe - average) / deviation, 2) if deviation else None,
+        "percentile": round(_percent_rank(values, latest_pe), 1),
+        "band_low": round(average - deviation, 2),
+        "band_high": round(average + deviation, 2),
+        "minimum": round(min(values), 2),
+        "maximum": round(max(values), 2),
+        "source": source,
+        "valuation_field": valuation_field,
+        "series": [
+            {"date": day, "pe": round(value[0], 2)}
+            for day, value in ordered[-max(1, min(history_limit, len(ordered))):]
+        ],
+        "note": "市盈率口径以来源披露为准；分位和均值区间描述历史位置，不构成估值买卖信号。",
+    }
+
+
 def _erp_matrix_cell(
     valuation_rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -1246,6 +1297,7 @@ def analyze(
         "symbol": symbol, "bond_market": bond_market,
         "fear_greed": fear_greed(daily, bond),
         "erp": equity_risk_premium(valuation, bond),
+        "valuation_history": valuation_history(valuation),
         "metrics": trend_metrics(daily), "drawdown": drawdown_analysis(daily),
         "holding_periods": holding_period_analysis(daily),
         "monthly_returns": monthly_returns(daily), "sources": sources,

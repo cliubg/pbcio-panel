@@ -14,6 +14,7 @@ from app.custom.pbcio.index_analysis import (
     monthly_returns,
     relative_index_analysis,
     trend_metrics,
+    valuation_history,
 )
 
 START = date(2025, 1, 1)
@@ -55,6 +56,33 @@ def test_erp_is_earnings_yield_minus_bond_yield():
     assert result["available"] is True
     assert result["latest"] == 2.5
     assert result["latest_pe"] == 20.0
+
+
+def test_valuation_history_reports_pe_percentile_and_band():
+    rows = valuation_rows(count=24, pe=10.0)
+    rows[-1]["pe"] = 25.0
+
+    result = valuation_history(rows)
+
+    assert result["available"] is True
+    assert result["latest_pe"] == 25.0
+    assert result["samples"] == 24
+    assert result["start_date"] == rows[0]["date"]
+    assert result["latest_date"] == rows[-1]["date"]
+    assert result["percentile"] == 100.0
+    assert result["minimum"] == 10.0
+    assert result["maximum"] == 25.0
+    assert result["median"] < result["mean"] < result["maximum"]
+    assert result["band_low"] < result["mean"] < result["band_high"]
+    assert result["series"][-1] == {"date": rows[-1]["date"], "pe": 25.0}
+
+
+def test_valuation_history_keeps_insufficient_samples_explicit():
+    result = valuation_history(valuation_rows(count=5, pe=15.0))
+
+    assert result["available"] is False
+    assert result["observations"] == 5
+    assert "至少需要 12 个" in result["reason"]
 
 
 def test_trend_metrics_report_momentum_and_drawdown():
@@ -238,7 +266,7 @@ def test_holding_period_analysis_keeps_short_horizons_when_long_horizons_are_ins
 
 
 def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
-    result = analyze(daily_rows(500), [], bond_rows(), "SAMPLE.CN")
+    result = analyze(daily_rows(500), valuation_rows(count=24, pe=15.0), bond_rows(), "SAMPLE.CN")
 
     assert result["monthly_returns"]["available"] is True
     assert result["monthly_returns"]["as_of"] == result["metrics"]["as_of"]
@@ -246,6 +274,8 @@ def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
     assert result["drawdown"]["as_of"] == result["metrics"]["as_of"]
     assert result["holding_periods"]["available"] is True
     assert result["holding_periods"]["as_of"] == result["metrics"]["as_of"]
+    assert result["valuation_history"]["available"] is True
+    assert result["valuation_history"]["latest_date"] == valuation_rows(count=24)[-1]["date"]
     assert result["sources"]["daily"] == []
 
 

@@ -11,6 +11,7 @@ import { MonthlyReturnHeatmap } from './index-analysis/MonthlyReturnHeatmap'
 import { RelativeStrengthCard } from './index-analysis/RelativeStrengthCard'
 import { RiskMatrix } from './index-analysis/RiskMatrix'
 import { TrendRiskCard } from './index-analysis/TrendRiskCard'
+import { ValuationHistoryCard } from './index-analysis/ValuationHistoryCard'
 import { Notice, Tabs } from './ui'
 
 function fmt(value: number | undefined, digits = 2): string {
@@ -139,6 +140,7 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
             <FearGreedCard result={data.fear_greed} />
             <ErpCard result={data.erp} bondMarket={bondMarket} symbol={symbol} marketAsOf={data.metrics?.as_of} />
           </div>
+          <ValuationHistoryCard result={data.valuation_history} symbol={symbol} />
 
           <section className="space-y-2" aria-label="趋势与风险指标">
             <div className="flex items-center justify-between gap-2">
