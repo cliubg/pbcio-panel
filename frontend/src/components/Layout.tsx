@@ -831,7 +831,7 @@ export function Layout() {
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
           <Link to="/" className="tsp-mobile-brand" aria-label="PBCIO 总览">
-            <Logo size={20} />
+            <Logo size={20} variant="solid" />
             <span>PBCIO</span>
           </Link>
         </header>
@@ -850,7 +850,7 @@ export function Layout() {
       >
         <div className="tsp-sidebar-header">
           <div className="tsp-sidebar-brand">
-            <Logo size={24} />
+            <Logo size={24} variant="color" />
           </div>
           {!railMode && <span className="tsp-sidebar-name">PBCIO</span>}
           {isDesktop ? (
