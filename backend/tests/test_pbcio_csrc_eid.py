@@ -14,6 +14,135 @@ from app.data_providers.pbcio.fund_nav_registrations import (
 DAY = "2026-12-04"
 
 
+def test_csrc_market_history_reuses_only_verified_dates_and_keeps_weekends(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "fixture", [
+        {"symbol": "510300.SH", "market": "CN", "asset_type": "fund"},
+    ])
+    one_day, calls = provider(monkeypatch, [], {})
+    missing, no_value, partial = "2026-12-05", "2026-12-06", "2026-12-07"
+    raw = {
+        DAY: [disclosure(1, "510300", day=DAY)],
+        missing: [],
+        no_value: [disclosure(2, "510300", nav="", day=no_value)],
+        partial: [disclosure(3, "510300", day=partial), disclosure(4, "000002", day=partial)],
+    }
+
+    def provider_for_scope(name, config):
+        assert name == "csrc_eid"
+        one_day.config.update(config)
+        return one_day
+
+    def market_page(_url, params, **_kwargs):
+        scope = {item["name"]: item["value"] for item in json.loads(params["aoData"])}
+        calls.append(scope)
+        rows = raw[scope["startDate"]]
+        return {"sEcho": scope["sEcho"], "iTotalRecords": len(rows), "iTotalDisplayRecords": len(rows), "aaData": rows}
+
+    one_day.get_json = market_page
+    monkeypatch.setattr(pbcio, "create_provider", provider_for_scope)
+    service.configure_source("csrc_eid", {}, True)
+    for day in raw:
+        job = service.submit("csrc_eid", "fund_nav", {"date": day})["job"]
+        result = service.jobs.run_one(job["id"])["result"]
+        if day == missing:
+            assert result["reason"] == "该估值日接口未返回原始披露"
+        if day == no_value:
+            assert result["reason"] == "该估值日有原始披露，暂未取得可归档的单位净值"
+    assert "__all__" + DAY in service.store.manifest()["datasets"]["fund_nav"]["csrc_eid"]
+    assert len(calls) == 4
+
+    reopened = ResearchService(tmp_path)
+    plan = reopened.submit("csrc_eid", "fund_nav", {
+        "start_date": DAY, "end_date": partial, "only_pending_valuation_dates": True,
+    })["job"]
+    result = reopened.jobs.run_one(plan["id"])["result"]
+    assert result["metadata"]["valuation_dates_published"] == [DAY]
+    assert result["metadata"]["valuation_dates_no_disclosures"] == [missing]
+    assert result["metadata"]["valuation_dates_queued"] == [no_value, partial]
+    assert len(result["child_job_ids"]) == 2
+    assert len(calls) == 4
+
+    reopened.store.publish("fund_nav", "csrc_eid", [{
+        "symbol": "510300.SH", "date": missing, "unit_nav": 1.25, "date_role": "fund_nav_date",
+    }])
+    retry = reopened.submit("csrc_eid", "fund_nav", {"date": missing, "only_pending_valuation_dates": True})["job"]
+    disputed = reopened.jobs.run_one(retry["id"])["result"]["metadata"]
+    assert disputed["valuation_dates_no_disclosures"] == []
+    assert disputed["valuation_dates_queued"] == [missing]
+
+
+def test_csrc_directory_prerequisite_refreshes_once_and_archive_uses_new_codes(tmp_path, monkeypatch):
+    from app.custom.pbcio import service as research
+    from app.data_providers.pbcio.base import FetchResult
+
+    service = ResearchService(tmp_path)
+    service.configure_source("fuyao", {}, True)
+    service.configure_source("csrc_eid", {"refresh_fund_catalog": True}, True)
+    csrc, _ = provider(monkeypatch, [], {})
+    requests = []
+    target = "029913.OF"
+
+    class Fuyao:
+        def fetch(self, dataset, params):
+            requests.append(("fuyao", params.get("asset_type")))
+            assert dataset == "catalog"
+            return FetchResult([{"symbol": target, "market": "CN", "asset_type": "fund"}], "fuyao",
+                               {"scope": {"asset_type": "fund"}, "identity_basis": "fuyao_full_share_directory",
+                                "replace_source": True})
+
+    def make_provider(name, config):
+        if name == "fuyao":
+            return Fuyao()
+        csrc.config.update(config)
+        return csrc
+
+    def publication(_url, params, **_kwargs):
+        scope = {item["name"]: item["value"] for item in json.loads(params["aoData"])}
+        requests.append(("csrc_eid", scope["startDate"]))
+        assert csrc.config["fund_share_symbols"]["029913"] == {target}
+        row = disclosure(5, "029913", day=scope["startDate"])
+        return {"sEcho": scope["sEcho"], "iTotalRecords": 1, "iTotalDisplayRecords": 1, "aaData": [row]}
+
+    csrc.get_json = publication
+    monkeypatch.setattr(research, "resolve_credentials", lambda _spec, saved, _directory: dict(saved.get("config") or {}))
+    monkeypatch.setattr(pbcio, "create_provider", make_provider)
+    batch = []
+    for day in [DAY, "2026-12-07"]:
+        job = service.submit("csrc_eid", "fund_nav", {"date": day})["job"]
+        batch.append(service.jobs.run_one(job["id"]))
+    assert requests == [("fuyao", "fund"), ("csrc_eid", DAY), ("csrc_eid", "2026-12-07")]
+    assert [item["result"]["metadata"]["fund_directory_refresh"]["status"] for item in batch] == ["refreshed", "reused"]
+    assert [item["status"] for item in batch] == ["succeeded", "succeeded"]
+
+
+def test_csrc_does_not_dispatch_market_history_when_opted_in_directory_is_unavailable(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.configure_source("csrc_eid", {"refresh_fund_catalog": True}, True)
+    monkeypatch.setattr(pbcio, "create_provider", lambda *_args, **_kwargs: pytest.fail("未确认前置目录时不应请求接口"))
+    parent = service.submit("csrc_eid", "fund_nav", {"start_date": DAY, "end_date": "2026-12-07"})["job"]
+    failed = service.jobs.run_one(parent["id"])
+    assert failed["status"] == "failed" and failed["error_category"] == "configuration"
+    assert "扶摇" in failed["error"]
+    assert [row["id"] for row in service.jobs.list()] == [parent["id"]]
+    assert service.store.rows("fund_nav", source="csrc_eid") == []
+
+
+def test_csrc_market_history_can_plan_366_calendar_days_without_network(tmp_path, monkeypatch):
+    service = ResearchService(tmp_path)
+    service.configure_source("csrc_eid", {}, True)
+    monkeypatch.setattr(pbcio, "create_provider", lambda *_args, **_kwargs: pytest.fail("分派估值日不应请求接口"))
+    parent = service.submit("csrc_eid", "fund_nav", {
+        "start_date": "2025-12-07", "end_date": "2026-12-07", "only_pending_valuation_dates": True,
+    }, priority=2)["job"]
+    result = service.jobs.run_one(parent["id"])["result"]
+    assert len(result["child_job_ids"]) == 366
+    assert result["metadata"]["valuation_dates_queued"][0] == "2025-12-07"
+    assert result["metadata"]["valuation_dates_queued"][-1] == "2026-12-07"
+    reopened = ResearchService(tmp_path)
+    assert reopened.jobs.get(parent["id"])["child_progress"]["active"] == 366
+
+
 def disclosure(record, code, *, fund=17, nav="1.2", accumulated="2.3", day=DAY, bulletin=None, form=None):
     return {
         "idStr": record, "code": code, "valuationDate": day, "fund": {"idStr": fund, "raiseCurrency": ""},

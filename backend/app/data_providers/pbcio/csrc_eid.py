@@ -208,7 +208,9 @@ class CsrcEidProvider(ResearchProvider):
             result.metadata["market_batch"] = not code
             return result
         raw = self._pages(code, first, last)
-        return self._normalize(raw, shares, first, last, links=links, requested_symbol=symbol)
+        result = self._normalize(raw, shares, first, last, links=links, requested_symbol=symbol)
+        result.metadata["market_batch"] = not code
+        return result
 
     def _normalize_money_yield(self, raw: list[dict], shares: dict, first: date, last: date) -> FetchResult:
         metadata = {

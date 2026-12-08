@@ -10,9 +10,9 @@ import { SourceRouting } from './SourceManagement'
 import { FundNavReceipt } from './FundNavReceipt'
 import { KlineBatchReceipt } from './KlineBatchReceipt'
 
-const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '暂无新数据', cancelled: '已取消' }
+const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '已跳过', cancelled: '已取消' }
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
-const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'python_executable', 'credential_file', 'http_api', 'refresh_token', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill'])
+const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'python_executable', 'credential_file', 'http_api', 'refresh_token', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill', 'refresh_fund_catalog'])
 const IFIND_MCP_FIELDS = new Set(['mcp_config_path', 'mcp_url', 'server', 'server_mapping', 'authorization', 'authorization_env', 'authorization_keychain_service', 'authorization_keychain_account'])
 const IFIND_HTTP_FIELDS = new Set(['refresh_token', 'refresh_token_env'])
 const frequency = (minutes: number) => minutes % 1440 === 0 ? (minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`) : minutes % 60 === 0 ? (minutes === 60 ? '每小时' : `每 ${minutes / 60} 小时`) : `每 ${minutes} 分钟`
@@ -117,13 +117,18 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
   const checkedDataset = typeof connection?.dataset === 'string' ? connection.dataset : ''
   const checkedLabel = checkedDataset === 'capabilities' ? '接口权限' : source.dataset_labels?.[checkedDataset]
   const sampleRows = typeof connection?.rows_received === 'number' ? connection.rows_received : null
-  const renderField = (field: ManagedDataSourceItem['config_fields'][number]) => <label key={field.name} className="flex min-w-0 flex-col gap-1 text-sm">{field.label || field.name}
-    <input aria-label={field.label || field.name} type={field.secret ? 'password' : typeof field.default === 'boolean' ? 'checkbox' : typeof field.default === 'number' ? 'number' : 'text'} autoComplete="off" className={inputClass}
-      checked={typeof field.default === 'boolean' ? config[field.name] === true || config[field.name] === 'true' : undefined}
-      value={typeof config[field.name] === 'object' ? JSON.stringify(config[field.name]) : String(config[field.name] ?? '')}
-      onChange={event => setConfig(previous => ({ ...previous, [field.name]: typeof field.default === 'boolean' ? event.target.checked : event.target.value }))} />
-    {field.secret && source.credential_storage?.[field.name] && <span className="text-xs text-secondary">{STORAGE[source.credential_storage[field.name]]}</span>}
-  </label>
+  const renderField = (field: ManagedDataSourceItem['config_fields'][number]) => typeof field.default === 'boolean' && !field.secret
+    ? <label key={field.name} className="flex min-w-0 items-center gap-2 text-sm">
+        <input aria-label={field.label || field.name} type="checkbox" className="h-4 w-4 shrink-0" checked={config[field.name] === true || config[field.name] === 'true'}
+          onChange={event => setConfig(previous => ({ ...previous, [field.name]: event.target.checked }))} />
+        <span>{field.label || field.name}</span>
+      </label>
+    : <label key={field.name} className="flex min-w-0 flex-col gap-1 text-sm">{field.label || field.name}
+        <input aria-label={field.label || field.name} type={field.secret ? 'password' : typeof field.default === 'number' ? 'number' : 'text'} autoComplete="off" className={inputClass}
+          value={typeof config[field.name] === 'object' ? JSON.stringify(config[field.name]) : String(config[field.name] ?? '')}
+          onChange={event => setConfig(previous => ({ ...previous, [field.name]: event.target.value }))} />
+        {field.secret && source.credential_storage?.[field.name] && <span className="text-xs text-secondary">{STORAGE[source.credential_storage[field.name]]}</span>}
+      </label>
   return <section className={embedded ? 'mt-5 space-y-5 border-t border-border pt-4' : 'space-y-5 rounded-card border border-border bg-surface p-5'} aria-label={source.display_name + '设置'}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1"><h2 className="text-sm font-medium">{source.display_name}</h2><p className="mt-2 text-sm text-secondary">{source.description}</p></div>
@@ -139,8 +144,9 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
     <section className="space-y-3">{!embedded && <><h3 className="text-sm font-medium">连接设置</h3>
       <div className="pbcio-form-grid">{fields.filter(field => PRIMARY.has(field.name)).map(renderField)}</div>
       {useIfindHttp && <p className="text-xs text-secondary">HTTP 目前支持日线。保存后会暂停这张卡片上需要 MCP 的更新计划。</p>}
+      {source.source_name === 'csrc_eid' && <p className="text-xs text-secondary">证监会披露无需密钥。开启目录更新后，全市场批次先检查当日扶摇目录，按需使用原扶摇连接刷新。</p>}
       {!fields.some(field => PRIMARY.has(field.name)) && <p className="text-sm text-secondary">该来源不需要密钥。</p>}
-      <details className="rounded-btn border border-border/60 p-3"><summary className="cursor-pointer text-sm text-secondary">高级设置</summary><div className="mt-3 pbcio-form-grid">{fields.filter(field => !PRIMARY.has(field.name)).map(renderField)}</div></details></>}
+      {fields.some(field => !PRIMARY.has(field.name)) && <details className="rounded-btn border border-border/60 p-3"><summary className="cursor-pointer text-sm text-secondary">高级设置</summary><div className="mt-3 pbcio-form-grid">{fields.filter(field => !PRIMARY.has(field.name)).map(renderField)}</div></details>}</>}
       <div className="flex flex-wrap items-center gap-3">{!embedded && <Button onClick={() => save.mutate()} disabled={save.isPending || toggleSource.isPending}>保存配置</Button>}<Button onClick={() => test.mutate()} disabled={save.isPending || test.isPending || nativeAvailable === false}>{embedded ? '测试研究数据' : '测试连接'}</Button><Button onClick={() => setShowUsage(true)} disabled={!enabled || nativeAvailable === false}>套用</Button>{save.isSuccess && <span role="status" className="text-sm text-secondary">已保存</span>}</div>
       <Notice error={save.error ?? test.error ?? toggleSource.error} />
       {connection && <p role="status" className={'text-sm ' + (connection.status === 'failed' ? 'text-danger' : 'text-secondary')}>
@@ -191,6 +197,7 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const codePlaceholder = officialSummary ? '例如 110022.OF' : fundYield ? '例如 000198.OF，留空同步货币型基金' : officialFund || officialFilings ? '例如 110022.OF，留空同步全市场' : futures ? '例如 IF2612.CFX' : bond ? '输入带市场后缀的完整债券代码' : requiresSymbol ? '例如 000300.SH 或 110022.OF' : '留空使用默认范围'
   const [symbol, setSymbol] = useState(choices.length && !choices.some(choice => choice.symbol === requestedSymbol) ? choices[0].symbol : requestedSymbol)
   const [history, setHistory] = useState(false)
+  const [pendingValuationOnly, setPendingValuationOnly] = useState(false)
   const dates = initialDates()
   const linkedDate = (key: string) => {
     const value = bondValuation || officialFilings ? search.get(key) || '' : ''
@@ -203,6 +210,8 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
   const refreshedJob = useRef('')
   const timed = ['daily', 'series', 'yield_curve', 'fund_nav', 'fund_money_yield', 'fund_dividends', 'futures_daily', 'adj_factor'].includes(base.dataset) || officialFilings
   const useDateRange = archiveSummary || bondValuation || (history && timed) || (officialFilings && !!linkedDate('start_date') && !!linkedDate('end_date'))
+  const marketValuationHistory = officialFund && useDateRange && !symbol.trim()
+  const excessiveValuationRange = marketValuationHistory && Date.parse(end) - Date.parse(start) >= 366 * 86400000
   const excessiveNoticeRange = (archiveSummary || (officialFilings && !symbol.trim())) && Date.parse(end) - Date.parse(start) > 30 * 86400000
   const sync = useMutation({ mutationFn: () => {
     const params = { ...base.params }
@@ -222,7 +231,8 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
       if (!symbol.trim()) delete params.symbol
     }
     if (useDateRange) { delete params.rolling_days; delete params.latest_business_days; delete params.date; params.start_date = start; params.end_date = end }
-    return api.pbcioSync(source.source_name, base.dataset, params, Number(plan?.priority ?? 1))
+    if (marketValuationHistory && pendingValuationOnly) params.only_pending_valuation_dates = true
+    return api.pbcioSync(source.source_name, base.dataset, params, marketValuationHistory ? 2 : Number(plan?.priority ?? 1))
   }, onSuccess: result => setJobId(result.job?.id || result.jobs?.[0]?.id || ''), onError: actionError })
   const job = useQuery({
     queryKey: ['source-sync-job', jobId], queryFn: () => api.pbcioJob(jobId), enabled: !!jobId,
@@ -269,9 +279,11 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
             setEnd(dates.end)
           }
           setHistory(false)
+          setPendingValuationOnly(false)
         }}>{syncPlans.map(item => {
           const request = requestOf(item)
-          const label = request.params.use_archived_filings ? source.dataset_labels?.[request.dataset] : item.label || item.name
+          const valuation = source.source_name === 'csrc_eid' && ['fund_nav', 'fund_money_yield'].includes(request.dataset)
+          const label = request.params.use_archived_filings || valuation ? source.dataset_labels?.[request.dataset] : item.label || item.name
           return <option key={String(item.id)} value={String(item.id)}>{String(label || source.dataset_labels?.[request.dataset] || request.dataset)}</option>
         })}{datasets.filter(dataset => !syncPlans.some(item => requestOf(item).dataset === dataset)).map(dataset => <option key={dataset} value={dataset}>{source.dataset_labels?.[dataset] || dataset}</option>)}</select></label>
         {officialSummary && <label className="flex min-w-0 flex-col gap-1 text-sm">同步范围<select aria-label="同步范围" className={inputClass} value={archiveSummary ? 'archive' : 'single'} onChange={event => {
@@ -288,12 +300,16 @@ function SourceSyncControls({ source, refresh }: { source: ManagedDataSourceItem
         <label className="text-sm">开始日期<input aria-label={bondValuation ? '估值开始日期' : announcementRange ? '公告开始日期' : '历史开始日期'} className={inputClass} type="date" value={start} onChange={event => setStart(event.target.value)} /></label>
         <label className="text-sm">结束日期<input aria-label={bondValuation ? '估值结束日期' : announcementRange ? '公告结束日期' : '历史结束日期'} className={inputClass} type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
       </div>}
-      {history && officialFund && !symbol.trim() && <p className="text-xs text-secondary">多日历史按估值日分批，每次可选 90 个自然日。</p>}
+      {marketValuationHistory && <>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pendingValuationOnly} onChange={event => setPendingValuationOnly(event.target.checked)} />仅补待核估值日</label>
+        <p className="text-xs text-secondary">全市场历史按自然日分批，最多 366 日。可沿用已发布分区或已确认接口未返回原始披露的核对回执。</p>
+      </>}
       {officialFilings && <p className="text-xs text-secondary">包含产品资料概要和基金经理变更公告。公告按主代码登记，全市场一次可选 31 个自然日。</p>}
       {officialSummary && <p className="text-xs text-secondary">{archiveSummary ? '请先同步基金公告。每批可选 31 个自然日，任务详情会显示各基金的处理结果。'
         : '从最近一年公告中核对所选份额的概要和任职资料，保留原文和公告日期。'}</p>}
       <Button onClick={() => sync.mutate()} disabled={sync.isPending || !source.enabled || !base.dataset || (requiresSymbol && !symbol.trim()) ||
-        (announcementRange && useDateRange && excessiveNoticeRange) || ((bondValuation || announcementRange) && useDateRange && (!start || !end || start > end))}>立即同步</Button>
+        excessiveValuationRange || (announcementRange && useDateRange && excessiveNoticeRange) ||
+        ((bondValuation || announcementRange || marketValuationHistory) && useDateRange && (!start || !end || start > end))}>立即同步</Button>
       {!source.enabled && <p className="text-xs text-secondary">启用此数据源后，即可同步。</p>}
       <Notice error={sync.error ?? job.error ?? toggle.error} />
       {batchCount > 1 ? <div role="status" className="rounded-btn bg-elevated/30 p-3 text-sm">

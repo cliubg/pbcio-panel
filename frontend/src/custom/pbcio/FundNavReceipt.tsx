@@ -1,5 +1,6 @@
 import type { ResearchRow } from '@/lib/pbcioTypes'
-import { Records } from './ui'
+import { Link } from 'react-router-dom'
+import { PagedRecords, Records } from './ui'
 
 const FIELDS = [
   ['raw_record_count', '原始披露'],
@@ -35,6 +36,21 @@ const NOTICE_FIELDS = [
 export function FundNavReceipt({ metadata }: { metadata: unknown }) {
   if (!metadata || typeof metadata !== 'object') return null
   const counts = metadata as Record<string, unknown>
+  const reference = counts.fund_directory_refresh as {status?: string; catalog_date?: string; rows?: number; job_id?: string} | undefined
+  const directory = reference && <p className="text-xs text-secondary">
+    扶摇公募目录 {reference.status === 'refreshed' ? '已刷新' : reference.status === 'reused' ? '已沿用归档' : '待刷新'}
+    {reference.catalog_date && ' · 北京时间 ' + reference.catalog_date}
+    {typeof reference.rows === 'number' && ' · ' + reference.rows.toLocaleString('zh-CN') + ' 个目录记录'}
+    {reference.job_id && <Link className="ml-2 text-accent underline" to={'/research/tasks?job=' + encodeURIComponent(reference.job_id)}>目录更新回执</Link>}
+  </p>
+  if (typeof counts.valuation_plan_start === 'string') {
+    const dayCount = (field: string) => Array.isArray(counts[field]) ? counts[field].length : 0
+    return <section aria-label="估值日核对计划" className="space-y-1 text-xs text-secondary">
+      <p>估值日 {counts.valuation_plan_start} 至 {String(counts.valuation_plan_end)}</p>
+      <p>沿用已发布日期 {dayCount('valuation_dates_published')} 日 · 沿用无原始披露回执 {dayCount('valuation_dates_no_disclosures')} 日 · 本轮待核 {dayCount('valuation_dates_queued')} 日</p>
+      {directory}
+    </section>
+  }
   if (typeof counts.manager_products_without_summary === 'number' && counts.manager_products_without_summary > 0) {
     const pending = Array.isArray(counts.failed_symbols) ? counts.failed_symbols as ResearchRow[] : []
     return <details className="space-y-2">
@@ -42,11 +58,12 @@ export function FundNavReceipt({ metadata }: { metadata: unknown }) {
       <Records rows={pending} columns={[['symbol', '基金代码'], ['message', '下一步']]} />
     </details>
   }
-  if (!('raw_record_count' in counts)) return null
+  if (!('raw_record_count' in counts)) return directory || null
   const yields = counts.observation_kind === 'fund_yield_date'
   const notices = typeof counts.first_notice_date === 'string'
   const unlinked = Array.isArray(counts.unlinked_fund_notices) ? counts.unlinked_fund_notices as ResearchRow[] : []
-  return <><dl aria-label={notices ? '基金公告核对' : yields ? '收益披露核对' : '净值披露核对'} className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
+  const pendingShares = Array.isArray(counts.failed_symbols) ? counts.failed_symbols as ResearchRow[] : []
+  return <>{directory}<dl aria-label={notices ? '基金公告核对' : yields ? '收益披露核对' : '净值披露核对'} className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary">
     {notices && <div className="flex items-baseline gap-2"><dt>公告送出日</dt><dd>{String(counts.first_notice_date)} 至 {String(counts.last_notice_date)}</dd></div>}
     {(notices ? NOTICE_FIELDS : yields ? YIELD_FIELDS : FIELDS).map(([field, label]) => {
       const count = counts[field]
@@ -57,5 +74,9 @@ export function FundNavReceipt({ metadata }: { metadata: unknown }) {
   </dl>{notices && unlinked.length > 0 && <details className="space-y-2">
     <summary className="cursor-pointer text-xs text-secondary">查看待匹配公告（{unlinked.length} 份）</summary>
     <Records rows={unlinked} columns={[['source_product_code', '基金主代码'], ['announcement_date', '公告送出日'], ['title', '名称'], ['source_url', '原文']]} />
+  </details>}{!notices && pendingShares.length > 0 && <details className="space-y-2">
+    <summary className="cursor-pointer text-xs text-secondary">查看待核份额（{pendingShares.length} 项）</summary>
+    <PagedRecords title="待核份额"
+      rows={pendingShares} columns={[['symbol', '基金份额代码'], ['message', '待核原因']]} />
   </details>}</>
 }

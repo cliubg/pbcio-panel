@@ -149,7 +149,7 @@ def provider_specs() -> list[dict[str, Any]]:
         ),
         "csrc_eid": (
             "证监会基金电子披露", "同步公募净值、货币基金收益、基金公告和原概要披露的档案与基金经理",
-            [],
+            [_field("refresh_fund_catalog", "全市场同步前更新扶摇公募目录", default=False)],
         ),
         "alpaca": (
             "Alpaca 美股日线", "全市场历史 SIP 或 IEX 数据，口径由配置和订阅权益决定",

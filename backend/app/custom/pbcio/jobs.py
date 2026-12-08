@@ -110,6 +110,27 @@ class ResearchJobs:
             output.append(summary)
         return deepcopy(output)
 
+    def latest_market_date_checks(self, source: str, dataset: str, dates: set[str]) -> dict[str, tuple[str, dict]]:
+        checks: dict[str, tuple[str, dict]] = {}
+        for job in self._receipt_view().ordered:
+            request = job["request"]
+            if request.get("source") != source or request.get("dataset") != dataset:
+                continue
+            params = request.get("params") or {}
+            day = params.get("date")
+            status = job["status"]
+            if (not isinstance(day, str) or day not in dates or day in checks or params.get("symbol")
+                    or params.get("symbols") or params.get("all_symbols") or params.get("only_pending_valuation_dates")):
+                continue
+            result = job.get("result") or {}
+            metadata = result.get("metadata") or {}
+            checks[day] = (status, {key: metadata.get(key) for key in (
+                "observation_kind", "valuation_start", "valuation_end", "raw_record_count",
+            )})
+            if len(checks) == len(dates):
+                break
+        return checks
+
     def submit(self, request: dict, *, priority: int = 1) -> dict:
         return self.submit_many([request], priority=priority)[0]
 

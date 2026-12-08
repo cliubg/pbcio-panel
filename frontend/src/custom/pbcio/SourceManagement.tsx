@@ -16,7 +16,7 @@ export const DATASET_LABELS: Record<string, string> = {
   etf_profiles: '场内基金运作类型', price_limits: '实际涨跌停价', bond_profiles: '债券档案', bond_valuation: '债券估值', capabilities: '协议能力检查',
   futures_contracts: '期货合约', futures_daily: '期货日线', yield_curve: '收益率曲线', series: '研究时间序列',
 }
-export const STATUS_LABELS: Record<string, string> = { queued: '排队', running: '运行中', succeeded: '完成', dispatched: '已分派', failed: '失败', partial: '部分完成', cancelled: '已取消', skipped: '当日暂无发布' }
+export const STATUS_LABELS: Record<string, string> = { queued: '排队', running: '运行中', succeeded: '完成', dispatched: '已分派', failed: '失败', partial: '部分完成', cancelled: '已取消', skipped: '已跳过' }
 
 export function Sources() {
   return <><ResearchHeader title="数据源" path="数据管理 / 数据源" context={{ domain: '数据管理', dataset: 'sources' }} /><div className="p-4 md:p-6"><SourceManager /></div></>

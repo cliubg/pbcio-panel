@@ -210,7 +210,7 @@ class ResearchStore:
             raise ValueError("来源返回空数据，保留上次有效发布")
         grouped: dict[str, list[dict]] = defaultdict(list)
         bulk_by_date = dataset in {"fund_nav", "trading_status"} and len({row.get("symbol") for row in rows}) > 1000
-        if dataset == "fund_money_yield" and (metadata or {}).get("market_batch"):
+        if (dataset == "fund_money_yield" or (dataset == "fund_nav" and source == "csrc_eid")) and (metadata or {}).get("market_batch"):
             bulk_by_date = True
         for original in rows:
             row = dict(original)

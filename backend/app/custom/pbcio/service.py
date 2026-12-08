@@ -43,8 +43,8 @@ from .fund_reference import (
     profile_classification,
     select_classification,
 )
+from .fund_valuation import VALUATION_DATASETS, valuation_dates_to_check
 from .incremental import (
-    MAX_BATCH_CALENDAR_DAYS,
     date_batches,
     scope_watermark_key,
     watermark_after_publish,
@@ -339,6 +339,8 @@ class ResearchService:
 
     def submit(self, source: str, dataset: str, params: dict, priority: int = 1) -> dict:
         saved = self.config()["sources"].get(source, {})
+        if params.get("only_pending_valuation_dates") and (source != "csrc_eid" or dataset not in VALUATION_DATASETS or params.get("symbol")):
+            raise ValueError("仅补待核估值日适用于证监会全市场净值和货币基金收益")
         if params.get("use_archived_filings") and (source != "csrc_eid" or dataset not in REFERENCE_DATASETS or params.get("symbol")):
             raise ValueError("从归档公告批量补录适用于证监会基金档案和基金经理，请选公告日期")
         if source == "csrc_eid" and (params.get("all_symbols") or params.get("symbols")):
@@ -495,21 +497,39 @@ class ResearchService:
             jobs = self.jobs.submit_many(plans, priority=priority, reuse_succeeded=True)
             return {"queued_jobs": len(jobs), "child_job_ids": [job["id"] for job in jobs], "symbols": len(plans),
                     "metadata": batch_metadata}
-        if source == "csrc_eid" and request["dataset"] in {"fund_nav", "fund_money_yield"} and not params.get("symbol"):
+        market_csrc = source == "csrc_eid" and not params.get("symbol") and request["dataset"] in VALUATION_DATASETS | {"fund_filings"}
+        refresh_directory = market_csrc and saved.get("config", {}).get("refresh_fund_catalog") is True
+        catalog_receipt = None
+        if market_csrc and request["dataset"] in VALUATION_DATASETS:
             from app.data_providers.pbcio.csrc_eid import request_window
 
             first, last = request_window(params)
-            days = (last - first).days + 1
-            if days > MAX_BATCH_CALENDAR_DAYS:
-                raise ValueError(f"全市场基金披露每批最多同步 {MAX_BATCH_CALENDAR_DAYS} 个自然日，请分段选择历史区间")
-            if days > 1:
+            pending_only = params.pop("only_pending_valuation_dates", False) is True
+            if first != last or pending_only:
+                plan = valuation_dates_to_check(self.store, self.jobs, request["dataset"], first, last, pending_only=pending_only)
+                days = plan["valuation_dates_queued"]
+                if not days:
+                    reason = "所选估值日已有可复用的归档或原始披露核对回执"
+                    self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "error": reason})
+                    return {"skipped": True, "rows_received": 0, "reason": reason, "metadata": plan}
                 scope = {key: value for key, value in params.items() if key not in {"start_date", "end_date", "date"}}
-                jobs = [self.jobs.submit({
-                    "source": source, "dataset": request["dataset"],
-                    "params": {**scope, "date": (first + timedelta(days=offset)).isoformat()},
-                }, priority=int(request.get("priority", 1))) for offset in range(days)]
-                return {"queued_jobs": len(jobs), "child_job_ids": [job["id"] for job in jobs]}
+                if refresh_directory:
+                    plan["fund_directory_refresh"] = self._refresh_csrc_fund_catalog()
+                    scope["fund_catalog_checked"] = True
+                tasks = [{"source": source, "dataset": request["dataset"], "params": {**scope, "date": day}}
+                         for day in days]
+                jobs = self.jobs.submit_many(tasks, priority=int(request.get("priority", 1)))
+                return {"queued_jobs": len(jobs), "child_job_ids": [job["id"] for job in jobs], "metadata": plan}
             params["date"] = first.isoformat()
+        if refresh_directory:
+            if request["dataset"] == "fund_filings":
+                from app.data_providers.pbcio.csrc_eid import request_window
+
+                first, last = request_window(params, "基金公告")
+                if (last - first).days > 30:
+                    raise SourceError(source, "input", "全市场基金公告一次最多查询相差 30 天的公告日区间")
+            existing = self._fuyao_fund_catalog_snapshot() if params.get("fund_catalog_checked") is True else None
+            catalog_receipt = {**existing, "status": "reused"} if existing else self._refresh_csrc_fund_catalog()
         registrations = None
         archived_fund_summaries = None
         try:
@@ -533,6 +553,8 @@ class ResearchService:
                     provider_config["archived_fund_summaries"] = archived_fund_summaries
             provider = create_provider(source, provider_config)
             result = provider.fetch(request["dataset"], params)
+            if catalog_receipt:
+                result.metadata["fund_directory_refresh"] = catalog_receipt
         except Exception as exc:
             error = SourceError(source, "configuration", str(exc)) if isinstance(exc, MissingSourceCredentialError) else exc
             self._source_health(source, request["dataset"], {
@@ -570,10 +592,14 @@ class ResearchService:
             return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0,
                     "reason": reason, "metadata": result.metadata}
         if not result.rows and params.get("date"):
-            self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "observation_date": params["date"], "error": "来源在该日暂无发布，保留上次有效数据"})
-            reason = ("该估值日暂无可用单位净值，未改变数据版本"
-                      if source == "csrc_eid" and request["dataset"] == "fund_nav"
-                      else "该日暂无发布，未改变数据版本")
+            reason = "该日暂无发布，未改变数据版本"
+            if source == "csrc_eid" and request["dataset"] in VALUATION_DATASETS:
+                if result.metadata.get("raw_record_count") == 0:
+                    reason = "该估值日接口未返回原始披露"
+                else:
+                    measure = "单位净值" if request["dataset"] == "fund_nav" else "货币基金收益"
+                    reason = f"该估值日有原始披露，暂未取得可归档的{measure}"
+            self._source_health(source, request["dataset"], {"status": "skipped", "rows_received": 0, "observation_date": params["date"], "error": reason})
             return {"skipped": True, "source": source, "dataset": request["dataset"], "rows_received": 0,
                     "reason": reason, "metadata": result.metadata}
         if not result.rows:
@@ -805,6 +831,49 @@ class ResearchService:
                 if match:
                     shares[match[1]].add(row["symbol"])
         return shares
+
+    def _fuyao_fund_catalog_snapshot(self) -> dict | None:
+        eligible = []
+        for entry in self.store.manifest()["datasets"].get("catalog", {}).get("fuyao", {}).values():
+            metadata = entry.get("metadata") or {}
+            relative = Path(entry.get("path") or "")
+            if (metadata.get("identity_basis") != "fuyao_full_share_directory" or metadata.get("partial")
+                    or not entry.get("rows") or not relative.parts or relative.parts[0] != "objects"
+                    or ".." in relative.parts or not (self.store.root / relative).is_file()):
+                continue
+            observed = datetime.fromisoformat(entry["updated_at"].replace("Z", "+00:00")).astimezone(ZoneInfo("Asia/Shanghai"))
+            eligible.append((observed, entry))
+        if not eligible:
+            return None
+        published, entry = max(eligible, key=lambda item: item[0])
+        return {"source": "fuyao", "catalog_date": published.date().isoformat(),
+                "published_at": published.isoformat(timespec="seconds"), "rows": entry["rows"]}
+
+    def _refresh_csrc_fund_catalog(self) -> dict:
+        from app.data_providers.pbcio import SourceError
+
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        existing = self._fuyao_fund_catalog_snapshot()
+        if existing and existing["catalog_date"] == today:
+            return {**existing, "status": "reused"}
+        if not self.config()["sources"].get("fuyao", {}).get("enabled"):
+            raise SourceError("csrc_eid", "configuration", "请先在扶摇数据源启用公募目录同步，再更新全市场披露")
+        dependency = self.jobs.submit({"source": "fuyao", "dataset": "catalog", "params": {"asset_type": "fund"}}, priority=0)
+        result = self.jobs.run_one(dependency["id"])
+        published = self._fuyao_fund_catalog_snapshot()
+        current_date = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+        if result["status"] != "succeeded" or not published or published["catalog_date"] != current_date:
+            pending_at = result.get("retry_at")
+            retry = None
+            if pending_at:
+                limit = datetime.fromisoformat(pending_at.replace("Z", "+00:00"))
+                retry = max(0, (limit - datetime.now(limit.tzinfo)).total_seconds())
+            raise SourceError("csrc_eid", result.get("error_category") or "upstream",
+                              "扶摇公募目录尚未刷新成功，已延后本次全市场披露，保留已发布数据",
+                              retry_after=retry,
+                              details={"fund_directory_refresh": {"source": "fuyao", "status": result["status"],
+                                                                 "job_id": dependency["id"]}})
+        return {**published, "status": "refreshed", "job_id": dependency["id"]}
 
     def _fund_nav_registrations(self):
         from app.data_providers.pbcio.fund_nav_registrations import read_fund_nav_registrations

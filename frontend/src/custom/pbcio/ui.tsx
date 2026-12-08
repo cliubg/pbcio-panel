@@ -105,7 +105,7 @@ const STATUS_LABELS: Record<string, string> = {
   HEALTHY: '输入可用', WATCH: '需关注', HALT: '暂停买卖', halt: '暂停买卖',
   ready: '已就绪', unconfigured: '待配置', blocked: '等待处理', unavailable: '未就绪',
   succeeded: '已完成', failed: '失败', queued: '排队', running: '运行中',
-  cancelled: '已取消', partial: '部分完成', dispatched: '分批执行', skipped: '本次无发布',
+  cancelled: '已取消', partial: '部分完成', dispatched: '分批执行', skipped: '已跳过',
 }
 
 export function statusLabel(value: string): string {
