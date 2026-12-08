@@ -376,7 +376,39 @@ def test_cross_market_index_overview_rebases_all_markets_on_common_published_dat
     assert [point["value"] for point in by_name["恒生指数"]["points"]] == pytest.approx([100, 105, 110])
     assert [point["value"] for point in by_name["标普500"]["points"]] == pytest.approx([100, 100, 110])
     assert {series["price_basis"] for series in result["series"]} == {"price_index"}
+    by_market = {market["name"]: market for market in result["markets"]}
+    assert by_market["沪深300"]["quality"]["common_observations"] == 3
+    assert by_market["沪深300"]["quality"]["common_coverage_pct"] == 75.0
+    assert by_market["恒生指数"]["quality"]["common_coverage_pct"] == 100.0
+    assert all(market["quality"]["status"] == "aligned" for market in result["markets"])
     assert "warnings" not in result
+
+
+def test_cross_market_index_overview_marks_a_lagged_market_with_its_common_sample():
+    result = cross_market_index_overview({
+        "000300.SH": [
+            {"date": "2026-01-01", "close": 100},
+            {"date": "2026-01-02", "close": 101},
+        ],
+        "HSI.HK": [
+            {"date": "2026-01-01", "close": 200},
+            {"date": "2026-01-02", "close": 202},
+        ],
+        "SPX.US": [
+            {"date": "2026-01-01", "close": 300},
+            {"date": "2026-01-02", "close": 303},
+            {"date": "2026-01-03", "close": 306},
+        ],
+    })
+
+    by_name = {market["name"]: market for market in result["markets"]}
+    assert result["common_end"] == "2026-01-02"
+    assert by_name["沪深300"]["quality"]["latest_lag_days"] == 1
+    assert by_name["沪深300"]["quality"]["status"] == "latest_lag"
+    assert by_name["恒生指数"]["quality"]["latest_lag_days"] == 1
+    assert by_name["恒生指数"]["quality"]["common_observations"] == 2
+    assert by_name["标普500"]["quality"]["latest_lag_days"] == 0
+    assert by_name["标普500"]["quality"]["status"] == "aligned"
 
 
 def test_cross_market_index_overview_names_a_missing_market_instead_of_filling_it():

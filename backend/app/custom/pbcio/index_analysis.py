@@ -518,6 +518,27 @@ def cross_market_index_overview(
         for _, _, points, _ in available[1:]:
             common_dates &= {day for day, _ in points}
     ordered = sorted(common_dates)
+    reference_date = max((points[-1][0] for _, _, points, _ in available), default=None)
+    for _, _, points, item in available:
+        common_count = len({day for day, _ in points} & common_dates)
+        latest = points[-1][0]
+        lag_days = (
+            max(0, (date.fromisoformat(reference_date) - date.fromisoformat(latest)).days)
+            if reference_date else None
+        )
+        item["quality"] = {
+            "first_date": points[0][0],
+            "latest_date": latest,
+            "observations": len(points),
+            "common_observations": common_count,
+            "common_coverage_pct": round(common_count / len(points) * 100.0, 1),
+            "latest_lag_days": lag_days,
+            "status": (
+                "insufficient" if not reference_date
+                else "aligned" if lag_days == 0
+                else "latest_lag"
+            ),
+        }
     if len(available) < 2 or len(ordered) < 2:
         return {
             "available": False,
@@ -546,6 +567,7 @@ def cross_market_index_overview(
         "common_start": ordered[0],
         "common_end": ordered[-1],
         "common_observations": len(ordered),
+        "reference_date": reference_date,
         "markets": markets,
         "series": series,
         "note": "三地交易日历不同，曲线只在三个市场均有已发布收盘的日期上归一为 100；未用前值补齐休市日。",

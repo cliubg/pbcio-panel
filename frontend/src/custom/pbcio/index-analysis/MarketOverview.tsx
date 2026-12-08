@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '@/lib/api'
+import type { IndexMarketOverview } from '@/lib/pbcioTypes'
 import { ComparisonChart, Notice } from '../ui'
 import { IndexCrossSection } from './IndexCrossSection'
 
@@ -89,6 +90,37 @@ function MarketLeadership({ markets }: { markets: { name: string; period_return_
   )
 }
 
+function MarketQuality({ markets }: { markets: IndexMarketOverview['markets'] }) {
+  const available = markets.filter(market => market.available && market.quality)
+  if (!available.length) return null
+  return (
+    <section className="space-y-2 rounded-lg border border-border bg-base/30 p-3" aria-label="跨市场数据质量">
+      <div>
+        <h3 className="text-xs font-medium text-foreground">跨市场数据质量</h3>
+        <p className="mt-1 text-[10px] leading-4 text-secondary">先核对各市场实际发布范围和共同日样本，再解释归一走势；最新日不同的来源不会被前值填充。</p>
+      </div>
+      <div className="grid gap-2 md:grid-cols-3">
+        {available.map(market => {
+          const quality = market.quality!
+          const aligned = quality.status === 'aligned'
+          return (
+            <div key={market.symbol} className="rounded-md border border-border bg-surface/60 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">{market.name}</span>
+                <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${aligned ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'}`}>
+                  {aligned ? '共同日对齐' : quality.status === 'insufficient' ? '共同日不足' : `最新日滞后 ${quality.latest_lag_days ?? '—'} 天`}
+                </span>
+              </div>
+              <div className="mt-1 text-[10px] text-secondary">{market.source || '来源未注明'} · {quality.first_date} → {quality.latest_date}</div>
+              <div className="mt-1 text-[10px] text-muted">共同日 {quality.common_observations}/{quality.observations} 个观察 · 占本市场样本 {quality.common_coverage_pct.toFixed(1)}%</div>
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 export function IndexMarketOverview() {
   const query = useQuery({
     queryKey: ['pbcio', 'index-market-overview'],
@@ -134,6 +166,7 @@ export function IndexMarketOverview() {
               </div>
             ))}
           </div>
+          <MarketQuality markets={data.markets} />
           <MarketLeadership markets={data.markets} />
           <MarketRiskReturnChart markets={data.markets} />
           {data.available && data.series.length >= 2 && (

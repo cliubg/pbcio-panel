@@ -451,6 +451,7 @@ export interface IndexMarketOverview {
   common_start?: string
   common_end?: string
   common_observations?: number
+  reference_date?: string
   markets: {
     symbol: string
     name: string
@@ -465,6 +466,15 @@ export interface IndexMarketOverview {
     period_return_pct?: number
     volatility_20d?: number
     drawdown_52w?: number
+    quality?: {
+      first_date: string
+      latest_date: string
+      observations: number
+      common_observations: number
+      common_coverage_pct: number
+      latest_lag_days: number | null
+      status: 'aligned' | 'latest_lag' | 'insufficient'
+    }
   }[]
   series: {
     symbol: string
