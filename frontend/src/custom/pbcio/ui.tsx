@@ -9,6 +9,7 @@ import type { AssistantContext } from '@/custom/assistant/client'
 import { openAssistant, sendMessage, setPageContext, useAssistantStore } from '@/custom/assistant/store'
 import type { PlotSeries } from '@/lib/lightweight-model'
 import type { ResearchRow } from '@/lib/pbcioTypes'
+import { formatCurveTerm } from './curveChoices'
 import './research.css'
 
 export { usePageContext } from '@/lib/researchContext'
@@ -254,7 +255,7 @@ export function YieldCurveChart({ rows, onSelect }: { rows: ResearchRow[]; onSel
     {[0, 1, 2, 3, 4].map(tick => { const value = low + (high - low) * tick / 4; return <g key={tick}><line x1={55} x2={665} y1={py(value)} y2={py(value)} stroke="currentColor" opacity={0.15} /><text x={48} y={py(value) + 4} textAnchor="end" fontSize={11} fill="currentColor">{value.toFixed(2)}%</text></g> })}
     {[1, 3, 5, 10, 20, 30].filter(x => x <= maxX).map(x => <text key={x} x={px(x)} y={237} textAnchor="middle" fontSize={11} fill="currentColor">{x}年</text>)}
     <polyline points={points.map(point => px(point.x) + ',' + py(point.y)).join(' ')} fill="none" stroke="currentColor" className="text-accent" strokeWidth={2} />
-    {points.map(point => <circle key={point.x} cx={px(point.x)} cy={py(point.y)} r={3.5} fill="currentColor" className="cursor-pointer text-accent" tabIndex={0} role="button" aria-label={point.x + '年收益率' + point.y.toFixed(4) + '%'} onClick={() => onSelect(point.x)} onKeyDown={event => { if (event.key === 'Enter') onSelect(point.x) }}><title>{point.x}年 · {point.y.toFixed(4)}%</title></circle>)}
+    {points.map(point => <circle key={point.x} cx={px(point.x)} cy={py(point.y)} r={3.5} fill="currentColor" className="cursor-pointer text-accent" tabIndex={0} role="button" aria-label={formatCurveTerm(point.x) + '收益率 ' + point.y.toFixed(4) + '%'} onClick={() => onSelect(point.x)} onKeyDown={event => { if (event.key === 'Enter') onSelect(point.x) }}><title>{formatCurveTerm(point.x)} · {point.y.toFixed(4)}%</title></circle>)}
   </svg>
 }
 

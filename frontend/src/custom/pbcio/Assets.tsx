@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
-import { canonicalCurve, curveCompiler, curveFamily, isCurve } from './curveChoices'
+import { canonicalCurve, curveCompiler, curveFamily, formatCurveTerm, isCurve } from './curveChoices'
 import {
   Button, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader,
   Tabs, WindowSummary, YieldCurveChart, actionError, displayValue, usePageContext, useSelection,
@@ -28,7 +28,8 @@ export function Assets() {
   const end = params.get('end') || defaults.end
   const symbol = canonicalCurve(params.get('symbol') || (kind === 'bonds' ? 'CFETS_CGB.CN' : kind === 'fx' ? 'DEXCHUS' : 'DCOILWTICO'))
   const tab = params.get('tab') || 'curve'
-  const term = Number(params.get('term') || 3)
+  const requestedTerm = Number(params.get('term') || 3)
+  const term = Number.isFinite(requestedTerm) && requestedTerm > 0 && requestedTerm <= 100 ? requestedTerm : 3
   const benchmark = params.get('benchmark') || 'CFETS_CGB.CN'
   const credit = params.get('credit') || 'CFETS_MTN_AAA.CN'
   const spreadKind = params.get('spread_kind') || 'credit'
@@ -63,7 +64,10 @@ export function Assets() {
   const curveDate = params.get('date') || dates[0] || ''
   const chosen = all.filter(row => String(row.date) === curveDate)
     .sort((a, b) => Number(a.term_years) - Number(b.term_years))
-  const tenor = all.filter(row => Number(row.term_years) === term)
+  const availableTerms = kind === 'bonds'
+    ? all.map(row => Number(row.term_years)).filter(value => Number.isFinite(value) && value > 0)
+    : []
+  const tenor = (tenorHistory.data?.rows ?? all).filter(row => Number(row.term_years) === term)
   const latestObservation = (kind === 'bonds' ? tenor : all).at(-1)
   const seriesRows = kind === 'bonds' ? tenor.map(row => ({ ...row, value: Number(row.value) * 100 })) : all
   const unit = kind === 'bonds' ? '收益率（%）' : String(all.at(-1)?.unit ?? '')
@@ -109,7 +113,7 @@ export function Assets() {
         {provenance}
         <Notice error={observations.error} loading={observations.isLoading} empty={!observations.isLoading && !all.length ? '该序列尚无已发布数据，可在数据管理查看来源或补数。' : undefined} />
         {kind === 'bonds' && <div className="pbcio-controls">
-          <TermSelect term={term} onChange={value => update({ term: value })} />
+          <TermSelect term={term} terms={availableTerms} onChange={value => update({ term: value })} />
           <label className="text-sm">曲线日期 <select className={inputClass} value={curveDate} onChange={event => update({ date: event.target.value })}>
             {dates.map(day => <option key={day}>{day}</option>)}
           </select></label>
@@ -119,9 +123,12 @@ export function Assets() {
         <LineChart rows={seriesRows} scope={symbol + term} unit={unit} />
         {kind !== 'bonds' && <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate()}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>}
         <Records rows={kind === 'bonds'
-          ? chosen.map(row => ({ ...row, yield_pct: typeof row.value === 'number' ? (row.value * 100).toFixed(4) + '%' : '—' }))
+          ? chosen.map(row => ({
+            ...row, term_label: formatCurveTerm(Number(row.term_years)),
+            yield_pct: typeof row.value === 'number' ? (row.value * 100).toFixed(4) + '%' : '—',
+          }))
           : all.slice(-30).reverse().map(row => ({ ...row, publisher: row.publication_source === 'Federal Reserve Board H.10' ? '美联储 H.10' : row.source === 'eia' ? '美国能源信息署' : row.source === 'fred' ? 'FRED' : row.source }))}
-          columns={kind === 'bonds' ? [['term_years', '期限（年）'], ['yield_pct', '收益率'], ['source', '来源']]
+          columns={kind === 'bonds' ? [['term_label', '期限'], ['yield_pct', '收益率'], ['source', '来源']]
             : symbol === 'DEXCHUS' ? [['date', '观察日'], ['value', '每美元兑人民币'], ['publisher', '发布渠道'], ['source_url', '原始记录']]
               : symbol === 'DCOILWTICO' || symbol === 'DCOILBRENTEU' ? [['date', '观察日'], ['value', '每桶美元'], ['publisher', '发布渠道'], ['source_url', '原始记录']]
               : [['date', '日期'], ['value', '原始数值'], ['unit', '单位'], ['frequency', '频率']]} />
@@ -130,9 +137,11 @@ export function Assets() {
   </>
 }
 
-function TermSelect({ term, onChange }: { term: number; onChange: (value: string) => void }) {
+function TermSelect({ term, terms = [], onChange }: { term: number; terms?: number[]; onChange: (value: string) => void }) {
+  const options = terms.length ? terms : [0.25, 0.5, 1, 2, 3, 5, 7, 10, 30]
+  const ordered = [...new Set([...options, term])].sort((a, b) => a - b)
   return <label className="text-sm">期限 <select className={inputClass} value={term} onChange={event => onChange(event.target.value)}>
-    {[...new Set([0.25, 0.5, 1, 2, 3, 5, 7, 10, 30, term])].sort((a, b) => a - b).map(value => <option value={value} key={value}>{value} 年</option>)}
+    {ordered.map(value => <option value={value} key={value}>{formatCurveTerm(value)}</option>)}
   </select></label>
 }
 

@@ -172,7 +172,8 @@ class FredProvider(ResearchProvider):
 
 TREASURY_CURVE_SYMBOL = "UST.US"
 TREASURY_TERMS = {
-    "BC_1MONTH": (1 / 12, "1M"), "BC_2MONTH": (2 / 12, "2M"),
+    "BC_1MONTH": (1 / 12, "1M"), "BC_1_5MONTH": (1.5 / 12, "1.5M"),
+    "BC_2MONTH": (2 / 12, "2M"),
     "BC_3MONTH": (0.25, "3M"), "BC_4MONTH": (1 / 3, "4M"),
     "BC_6MONTH": (0.5, "6M"), "BC_1YEAR": (1, "1Y"),
     "BC_2YEAR": (2, "2Y"), "BC_3YEAR": (3, "3Y"),

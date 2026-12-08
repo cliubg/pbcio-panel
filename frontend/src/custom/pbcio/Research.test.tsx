@@ -405,6 +405,28 @@ it('shows the selected yield tenor provenance rather than another maturity in th
   expect(host.textContent).not.toContain('口径 CGB 30Y')
 })
 
+it('offers all published curve maturities and keeps the selected short tenor in the query and AI context', async () => {
+  const observations = vi.mocked(api.pbcioObservations)
+  observations.mockResolvedValue({ symbol: 'UST.US', dataset: 'yield_curve', summary: {}, generation: 4, rows: [
+    { date: '2026-12-07', term_years: 1 / 12, value: 0.0428, tenor: '1M', source: 'treasury' },
+    { date: '2026-12-07', term_years: 0.125, value: 0.0432, tenor: '1.5M', source: 'treasury' },
+    { date: '2026-12-07', term_years: 3, value: 0.0478, tenor: '3Y', source: 'treasury' },
+    { date: '2026-12-07', term_years: 20, value: 0.0541, tenor: '20Y', source: 'treasury' },
+  ] })
+  await mount(<Assets />, '/research/bonds?symbol=UST.US&start=2026-12-01&end=2026-12-07')
+  const select = [...host.querySelectorAll('select')]
+    .find(select => select.closest('label')?.textContent?.startsWith('期限'))!
+  expect([...select.options].map(option => option.textContent)).toEqual(['1 个月', '1.5 个月', '3 年', '20 年'])
+  await act(async () => {
+    select.value = '0.125'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(observations).toHaveBeenCalledWith('yield_curve', expect.objectContaining({
+    symbol: 'UST.US', term_years: 0.125,
+  }))
+  expect(getResearchContext()).toMatchObject({ symbol: 'UST.US', filters: { term_years: 0.125, source: 'treasury' } })
+})
+
 it('prioritizes current managers and keeps former tenures under a closed disclosure', async () => {
   vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: '000001.OF', dataset, summary: {}, generation: 1, rows: dataset === 'fund_managers' ? [
     { name: '已离任乙', begin_date: '2020-01-01', end_date: '2023-01-01', resume: '旧简介', appointment_state: 'historical' },

@@ -745,6 +745,32 @@ def test_treasury_yield_ratio_not_percentage_or_price_return():
     assert row["term_years"] == 10
 
 
+def test_treasury_preserves_published_one_and_a_half_month_tenor_and_prior_absence():
+    xml = """<feed xmlns:m="m" xmlns:d="d">
+    <entry><m:properties>
+      <d:NEW_DATE>2025-02-14T00:00:00</d:NEW_DATE>
+      <d:BC_1MONTH>4.30</d:BC_1MONTH><d:BC_1_5MONTH m:null="true"/>
+    </m:properties></entry>
+    <entry><m:properties>
+      <d:NEW_DATE>2025-02-18T00:00:00</d:NEW_DATE>
+      <d:BC_1MONTH>4.30</d:BC_1MONTH><d:BC_1_5MONTH>4.25</d:BC_1_5MONTH>
+    </m:properties></entry></feed>"""
+    source = create_provider("treasury", {"min_interval": 0}, client=client(lambda request: httpx.Response(200, text=xml)))
+    catalog = source.fetch("catalog").rows[0]
+    assert 0.125 in catalog["available_terms_years"]
+    curve = source.fetch("yield_curve", {"start_date": "2025-02-14", "end_date": "2025-02-18"}).rows
+    selected = [row for row in curve if row["term_years"] == 0.125]
+    assert len(selected) == 1
+    assert {
+        field: selected[0][field]
+        for field in ("date", "tenor", "value", "raw_value_percent", "record_id")
+    } == {
+        "date": "2025-02-18", "tenor": "1.5M", "value": 0.0425, "raw_value_percent": 4.25,
+        "record_id": "UST.US|2025-02-18|0.125",
+    }
+    assert sum(row["tenor"] == "1M" for row in curve) == 2
+
+
 def test_treasury_uses_official_monthly_feed_for_one_month_and_keeps_wider_history():
     xml = """<feed xmlns:m="m" xmlns:d="d"><entry><m:properties>
     <d:NEW_DATE>2026-12-03T00:00:00</d:NEW_DATE><d:BC_10YEAR>4.50</d:BC_10YEAR>
