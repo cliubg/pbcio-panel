@@ -12,6 +12,82 @@ function signed(value: number | undefined, digits = 2): string {
   return `${value > 0 ? '+' : ''}${value.toFixed(digits)}`
 }
 
+const MARKET_COLORS: Record<string, string> = { CN: '#3b82f6', HK: '#e8973c', US: '#16a085' }
+
+function MarketRiskReturnChart({ markets }: { markets: { name: string; market: string; period_return_pct?: number; volatility_20d?: number; drawdown_52w?: number }[] }) {
+  const points = markets.filter(market =>
+    typeof market.period_return_pct === 'number'
+    && typeof market.volatility_20d === 'number'
+    && Number.isFinite(market.period_return_pct)
+    && Number.isFinite(market.volatility_20d))
+  if (points.length < 2) return null
+  const width = 640
+  const height = 240
+  const left = 48
+  const right = 20
+  const top = 18
+  const bottom = 34
+  const plotWidth = width - left - right
+  const plotHeight = height - top - bottom
+  const xValues = points.map(point => Number(point.volatility_20d))
+  const yValues = [...points.map(point => Number(point.period_return_pct)), 0]
+  const xLow = Math.min(...xValues) - 2
+  const xHigh = Math.max(...xValues) + 2
+  const yLow = Math.min(...yValues) - 2
+  const yHigh = Math.max(...yValues) + 2
+  const x = (value: number) => left + (value - xLow) / Math.max(0.01, xHigh - xLow) * plotWidth
+  const y = (value: number) => top + (yHigh - value) / Math.max(0.01, yHigh - yLow) * plotHeight
+  const maxDrawdown = Math.max(1, ...points.map(point => Math.abs(Number(point.drawdown_52w || 0))))
+  return (
+    <div className="rounded-lg border border-border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-medium text-foreground">收益—风险象限</h3>
+        <span className="text-[10px] text-muted">横轴：20日波动 · 纵轴：区间收益 · 气泡：回撤</span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="mt-2 h-60 w-full" role="img"
+        aria-label="三地宽基收益与风险象限图">
+        {[0, 0.5, 1].map(ratio => {
+          const value = yLow + (yHigh - yLow) * ratio
+          return <g key={ratio}>
+            <line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className="stroke-border" strokeDasharray="3 5" />
+            <text x={left - 7} y={y(value) + 3} textAnchor="end" className="fill-current text-[9px] text-muted">{value.toFixed(1)}%</text>
+          </g>
+        })}
+        <line x1={left} x2={width - right} y1={y(0)} y2={y(0)} className="stroke-muted/60" />
+        {points.map(point => {
+          const value = Number(point.period_return_pct)
+          const volatility = Number(point.volatility_20d)
+          const radius = 6 + Math.abs(Number(point.drawdown_52w || 0)) / maxDrawdown * 7
+          return <g key={point.market}>
+            <circle cx={x(volatility)} cy={y(value)} r={radius} fill={MARKET_COLORS[point.market]} opacity={0.78} />
+            <text x={x(volatility)} y={y(value) - radius - 6} textAnchor="middle" className="fill-current text-[10px] font-medium text-foreground">{point.name}</text>
+            <text x={x(volatility)} y={y(value) + radius + 12} textAnchor="middle" className="fill-current text-[9px] text-muted">{signed(value)}% · {fmt(volatility)}%</text>
+          </g>
+        })}
+        {[xLow, (xLow + xHigh) / 2, xHigh].map(value => (
+          <text key={value} x={x(value)} y={height - 8} textAnchor={value === xLow ? 'start' : value === xHigh ? 'end' : 'middle'} className="fill-current text-[9px] text-muted">{value.toFixed(1)}%</text>
+        ))}
+      </svg>
+      <p className="text-[10px] leading-4 text-muted">位置仅描述所选区间的收益与风险，不构成跨市场买卖建议；不同币种收益未做汇率换算。</p>
+    </div>
+  )
+}
+
+function MarketLeadership({ markets }: { markets: { name: string; period_return_pct?: number; volatility_20d?: number; drawdown_52w?: number }[] }) {
+  const available = markets.filter(market => typeof market.period_return_pct === 'number')
+  if (!available.length) return null
+  const leader = [...available].sort((left, right) => Number(right.period_return_pct) - Number(left.period_return_pct))[0]
+  const calmest = [...available].sort((left, right) => Number(left.volatility_20d) - Number(right.volatility_20d))[0]
+  const deepest = [...available].sort((left, right) => Number(left.drawdown_52w) - Number(right.drawdown_52w))[0]
+  return (
+    <div className="grid gap-2 rounded-lg border border-border bg-base/30 p-3 text-xs sm:grid-cols-3">
+      <div><span className="text-muted">区间收益领先</span><div className="mt-1 font-medium text-foreground">{leader.name} · <span className={Number(leader.period_return_pct) >= 0 ? 'text-bull' : 'text-bear'}>{signed(leader.period_return_pct)}%</span></div></div>
+      <div><span className="text-muted">20日波动最低</span><div className="mt-1 font-medium text-foreground">{calmest.name} · {fmt(calmest.volatility_20d)}%</div></div>
+      <div><span className="text-muted">52周回撤最深</span><div className="mt-1 font-medium text-foreground">{deepest.name} · {fmt(deepest.drawdown_52w)}%</div></div>
+    </div>
+  )
+}
+
 export function IndexMarketOverview() {
   const query = useQuery({
     queryKey: ['pbcio', 'index-market-overview'],
@@ -57,6 +133,8 @@ export function IndexMarketOverview() {
               </div>
             ))}
           </div>
+          <MarketLeadership markets={data.markets} />
+          <MarketRiskReturnChart markets={data.markets} />
           {data.available && data.series.length >= 2 && (
             <div className="rounded-lg border border-border p-3">
               <div className="mb-2 flex items-center justify-between gap-2">

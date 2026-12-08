@@ -142,9 +142,9 @@ it('shows a three-market broad index overview before drilling into a single inde
     generation: 67,
     note: '只在共同已发布交易日归一。',
     markets: [
-      { symbol: '000300.SH', name: '沪深300', market: 'CN', available: true, latest_date: '2026-12-08', period_return_pct: 12.3, volatility_20d: 18.2, drawdown_52w: -20.7 },
-      { symbol: 'HSI.HK', name: '恒生指数', market: 'HK', available: true, latest_date: '2026-12-08', period_return_pct: 8.1, volatility_20d: 21.4, drawdown_52w: -12.5 },
-      { symbol: 'SPX.US', name: '标普500', market: 'US', available: true, latest_date: '2026-12-07', period_return_pct: 5.6, volatility_20d: 27.3, drawdown_52w: -7.6 },
+      { symbol: '000300.SH', name: '沪深300', market: 'CN', available: true, latest_date: '2026-12-08', period_return_pct: -13.15, volatility_20d: 18.31, drawdown_52w: -20.67 },
+      { symbol: 'HSI.HK', name: '恒生指数', market: 'HK', available: true, latest_date: '2026-12-08', period_return_pct: -12.47, volatility_20d: 16.9, drawdown_52w: -19.36 },
+      { symbol: 'SPX.US', name: '标普500', market: 'US', available: true, latest_date: '2026-12-07', period_return_pct: 5.49, volatility_20d: 27.27, drawdown_52w: -7.63 },
     ],
     series: [
       { symbol: '沪深300', price_basis: 'price_index', currency: 'CNY', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 112.3 }] },
@@ -161,6 +161,9 @@ it('shows a three-market broad index overview before drilling into a single inde
   expect(host.textContent).toContain('标普500')
   expect(host.textContent).toContain('共同日期归一走势')
   expect(host.textContent).toContain('240 个共同日')
+  expect(host.textContent).toContain('收益—风险象限')
+  expect(host.textContent).toContain('区间收益领先')
+  expect(host.textContent).toContain('标普500 · +5.49%')
 })
 
 it('shows an actionable index-specific gap and the existing source update entry', async () => {
