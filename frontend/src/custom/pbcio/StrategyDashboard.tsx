@@ -114,6 +114,51 @@ function RunReliabilityPanel({ rows }: { rows: QuantDashboardStrategy[] }) {
   </section>
 }
 
+function ModelIterationPanel({ rows }: { rows: QuantDashboardStrategy[] }) {
+  const available = rows.filter(row => row.model_iteration?.available === true)
+  const pending = available.filter(row => row.model_iteration?.ready_for_activation === true)
+  const maximum = Math.max(0.1, ...available.map(row => Math.abs(Number((row.model_iteration?.replay as ResearchRow | undefined)?.simulation_return_pct || 0))))
+  const shortHash = (value: unknown) => typeof value === 'string' && value
+    ? value.slice(0, 10) + '…' + value.slice(-6)
+    : '—'
+  const decision = (value: unknown) => value === 'active' ? '候选已启用' : value === 'pending_activation' ? '已验证，待发布' : '需复核'
+  return <section aria-label="模型迭代与候选验证" className="space-y-3 rounded-lg border border-border p-4">
+    <div><h3 className="font-medium">模型迭代与候选验证</h3><p className="mt-1 text-xs text-secondary">候选通过训练回放验证不等于已替换运行模型；发布与回退仍在单策略详情中人工执行。</p></div>
+    <Metrics items={[
+      { label: '已验证候选', value: `${available.length} 套`, note: 'V3 / V6 / T5' },
+      { label: '待发布', value: `${pending.length} 套`, note: '候选校验通过但当前模型未替换' },
+      { label: '治理口径', value: '训练 → 验证 → 人工发布', note: '回退保留原模型指针' },
+    ]} />
+    <div className="space-y-3">
+      {available.map(row => {
+        const model = row.model_iteration || {}
+        const replay = (model.replay || {}) as ResearchRow
+        const value = Number(replay.simulation_return_pct || 0)
+        const width = Math.abs(value) / maximum * 50
+        const candidateReady = model.ready_for_activation === true
+        return <div key={row.id} className="grid gap-3 border-t border-border pt-3 first:border-0 first:pt-0 xl:grid-cols-[6rem_minmax(0,1.1fr)_minmax(0,1fr)_minmax(14rem,0.9fr)] xl:items-center">
+          <div><div className="font-medium">{row.name}</div><span className={`mt-1 inline-block rounded px-2 py-1 text-xs ${candidateReady ? 'bg-warning/10 text-warning' : 'bg-elevated text-secondary'}`}>{decision(model.decision)}</span></div>
+          <div className="grid gap-1 text-xs">
+            <span className="text-secondary">运行模型 <code title={String(model.active_version || '')} className="text-foreground">{shortHash(model.active_version)}</code></span>
+            <span className="text-secondary">候选模型 <code title={String(model.candidate_version || '')} className="text-foreground">{shortHash(model.candidate_version)}</code></span>
+            <span className="text-secondary">训练输入 {String(model.input_as_of || '—')} · 验证信号日 {String(model.validation_signal_date || '—')}</span>
+          </div>
+          <div className="space-y-1 text-xs text-secondary">
+            <div>回放 {String(replay.start_date || '—')} → {String(replay.end_date || '—')}</div>
+            <div>{Number(replay.days || 0)} 个交易日 · {Number(replay.trades || 0).toLocaleString('zh-CN')} 笔成交</div>
+            <div>验证状态 {String(model.validation_status || '—')} · 信号 {Number(model.validation_signal_count || 0).toLocaleString('zh-CN')} 条</div>
+          </div>
+          <div className="space-y-1">
+            <div className="relative h-2.5 overflow-hidden rounded-full bg-elevated"><div className="absolute top-0 h-full rounded-full bg-accent/75" style={{ left: value >= 0 ? '50%' : (50 - width) + '%', width: Math.max(2, width) + '%' }} /></div>
+            <div className="flex justify-between text-xs"><span className="text-secondary">候选验证回放</span><span className={value >= 0 ? 'text-danger' : 'text-success'}>{value > 0 ? '+' : ''}{formatNumber(value, 2)}%</span></div>
+          </div>
+        </div>
+      })}
+    </div>
+    {!available.length && <p className="text-sm text-secondary">尚无已验证模型候选。</p>}
+  </section>
+}
+
 function dashboardRows(rows: QuantDashboardStrategy[]): ResearchRow[] {
   return rows.map(row => {
     const latest = row.latest_run || {}
@@ -175,6 +220,7 @@ export function StrategyDashboard({ onSelect }: { onSelect?: (strategyId: string
       </div>
       <SignalChangePanel rows={strategies} />
       <RunReliabilityPanel rows={strategies} />
+      <ModelIterationPanel rows={strategies} />
       <Records
         rows={dashboardRows(strategies)}
         columns={[

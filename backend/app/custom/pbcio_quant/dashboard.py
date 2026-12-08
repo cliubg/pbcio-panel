@@ -222,6 +222,48 @@ def run_reliability(rows: list[dict[str, Any]], limit: int = 12) -> dict[str, An
     }
 
 
+def model_iteration(
+    active_model: Any, training_result: dict[str, Any] | None, *,
+    run_id: str | None = None, trained_at: Any = None,
+) -> dict[str, Any]:
+    """Describe the latest candidate without treating validation as deployment."""
+    if not isinstance(training_result, dict):
+        return {"available": False, "reason": "尚无已验证候选"}
+    candidate = training_result.get("candidate") if isinstance(training_result.get("candidate"), dict) else {}
+    validation = training_result.get("validation") if isinstance(training_result.get("validation"), dict) else {}
+    replay = validation.get("replay") if isinstance(validation.get("replay"), dict) else {}
+    candidate_hash = str(candidate.get("sha256") or training_result.get("model_version") or "")
+    active_hash = str(active_model or "")
+    validation_status = str(validation.get("status") or "")
+    active_matches = bool(active_hash and candidate_hash and active_hash == candidate_hash)
+    ready = validation_status == "passed" and bool(candidate_hash) and not active_matches
+    return {
+        "available": bool(candidate_hash),
+        "reason": None if candidate_hash else "候选缺少模型校验值",
+        "active_version": active_hash or None,
+        "candidate_version": candidate_hash or None,
+        "candidate_run_id": run_id,
+        "trained_at": trained_at,
+        "input_as_of": training_result.get("input_as_of"),
+        "validation_status": validation_status or None,
+        "validation_signal_date": validation.get("signal_date"),
+        "validation_signal_count": validation.get("signal_count"),
+        "active_matches_candidate": active_matches,
+        "ready_for_activation": ready,
+        "decision": "active" if active_matches else "pending_activation" if ready else "review",
+        "replay": {
+            "status": replay.get("status"),
+            "start_date": replay.get("start_date"),
+            "end_date": replay.get("end_date"),
+            "days": replay.get("days"),
+            "trades": replay.get("trades"),
+            "cash_error": replay.get("cash_error"),
+            "simulation_return_pct": _finite(replay.get("simulation_return")) * 100
+            if replay.get("simulation_return") is not None else None,
+        },
+    }
+
+
 def sampled_points(points: list[dict[str, Any]], limit: int = 320) -> list[dict[str, Any]]:
     if len(points) <= limit:
         return points

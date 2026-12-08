@@ -18,6 +18,7 @@ from app.api.auth import require_management
 from app.custom.pbcio_quant.dashboard import (
     aligned_comparison,
     curve_metrics,
+    model_iteration,
     nav_points,
     run_reliability,
     signal_change,
@@ -549,6 +550,7 @@ def test_dashboard_returns_source_metrics_and_never_merges_account_curves(tmp_pa
     assert row["signal_count"] == 1
     assert row["signal_change"]["available"] is False
     assert row["run_health"]["available"] is True
+    assert row["model_iteration"]["available"] is False
     assert row["top_signals"][0]["symbol"] == "600000.SH"
     assert row["curve"]["return_pct"] == pytest.approx(-1.0)
     assert row["curve"]["max_drawdown_pct"] == pytest.approx(-(1 - 99 / 102) * 100)
@@ -642,6 +644,31 @@ def test_run_reliability_counts_halts_and_measures_failure_streak():
     assert result["success_rate_pct"] == pytest.approx(25)
     assert result["failure_streak"] == 2
     assert [row["id"] for row in result["states"]] == ["c", "s", "h", "f"]
+
+
+def test_model_iteration_keeps_validation_separate_from_activation():
+    result = {
+        "input_as_of": "2026-12-04",
+        "candidate": {"sha256": "b" * 64},
+        "validation": {
+            "status": "passed", "signal_date": "2026-12-04", "signal_count": 1800,
+            "replay": {
+                "status": "passed", "start_date": "2026-12-02", "end_date": "2026-12-04",
+                "days": 3, "trades": 189, "cash_error": 1e-9, "simulation_return": 0.0123,
+            },
+        },
+    }
+    pending = model_iteration("a" * 64, result, run_id="c" * 24, trained_at="2026-12-06T00:00:00Z")
+    assert pending["ready_for_activation"] is True
+    assert pending["decision"] == "pending_activation"
+    assert pending["active_matches_candidate"] is False
+    assert pending["replay"]["simulation_return_pct"] == pytest.approx(1.23)
+    active = model_iteration("b" * 64, result)
+    assert active["ready_for_activation"] is False
+    assert active["decision"] == "active"
+    invalid = model_iteration("a" * 64, {**result, "validation": {"status": "failed"}})
+    assert invalid["ready_for_activation"] is False
+    assert invalid["decision"] == "review"
 
 
 def test_nav_curve_metrics_reject_empty_sections_and_keep_explicit_drawdown():

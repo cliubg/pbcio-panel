@@ -652,6 +652,13 @@ it('renders the cross-strategy status, curve comparison and drawdown risks in on
             { id: 's3', mode: 'infer', status: 'succeeded', health: 'HEALTHY', finished_at: '2026-12-08T09:00:00Z' },
           ],
         },
+        model_iteration: {
+          available: true, active_version: 'a'.repeat(64), candidate_version: 'b'.repeat(64),
+          candidate_run_id: 'candidate-run', input_as_of: '2026-12-04', validation_status: 'passed',
+          validation_signal_date: '2026-12-04', validation_signal_count: 1800,
+          ready_for_activation: true, decision: 'pending_activation',
+          replay: { start_date: '2026-12-02', end_date: '2026-12-04', days: 3, trades: 189, simulation_return_pct: 1.23 },
+        },
       },
       {
         id: 'V6', name: 'V6', status: 'WATCH', input_as_of: '2026-12-08', signal_count: 1800,
@@ -684,6 +691,9 @@ it('renders the cross-strategy status, curve comparison and drawdown risks in on
   expect(host.textContent).toContain('000001.SZ')
   expect(host.textContent).toContain('运行可靠性')
   expect(host.textContent).toContain('成功 3/4')
+  expect(host.textContent).toContain('模型迭代与候选验证')
+  expect(host.textContent).toContain('已验证，待发布')
+  expect(host.textContent).toContain('+1.23%')
   const first = host.querySelector('[aria-label="策略跟踪总览"] tbody button') as HTMLButtonElement
   await act(async () => first.click())
   expect(selected).toEqual(['V3'])

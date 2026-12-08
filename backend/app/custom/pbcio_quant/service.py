@@ -31,6 +31,7 @@ from app.services.sse_sessions import SSE_COVERED_YEARS, published_sse_sessions
 from .dashboard import (
     aligned_comparison,
     curve_metrics,
+    model_iteration,
     nav_points,
     run_reliability,
     sampled_points,
@@ -357,6 +358,14 @@ class QuantService:
                     "ORDER BY COALESCE(finished_at,created_at) DESC,rowid DESC LIMIT 12",
                     (strategy_id,),
                 ).fetchall()
+            with self._db() as db:
+                candidate_row = db.execute(
+                    "SELECT * FROM runs WHERE strategy_id=? AND mode='train' AND status='succeeded' "
+                    "AND json_extract(result,'$.candidate.sha256') IS NOT NULL "
+                    "ORDER BY finished_at DESC,rowid DESC LIMIT 1",
+                    (strategy_id,),
+                ).fetchone()
+            candidate = self._run_record(candidate_row) if candidate_row else None
             signals = result.get("signals", []) if isinstance(result.get("signals"), list) else []
             eligible = [row for row in signals if isinstance(row, dict)]
             eligible.sort(key=signal_sort_value, reverse=True)
@@ -403,6 +412,10 @@ class QuantService:
                     result, (previous_signal or {}).get("result"),
                 ),
                 "run_health": run_reliability([dict(row) for row in reliability_rows]),
+                "model_iteration": model_iteration(
+                    summary.get("model_version"), (candidate or {}).get("result"),
+                    run_id=(candidate or {}).get("id"), trained_at=(candidate or {}).get("finished_at"),
+                ),
                 "top_signals": [
                     {
                         "symbol": str(row.get("symbol") or row.get("code") or row.get("ts_code") or ""),
