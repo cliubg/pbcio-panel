@@ -191,7 +191,11 @@ function InstrumentChart({ symbol, start, end, isIndex = false }: { symbol: stri
       ['daily', '日线技术'], ['week', '周线'], ['month', '月线'],
       ...(/\.(SH|SZ|BJ)$/.test(symbol) ? [['native', '日线与分时'] as const] : []),
     ]} onChange={setFrequency} />
-    <Notice error={history.error} loading={history.isLoading} empty={!history.isLoading && !history.data?.rows.length ? history.data?.reason || '尚无该区间的已发布日线，请在数据管理同步该标的。' : undefined} />
+    <Notice error={history.error} loading={history.isLoading} empty={!history.isLoading && !history.data?.rows.length
+      ? history.data?.reason || (isIndex
+        ? `当前来源尚未发布 ${symbol} 在本区间的日线。A股指数会优先读取本机指数仓库；港美股指数或新标的请点右上角“来源与更新”，选择数据源并同步该指数。`
+        : '尚无该区间的已发布日线，请在数据管理同步该标的。')
+      : undefined} />
     {!!history.data?.rows.length && history.data.rows.length < 30 && <p className="text-xs text-secondary">所选区间实际发布 {history.data.rows.length} 个观察日，未以零变动代替未取得的历史；上市、停牌及来源覆盖需分别核对。</p>}
     {!!closeOnlyRows.length && <>
       <LineChart rows={closeOnlyRows} field="close" scope={symbol + '-close-' + frequency}

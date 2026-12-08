@@ -1070,7 +1070,12 @@ class ResearchService:
             retained = [row for row in rows if row["date"] < halt_start or (resume and row["date"] >= resume) or (not latest and last_observed and row["date"] > last_observed)]
             isolated += len(rows) - len(retained)
             rows = retained
-        if not rows and dataset == "daily" and self.repository and symbol and not selected_source:
+        selected_has_entity = bool(
+            selected_source
+            and symbol
+            and symbol in self.store.manifest()["datasets"].get("daily", {}).get(selected_source, {})
+        )
+        if not rows and dataset == "daily" and self.repository and symbol and not selected_has_entity:
             catalog = self.catalog(q=symbol, limit=5)["items"]
             hit = next((item for item in catalog if item["symbol"] == symbol and item.get("market") == "CN"), None)
             if hit:
@@ -1080,6 +1085,8 @@ class ResearchService:
                     **row, "date": str(row["date"]), "source": "tsp", "currency": "CNY", "market": "CN",
                     "price_basis": "price_index" if kind == "index" else "qfq",
                 } for row in frame.to_dicts()]
+                if rows:
+                    selected_source = "tsp"
         summary = observation_summary(rows, "close" if dataset == "daily" else "value", relative=dataset != "yield_curve" and not any(row.get("unit") in {"ratio", "bp", "percent"} for row in rows)) if dataset in {"daily", "series", "yield_curve"} else {}
         if dataset == "fund_holdings":
             verified = self.fund_holdings.summary_rows(self.store.manifest(), rows)

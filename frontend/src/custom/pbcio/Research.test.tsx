@@ -119,6 +119,13 @@ it('renders the merged index research page with A/HK/US market tabs', async () =
   expect(buttons).toContain('美股')
 })
 
+it('shows an actionable index-specific gap and the existing source update entry', async () => {
+  await mount(<IndexResearch />, '/research/indices?market=HK&symbol=HSI.HK')
+  expect(host.textContent).toContain('A股指数会优先读取本机指数仓库')
+  expect(host.textContent).toContain('选择数据源并同步该指数')
+  expect(host.textContent).toContain('来源与更新')
+})
+
 it('opens an index detail from the full directory and returns without losing its filters', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', compiler: '中证指数有限公司', day_change_pct: -1.333547, latest_date: '2026-12-04' }], total: 1 })
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })
