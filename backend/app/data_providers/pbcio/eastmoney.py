@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from html import unescape
 from typing import Any
 
@@ -40,11 +40,68 @@ def parse_fund_classifications(content: str) -> list[dict[str, Any]]:
     return rows
 
 
+_INDEX_MARKETS = {".SH": 1, ".SZ": 0, ".BJ": 0, ".HK": 100, ".US": 100}
+_INDEX_CURRENCIES = {"CN": "CNY", "HK": "HKD", "US": "USD"}
+
+
+def eastmoney_index_secid(symbol: str) -> tuple[str, str, str]:
+    """Map an internal index symbol to the Eastmoney secid, market and native code."""
+    text = str(symbol or "").strip().upper()
+    code, _, suffix = text.partition(".")
+    market_code = _INDEX_MARKETS.get("." + suffix)
+    if not code or market_code is None:
+        raise SourceError("eastmoney", "input", "该指数代码没有对应的东方财富市场标识")
+    market = "CN" if market_code in (0, 1) else suffix
+    return f"{market_code}.{code}", market, code
+
+
+def normalize_eastmoney_index_kline(
+    symbol: str, payload: dict[str, Any], start: date, end: date
+) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or payload.get("rc") != 0 or not isinstance(payload.get("data"), dict):
+        raise SourceError("eastmoney", "invalid_data", "东方财富指数日线返回格式无效")
+    data = payload["data"]
+    klines = data.get("klines")
+    if not isinstance(klines, list):
+        raise SourceError("eastmoney", "invalid_data", "东方财富指数日线缺少数据列表")
+    _, market, native_code = eastmoney_index_secid(symbol)
+    rows, seen = [], set()
+    for line in klines:
+        fields = str(line or "").split(",")
+        if len(fields) < 8:
+            raise SourceError("eastmoney", "invalid_data", "东方财富指数日线字段不完整")
+        stamp = iso_date(fields[0])
+        values = [numeric(value) for value in fields[1:7]]
+        if not stamp or any(value is None for value in values):
+            raise SourceError("eastmoney", "invalid_data", "东方财富指数日线数值无法解析")
+        day = date.fromisoformat(stamp)
+        if day < start or day > end:
+            raise SourceError("eastmoney", "date_mismatch", "东方财富指数日线超出请求区间")
+        open_price, close_price, high, low, volume, amount = values
+        if close_price <= 0 or high < low or open_price <= 0:
+            raise SourceError("eastmoney", "invalid_data", "东方财富指数日线价格无效")
+        if stamp in seen:
+            raise SourceError("eastmoney", "invalid_data", "东方财富指数日线包含重复日期")
+        seen.add(stamp)
+        rows.append({
+            "symbol": symbol.upper(), "native_symbol": native_code, "date": stamp,
+            "open": open_price, "high": high, "low": low, "close": close_price,
+            "volume": volume, "amount": amount, "market": market,
+            "asset_type": "index", "currency": _INDEX_CURRENCIES[market],
+            "price_basis": "price_index", "source": "eastmoney",
+            "record_id": f"{symbol.upper()}|{stamp}",
+        })
+    rows.sort(key=lambda row: row["date"])
+    return rows
+
+
 class EastmoneyProvider(ResearchProvider):
     name = "eastmoney"
-    datasets = ("fund_classifications", "fund_holdings", "fund_assets", "fund_filings")
+    datasets = ("fund_classifications", "fund_holdings", "fund_assets", "fund_filings", "daily")
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> FetchResult:
+        if dataset == "daily":
+            return self._index_daily(dict(params or {}))
         if dataset == "fund_holdings":
             return self._holdings(dict(params or {}))
         if dataset == "fund_assets":
@@ -69,6 +126,24 @@ class EastmoneyProvider(ResearchProvider):
             source_url=url, directory_last_modified=response.headers.get("Last-Modified"),
             retrieved_at=datetime.now(UTC).isoformat(),
         )
+
+    def _index_daily(self, params: dict[str, Any]) -> FetchResult:
+        symbol = str(params.get("symbol") or "").strip().upper()
+        end = date.fromisoformat(str(params.get("end_date") or params.get("date") or date.today()))
+        start_text = params.get("start_date")
+        start = date.fromisoformat(str(start_text)) if start_text else end - timedelta(days=365 * 3)
+        if start > end:
+            raise SourceError(self.name, "input", "指数日线起止日期无效")
+        secid, _, _ = eastmoney_index_secid(symbol)
+        url = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+        payload = self.get_json(url, params={
+            "secid": secid, "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58", "klt": 101, "fqt": 1,
+            "beg": start.strftime("%Y%m%d"), "end": end.strftime("%Y%m%d"),
+        }, headers={"Referer": "https://quote.eastmoney.com/"})
+        rows = normalize_eastmoney_index_kline(symbol, payload, start, end)
+        return self.result(rows, source_url=url, secid=secid,
+                           index_name=(payload.get("data") or {}).get("name"), frequency="daily")
 
     def _holdings(self, params: dict[str, Any]) -> FetchResult:
         symbol = str(params.get("symbol") or "")

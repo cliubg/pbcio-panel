@@ -2,7 +2,7 @@
 
 PBCIO 把市场研究、资产比较、策略检验和数据更新放在同一套本地工作台。它基于 TSP v0.4.3，保留现有 A 股、回测和监控功能，再将股票、债券、外汇、商品和境内公募基金纳入统一的入口。Mac 窗口与浏览器可使用同一后台、数据目录、自选和策略台账。
 
-**当前正式版本 0.1.4。** 范围不含美股个股与六套策略；v1.0.0 为后续完整目标。`custom/quant-workbench` 提供开发候选和对应文档。[安装与首次运行](docs/guide/quick-start.md) · [使用指南](docs/guide/navigation.md) · [版本与发布状态](docs/guide/releases.md)
+**当前正式版本 0.1.5。** 范围不含美股个股与六套策略；v1.0.0 为后续完整目标。`custom/quant-workbench` 提供开发候选和对应文档。[安装与首次运行](docs/guide/quick-start.md) · [使用指南](docs/guide/navigation.md) · [版本与发布状态](docs/guide/releases.md)
 
 ## 你可以在这里做什么
 

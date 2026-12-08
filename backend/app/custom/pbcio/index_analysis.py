@@ -1,0 +1,259 @@
+"""Index analytics: fear & greed, equity risk premium and trend metrics.
+
+The module keeps pure calculations separate from storage so the API can return
+a compact, auditable analysis and the tests can use fixed fixtures.
+"""
+from __future__ import annotations
+
+import math
+from bisect import bisect_right
+from statistics import mean, pstdev
+from typing import Any
+
+from app.data_providers.pbcio.macro import TREASURY_CURVE_SYMBOL
+
+BOND_10Y = {"CN": "CGB.CN", "US": TREASURY_CURVE_SYMBOL}
+FEAR_GREED_BANDS = (
+    (20, "极度恐惧"), (40, "恐惧"), (60, "中性"), (80, "贪婪"), (101, "极度贪婪"),
+)
+
+
+def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
+    return max(low, min(high, value))
+
+
+def _percent_rank(values: list[float], value: float) -> float:
+    if not values:
+        return 50.0
+    return 100.0 * sum(1 for item in values if item <= value) / len(values)
+
+
+def _closes(rows: list[dict[str, Any]]) -> list[tuple[str, float]]:
+    points = []
+    for row in rows:
+        close = row.get("close")
+        day = str(row.get("date") or "")
+        if isinstance(close, (int, float)) and close > 0 and day:
+            points.append((day, float(close)))
+    points.sort(key=lambda item: item[0])
+    dedup = {}
+    for day, close in points:
+        dedup[day] = close
+    return sorted(dedup.items())
+
+
+def _rsi(closes: list[float], period: int = 14) -> float | None:
+    if len(closes) < period + 1:
+        return None
+    gains, losses = [], []
+    for previous, current in zip(closes[-period - 1:-1], closes[-period:], strict=False):
+        change = current - previous
+        gains.append(max(change, 0.0))
+        losses.append(max(-change, 0.0))
+    average_gain, average_loss = mean(gains), mean(losses)
+    if average_loss == 0:
+        return 100.0
+    rs = average_gain / average_loss
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+def _annualized_vol(closes: list[float], period: int = 20) -> float | None:
+    if len(closes) < period + 1:
+        return None
+    returns = [math.log(current / previous) for previous, current in zip(closes[-period - 1:-1], closes[-period:], strict=False)]
+    if len(returns) < 2:
+        return None
+    return pstdev(returns) * math.sqrt(252) * 100.0
+
+
+def _bond_series(rows: list[dict[str, Any]]) -> list[tuple[str, float]]:
+    points = []
+    for row in rows:
+        term = row.get("term_years")
+        value = row.get("yield")
+        day = str(row.get("date") or "")
+        if not day or not isinstance(value, (int, float)):
+            continue
+        if term is not None and abs(float(term) - 10.0) > 1e-6:
+            continue
+        points.append((day, float(value)))
+    points.sort(key=lambda item: item[0])
+    dedup = {}
+    for day, value in points:
+        dedup[day] = value
+    return sorted(dedup.items())
+
+
+def _value_on_or_before(series: list[tuple[str, float]], day: str) -> float | None:
+    if not series:
+        return None
+    index = bisect_right([item[0] for item in series], day) - 1
+    return series[index][1] if index >= 0 else None
+
+
+def fear_greed(rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    points = _closes(rows)
+    closes = [close for _, close in points]
+    if len(closes) < 130:
+        return {"available": False, "reason": "至少需要 130 个交易日才能计算恐贪指数"}
+    histories = []
+    for index in range(124, len(closes)):
+        window = closes[index - 124:index + 1]
+        histories.append(closes[index] / mean(window) - 1)
+    momentum_value = histories[-1]
+    components = [{
+        "key": "momentum", "label": "价格动量", "available": True,
+        "value": momentum_value * 100, "unit": "%",
+        "score": _percent_rank(histories, momentum_value),
+        "note": "收盘价相对 125 日均线的偏离在历史分布中的位置",
+    }]
+    vol_history = []
+    for index in range(20, len(closes)):
+        value = _annualized_vol(closes[:index + 1])
+        if value is not None:
+            vol_history.append(value)
+    if vol_history:
+        vol_value = vol_history[-1]
+        components.append({
+            "key": "volatility", "label": "波动率", "available": True,
+            "value": vol_value, "unit": "%",
+            "score": 100.0 - _percent_rank(vol_history, vol_value),
+            "note": "20 日年化波动率的历史分位，越高越恐惧",
+        })
+    high_52 = max(closes[-252:])
+    drawdown = closes[-1] / high_52 - 1.0
+    components.append({
+        "key": "strength", "label": "价格强度", "available": True,
+        "value": drawdown * 100, "unit": "%",
+        "score": _clamp(100.0 + drawdown * 200.0),
+        "note": "距 52 周高点的回撤，回撤越深越恐惧",
+    })
+    rsi = _rsi(closes)
+    if rsi is not None:
+        components.append({
+            "key": "rsi", "label": "RSI(14)", "available": True,
+            "value": rsi, "unit": "", "score": _clamp(rsi),
+            "note": "14 日相对强弱指标",
+        })
+    bond = _bond_series(bond_rows)
+    if bond and len(closes) > 20:
+        current_day = points[-1][0]
+        twenty_days_ago = points[-21][0]
+        equity_return = closes[-1] / closes[-21] - 1.0
+        current_yield = _value_on_or_before(bond, current_day)
+        prior_yield = _value_on_or_before(bond, twenty_days_ago)
+        if current_yield is not None and prior_yield is not None:
+            bond_return = -8.0 * (current_yield - prior_yield) / 100.0
+            components.append({
+                "key": "safe_haven", "label": "避险需求", "available": True,
+                "value": (equity_return - bond_return) * 100, "unit": "%",
+                "score": _clamp(50.0 + (equity_return - bond_return) * 500.0),
+                "note": "20 日股指收益相对 10 年期国债价格变动（久期按 8 年估算）",
+            })
+    else:
+        components.append({
+            "key": "safe_haven", "label": "避险需求", "available": False,
+            "note": "需要 10 年期国债收益率；请先在数据源同步中债或美国财政部曲线",
+        })
+    available = [component for component in components if component.get("available")]
+    score = mean(component["score"] for component in available)
+    label = next(name for threshold, name in FEAR_GREED_BANDS if score < threshold)
+    return {
+        "available": True, "score": round(score, 1), "label": label,
+        "components": components, "as_of": points[-1][0],
+        "observations": len(closes),
+        "note": "简化版恐贪指数，纳入动量、波动率、价格强度、RSI 和避险需求；未纳入 CNN 原始的看跌/看涨比、VIX、垃圾债需求和纽交所高低点广度。",
+    }
+
+
+def equity_risk_premium(
+    valuation_rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]]
+) -> dict[str, Any]:
+    pe_points = []
+    for row in valuation_rows:
+        pe = row.get("pe")
+        day = str(row.get("date") or "")
+        if isinstance(pe, (int, float)) and pe > 0 and day:
+            pe_points.append((day, float(pe), row.get("long_rate")))
+    pe_points.sort(key=lambda item: item[0])
+    if not pe_points:
+        return {"available": False, "reason": "缺少指数市盈率；请先同步中证指数 PE 或标普 500 长期估值"}
+    bond = _bond_series(bond_rows)
+    bond_source = "国债曲线"
+    if not bond:
+        bond = [(day, float(long_rate)) for day, _, long_rate in pe_points
+                if isinstance(long_rate, (int, float))]
+        bond_source = "标普 500 长期估值内的长期国债利率"
+        if not bond:
+            return {"available": False, "reason": "缺少 10 年期国债收益率；请先同步中债或美国财政部曲线"}
+    series = []
+    for day, pe, _ in pe_points:
+        bond_yield = _value_on_or_before(bond, day)
+        if bond_yield is None:
+            continue
+        series.append({"date": day, "erp": 100.0 / pe - bond_yield, "pe": pe, "bond_yield": bond_yield})
+    if not series:
+        return {"available": False, "reason": "市盈率与国债收益率没有重叠日期"}
+    values = [item["erp"] for item in series]
+    latest = series[-1]
+    result = {
+        "available": True, "latest": round(latest["erp"], 2),
+        "latest_date": latest["date"], "latest_pe": round(latest["pe"], 2),
+        "latest_bond_yield": round(latest["bond_yield"], 2),
+        "samples": len(values), "bond_source": bond_source,
+        "series": series[-60:],
+    }
+    if len(values) >= 12:
+        average = mean(values)
+        deviation = pstdev(values)
+        result.update({
+            "mean": round(average, 2), "std": round(deviation, 2),
+            "zscore": round((latest["erp"] - average) / deviation, 2) if deviation else None,
+            "percentile": round(_percent_rank(values, latest["erp"]), 1),
+            "band_low": round(average - deviation, 2), "band_high": round(average + deviation, 2),
+        })
+    return result
+
+
+def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    points = _closes(rows)
+    closes = [close for _, close in points]
+    if len(closes) < 2:
+        return {"available": False, "reason": "缺少指数日线"}
+    def momentum(period: int) -> float | None:
+        return (closes[-1] / closes[-period - 1] - 1.0) * 100.0 if len(closes) > period else None
+    result = {
+        "available": True, "as_of": points[-1][0], "observations": len(closes),
+        "close": round(closes[-1], 2),
+        "momentum_20d": momentum(20), "momentum_60d": momentum(60),
+        "volatility_20d": _annualized_vol(closes),
+        "rsi_14": _rsi(closes),
+        "drawdown_52w": (closes[-1] / max(closes[-252:]) - 1.0) * 100.0 if len(closes) >= 20 else None,
+        "ma20_deviation": (closes[-1] / mean(closes[-20:]) - 1.0) * 100.0 if len(closes) >= 20 else None,
+        "ma60_deviation": (closes[-1] / mean(closes[-60:]) - 1.0) * 100.0 if len(closes) >= 60 else None,
+    }
+    for key in ("momentum_20d", "momentum_60d", "volatility_20d", "rsi_14", "drawdown_52w", "ma20_deviation", "ma60_deviation"):
+        if result[key] is not None:
+            result[key] = round(result[key], 2)
+    return result
+
+
+def analyze(store, symbol: str, bond_market: str = "CN") -> dict[str, Any]:
+    daily = store.rows("daily", symbol=symbol, limit=100000)
+    valuation = store.rows("index_valuation", symbol=symbol, limit=100000)
+    bond_symbol = BOND_10Y.get(bond_market)
+    bond = store.rows("yield_curve", symbol=bond_symbol, limit=100000) if bond_symbol else []
+    sources = {
+        "daily": sorted({str(row.get("source")) for row in daily if row.get("source")}),
+        "valuation": sorted({str(row.get("source")) for row in valuation if row.get("source")}),
+        "bond": sorted({str(row.get("source")) for row in bond if row.get("source")}),
+    }
+    result = {
+        "symbol": symbol, "bond_market": bond_market,
+        "fear_greed": fear_greed(daily, bond),
+        "erp": equity_risk_premium(valuation, bond),
+        "metrics": trend_metrics(daily), "sources": sources,
+    }
+    if not daily:
+        result["metrics"] = {"available": False, "reason": "没有该指数的日线；请先在数据源同步指数日线"}
+    return result

@@ -108,3 +108,68 @@ export interface QuantStrategy extends ResearchRow {
   latest_signals?: ResearchRow[]
   paper?: ResearchRow
 }
+
+export interface IndexAnalysisComponent {
+  key: string
+  label: string
+  available: boolean
+  value?: number
+  unit?: string
+  score?: number
+  note?: string
+}
+
+export interface FearGreedResult {
+  available: boolean
+  reason?: string
+  score?: number
+  label?: string
+  components?: IndexAnalysisComponent[]
+  as_of?: string
+  observations?: number
+  note?: string
+}
+
+export interface ErpSeriesPoint { date: string; erp: number; pe: number; bond_yield: number }
+
+export interface ErpResult {
+  available: boolean
+  reason?: string
+  latest?: number
+  latest_date?: string
+  latest_pe?: number
+  latest_bond_yield?: number
+  samples?: number
+  bond_source?: string
+  mean?: number
+  std?: number
+  zscore?: number
+  percentile?: number
+  band_low?: number
+  band_high?: number
+  series?: ErpSeriesPoint[]
+}
+
+export interface IndexTrendMetrics {
+  available: boolean
+  reason?: string
+  as_of?: string
+  observations?: number
+  close?: number
+  momentum_20d?: number
+  momentum_60d?: number
+  volatility_20d?: number
+  rsi_14?: number
+  drawdown_52w?: number
+  ma20_deviation?: number
+  ma60_deviation?: number
+}
+
+export interface IndexAnalysis {
+  symbol: string
+  bond_market: 'CN' | 'US'
+  fear_greed: FearGreedResult
+  erp: ErpResult
+  metrics: IndexTrendMetrics
+  sources: { daily: string[]; valuation: string[]; bond: string[] }
+}

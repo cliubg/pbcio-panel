@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '@/lib/api'
+import { IndexAnalysisPanel } from './IndexAnalysisPanel'
+
+let root: Root
+let host: HTMLDivElement
+let client: QueryClient
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  host = document.createElement('div'); document.body.append(host)
+  root = createRoot(host)
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  vi.spyOn(api, 'pbcioIndexAnalysis').mockResolvedValue({
+    symbol: '000300.SH', bond_market: 'CN',
+    fear_greed: {
+      available: true, score: 62.5, label: '贪婪', as_of: '2026-12-08', observations: 300,
+      components: [
+        { key: 'momentum', label: '价格动量', available: true, value: 1.2, unit: '%', score: 70, note: '125 日均线偏离' },
+        { key: 'volatility', label: '波动率', available: true, value: 18, unit: '%', score: 55, note: '20 日年化波动率' },
+        { key: 'safe_haven', label: '避险需求', available: false, note: '需要 10 年期国债收益率' },
+      ],
+      note: '简化版恐贪指数',
+    },
+    erp: {
+      available: true, latest: 2.4, latest_date: '2026-12-01', latest_pe: 13.1, latest_bond_yield: 1.8,
+      samples: 60, bond_source: '国债曲线', mean: 2.1, std: 0.6, percentile: 80, band_low: 1.5, band_high: 2.7,
+      series: [{ date: '2026-11-01', erp: 2.2, pe: 13.2, bond_yield: 1.8 }, { date: '2026-12-01', erp: 2.4, pe: 13.1, bond_yield: 1.8 }],
+    },
+    metrics: {
+      available: true, as_of: '2026-12-08', observations: 300, close: 4013.84,
+      momentum_20d: 1.5, momentum_60d: -2.1, volatility_20d: 18.9, rsi_14: 47.7,
+      drawdown_52w: -8.2, ma20_deviation: 0.3, ma60_deviation: -4.1,
+    },
+    sources: { daily: ['tsp'], valuation: ['csi'], bond: ['chinabond'] },
+  })
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  client.clear(); host.remove(); vi.restoreAllMocks()
+})
+
+it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
+  await act(async () => root.render(
+    <MemoryRouter><QueryClientProvider client={client}>
+      <IndexAnalysisPanel symbol="000300.SH" name="沪深300" />
+    </QueryClientProvider></MemoryRouter>,
+  ))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(host.textContent).toContain('指数分析')
+  expect(host.textContent).toContain('恐贪指数')
+  expect(host.textContent).toContain('贪婪')
+  expect(host.textContent).toContain('股债收益差')
+  expect(host.textContent).toContain('2.40')
+  expect(host.textContent).toContain('沪深300')
+  expect(host.textContent).toContain('20 日动量')
+  expect(host.querySelector('[aria-label="恐贪指数 62.5"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="股债收益差历史曲线"]')).not.toBeNull()
+})
