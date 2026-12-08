@@ -15,6 +15,7 @@ on:
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
       - 'frontend/**'
+      - 'packaging/third-party-notices/**'
       - 'packages/pbcio-host-core/**'
       - 'scripts/generate_manifest.py'
       - 'scripts/verify_pbcio_container.py'

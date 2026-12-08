@@ -68,9 +68,13 @@ def verify(url: str, commit: str, phase: str, password: str) -> dict:
         raise ValueError("容器缺少构建摘要")
 
     html = request("/")
-    script = re.search(rb'<script[^>]+src="(/assets/[^"]+\.js)"', html)
-    if b"<title>PBCIO" not in html or not script or not request(script[1].decode()):
-        raise ValueError("容器未提供可加载的 PBCIO 前端")
+    script = re.search(rb'<script[^>]+src="(/_static/[^/"]+/assets/[^"]+\.js)"', html)
+    if b"<title>PBCIO" not in html or not script:
+        raise ValueError("容器未提供 PBCIO 页面的版本化脚本地址")
+    bundle_path = script[1].decode()
+    bundle = request(bundle_path)
+    if not bundle or bundle.lstrip().startswith(b"<"):
+        raise ValueError("版本化地址未返回可加载的 JavaScript")
     catalog = json.loads(request("/api/settings/data-sources"))
     managed = catalog.get("managed", [])
     if not managed or catalog.get("errors"):
@@ -96,7 +100,7 @@ def verify(url: str, commit: str, phase: str, password: str) -> dict:
         raise ValueError("重建后未读回同一数据卷中的界面偏好")
     return {
         "phase": phase, "commit": commit, "product_version": version, "build_id": build_id,
-        "render_bundle": script[1].decode(), "source_catalog_size": len(managed),
+        "render_bundle": bundle_path, "source_catalog_size": len(managed),
     }
 
 

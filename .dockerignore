@@ -46,7 +46,8 @@ docs
 screenshots
 
 # ===== 桌面客户端打包(PyInstaller 专用, 与 Docker 部署无关) =====
-packaging
+packaging/*
+!packaging/third-party-notices
 backend/dist
 backend/build
 
