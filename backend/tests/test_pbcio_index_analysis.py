@@ -1,7 +1,10 @@
 from datetime import date, timedelta
 
+import pytest
+
 from app.custom.pbcio.index_analysis import (
     cross_market_erp,
+    cross_market_index_overview,
     equity_risk_premium,
     fear_greed,
     trend_metrics,
@@ -75,3 +78,48 @@ def test_cross_market_erp_preserves_the_missing_valuation_reason():
     by_symbol = {benchmark["symbol"]: benchmark for benchmark in result["benchmarks"]}
     assert by_symbol["SPX.US"]["combinations"]["CN"]["available"] is False
     assert "市盈率" in by_symbol["SPX.US"]["combinations"]["CN"]["reason"]
+
+
+def test_cross_market_index_overview_rebases_all_markets_on_common_published_dates():
+    result = cross_market_index_overview({
+        "000300.SH": [
+            {"date": "2026-01-01", "close": 100, "source": "csi", "price_basis": "raw"},
+            {"date": "2026-01-02", "close": 110, "source": "csi", "price_basis": "raw"},
+            {"date": "2026-01-03", "close": 115, "source": "csi", "price_basis": "raw"},
+            {"date": "2026-01-04", "close": 121, "source": "csi", "price_basis": "raw"},
+        ],
+        "HSI.HK": [
+            {"date": "2026-01-01", "close": 200, "source": "yahoo", "price_basis": "price_index"},
+            {"date": "2026-01-02", "close": 210, "source": "yahoo", "price_basis": "price_index"},
+            {"date": "2026-01-04", "close": 220, "source": "yahoo", "price_basis": "price_index"},
+        ],
+        "SPX.US": [
+            {"date": "2026-01-01", "close": 300, "source": "yahoo", "price_basis": "price_index"},
+            {"date": "2026-01-02", "close": 300, "source": "yahoo", "price_basis": "price_index"},
+            {"date": "2026-01-03", "close": 315, "source": "yahoo", "price_basis": "price_index"},
+            {"date": "2026-01-04", "close": 330, "source": "yahoo", "price_basis": "price_index"},
+        ],
+    })
+
+    assert result["available"] is True
+    assert (result["common_start"], result["common_end"], result["common_observations"]) == (
+        "2026-01-01", "2026-01-04", 3,
+    )
+    by_name = {series["symbol"]: series for series in result["series"]}
+    assert [point["value"] for point in by_name["沪深300"]["points"]] == pytest.approx([100, 110, 121])
+    assert [point["value"] for point in by_name["恒生指数"]["points"]] == pytest.approx([100, 105, 110])
+    assert [point["value"] for point in by_name["标普500"]["points"]] == pytest.approx([100, 100, 110])
+    assert {series["price_basis"] for series in result["series"]} == {"price_index"}
+    assert "warnings" not in result
+
+
+def test_cross_market_index_overview_names_a_missing_market_instead_of_filling_it():
+    result = cross_market_index_overview({
+        "000300.SH": daily_rows(30),
+        "HSI.HK": [],
+        "SPX.US": daily_rows(30),
+    })
+
+    by_name = {market["name"]: market for market in result["markets"]}
+    assert by_name["恒生指数"]["available"] is False
+    assert "日线" in by_name["恒生指数"]["reason"]

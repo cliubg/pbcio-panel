@@ -232,6 +232,40 @@ export interface IndexRiskMatrix {
   generation: number
 }
 
+export interface IndexMarketOverview {
+  available: boolean
+  reason?: string
+  common_start?: string
+  common_end?: string
+  common_observations?: number
+  markets: {
+    symbol: string
+    name: string
+    market: 'CN' | 'HK' | 'US'
+    available: boolean
+    reason?: string
+    source?: string
+    currency?: string
+    price_basis?: string
+    latest_date?: string
+    observations?: number
+    period_return_pct?: number
+    volatility_20d?: number
+    drawdown_52w?: number
+  }[]
+  series: {
+    symbol: string
+    source?: string
+    currency?: string
+    price_basis?: string
+    points: { date: string; value: number }[]
+  }[]
+  note?: string
+  warnings?: string[]
+  range?: { start: string; end: string; days: number }
+  generation?: number
+}
+
 export interface IndexTrendMetrics {
   available: boolean
   reason?: string

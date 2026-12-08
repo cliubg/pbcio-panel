@@ -17,6 +17,11 @@ BROAD_BENCHMARKS = (
     ("000300.SH", "沪深300", "CN"),
     ("SPX.US", "标普500", "US"),
 )
+MARKET_BENCHMARKS = (
+    ("000300.SH", "沪深300", "CN"),
+    ("HSI.HK", "恒生指数", "HK"),
+    ("SPX.US", "标普500", "US"),
+)
 FEAR_GREED_BANDS = (
     (20, "极度恐惧"), (40, "恐惧"), (60, "中性"), (80, "贪婪"), (101, "极度贪婪"),
 )
@@ -271,6 +276,79 @@ def cross_market_erp(
         ),
         "benchmarks": benchmarks,
         "note": "盈利收益率为 1/PE；债券腿分别为中债和美国财政部 10 年期收益率。四个格子的最新日期可能不同，不能把缺失日期补成当日值。",
+    }
+
+
+def cross_market_index_overview(
+    rows_by_symbol: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Rebase the three broad-market indices on dates published by all of them."""
+    markets = []
+    available = []
+    for symbol, name, market in MARKET_BENCHMARKS:
+        rows = rows_by_symbol.get(symbol, [])
+        points = _closes(rows)
+        if len(points) < 2:
+            markets.append({
+                "symbol": symbol, "name": name, "market": market,
+                "available": False,
+                "reason": "日线不足，无法比较；请在数据源同步该指数",
+            })
+            continue
+        last = rows[-1]
+        metrics = trend_metrics(rows)
+        raw_basis = str(last.get("price_basis") or "")
+        comparison_basis = "price_index" if raw_basis in {"raw", "price_index"} else raw_basis or None
+        item = {
+            "symbol": symbol, "name": name, "market": market, "available": True,
+            "source": last.get("source"), "currency": last.get("currency"),
+            "price_basis": comparison_basis, "latest_date": points[-1][0],
+            "observations": len(points),
+            "period_return_pct": (points[-1][1] / points[0][1] - 1.0) * 100.0,
+            "volatility_20d": metrics.get("volatility_20d"),
+            "drawdown_52w": metrics.get("drawdown_52w"),
+        }
+        markets.append(item)
+        available.append((symbol, name, points, item))
+
+    common_dates: set[str] = set()
+    if available:
+        common_dates = {day for day, _ in available[0][2]}
+        for _, _, points, _ in available[1:]:
+            common_dates &= {day for day, _ in points}
+    ordered = sorted(common_dates)
+    if len(available) < 2 or len(ordered) < 2:
+        return {
+            "available": False,
+            "reason": "至少需要两个市场各有足够的共同已发布交易日",
+            "markets": markets,
+            "series": [],
+        }
+
+    series = []
+    for _, name, points, item in available:
+        values = dict(points)
+        base = values[ordered[0]]
+        series.append({
+            "symbol": name,
+            "source": item["source"],
+            "currency": item["currency"],
+            "price_basis": item["price_basis"],
+            "points": [
+                {"date": day, "value": values[day] / base * 100.0}
+                for day in ordered
+            ],
+        })
+    bases = {item.get("price_basis") for item in series}
+    return {
+        "available": True,
+        "common_start": ordered[0],
+        "common_end": ordered[-1],
+        "common_observations": len(ordered),
+        "markets": markets,
+        "series": series,
+        "note": "三地交易日历不同，曲线只在三个市场均有已发布收盘的日期上归一为 100；未用前值补齐休市日。",
+        **({"warnings": ["价格口径不一致，不能直接解释为同口径超额收益"]} if len(bases) > 1 else {}),
     }
 
 

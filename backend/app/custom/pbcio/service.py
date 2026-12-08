@@ -990,6 +990,22 @@ class ResearchService:
             "generation": self.store.manifest()["generation"],
         }
 
+    def index_market_overview(self, days: int = 366) -> dict:
+        from .index_analysis import MARKET_BENCHMARKS, cross_market_index_overview
+        end = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        start = end - timedelta(days=days)
+        rows = {
+            symbol: self.observations(
+                "daily", symbol, start=start.isoformat(), end=end.isoformat(), limit=100000,
+            ).get("rows") or []
+            for symbol, _, _ in MARKET_BENCHMARKS
+        }
+        return {
+            **cross_market_index_overview(rows),
+            "range": {"start": start.isoformat(), "end": end.isoformat(), "days": days},
+            "generation": self.store.manifest()["generation"],
+        }
+
     def _observation_source(self, dataset: str, symbol: str, source: str = "") -> tuple[str, list[str]]:
         routes = self.config()["routes"]
         market_route = ""

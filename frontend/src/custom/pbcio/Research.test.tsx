@@ -57,6 +57,9 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioIndexRiskMatrix').mockResolvedValue({
     available: false, benchmarks: [], note: '', generation: 1,
   })
+  vi.spyOn(api, 'pbcioIndexMarketOverview').mockResolvedValue({
+    available: false, reason: '样本不足', markets: [], series: [], generation: 1,
+  })
   vi.spyOn(api, 'pbcioQuantDashboard').mockResolvedValue({
     schema_version: 1, generated_at: '', formal_enabled: false, strategies: [],
     summary: {}, comparison: { available: false, series: [] }, notes: [],
@@ -128,6 +131,36 @@ it('renders the merged index research page with A/HK/US market tabs', async () =
   expect(buttons).toContain('A股')
   expect(buttons).toContain('港股')
   expect(buttons).toContain('美股')
+})
+
+it('shows a three-market broad index overview before drilling into a single index', async () => {
+  vi.mocked(api.pbcioIndexMarketOverview).mockResolvedValue({
+    available: true,
+    common_start: '2025-12-09',
+    common_end: '2026-12-08',
+    common_observations: 240,
+    generation: 67,
+    note: '只在共同已发布交易日归一。',
+    markets: [
+      { symbol: '000300.SH', name: '沪深300', market: 'CN', available: true, latest_date: '2026-12-08', period_return_pct: 12.3, volatility_20d: 18.2, drawdown_52w: -20.7 },
+      { symbol: 'HSI.HK', name: '恒生指数', market: 'HK', available: true, latest_date: '2026-12-08', period_return_pct: 8.1, volatility_20d: 21.4, drawdown_52w: -12.5 },
+      { symbol: 'SPX.US', name: '标普500', market: 'US', available: true, latest_date: '2026-12-07', period_return_pct: 5.6, volatility_20d: 27.3, drawdown_52w: -7.6 },
+    ],
+    series: [
+      { symbol: '沪深300', price_basis: 'price_index', currency: 'CNY', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 112.3 }] },
+      { symbol: '恒生指数', price_basis: 'price_index', currency: 'HKD', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 108.1 }] },
+      { symbol: '标普500', price_basis: 'price_index', currency: 'USD', points: [{ date: '2025-12-09', value: 100 }, { date: '2026-12-08', value: 105.6 }] },
+    ],
+  })
+
+  await mount(<IndexResearch />, '/research/indices?market=CN')
+
+  expect(host.textContent).toContain('三地宽基总览')
+  expect(host.textContent).toContain('沪深300')
+  expect(host.textContent).toContain('恒生指数')
+  expect(host.textContent).toContain('标普500')
+  expect(host.textContent).toContain('共同日期归一走势')
+  expect(host.textContent).toContain('240 个共同日')
 })
 
 it('shows an actionable index-specific gap and the existing source update entry', async () => {

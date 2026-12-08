@@ -10,6 +10,7 @@ import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { PriceReminderForm } from './Reminders'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
+import { IndexMarketOverview } from './index-analysis/MarketOverview'
 import {
   AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
   Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, signedNumber, usePageContext, useSelection,
@@ -261,6 +262,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
       {tab === 'overview' ? <div className="[&>header]:hidden"><Dashboard /></div> : tab === 'basis' ? <FuturesBasis /> : <>
         {focus === 'index' && <Tabs value={market} choices={[['CN', 'A股'], ['HK', '港股'], ['US', '美股']]} onChange={value => update({ market: value, symbol: '', offset: '', category: '', exchange: '', security_type: '' })} />}
         {tab === 'index' && <Tabs value={scope} choices={[['common', '常看指数'], ['all', '全部指数目录']]} onChange={value => update({ scope: value, offset: '', category: '' })} />}
+        {focus === 'index' && !symbol && <IndexMarketOverview />}
         <div className="flex flex-wrap items-center gap-3">
           {focus !== 'index' && <label className="text-sm">市场 <select aria-label="研究市场" value={market} className={inputClass} onChange={event => update({ market: event.target.value, symbol: '', offset: '', exchange: '', security_type: '' })}>
             <option value="CN">A 股</option>{(tab === 'index' || tab === 'sector') && <option value="HK">港股</option>}<option value="US">美股</option>

@@ -142,6 +142,11 @@ def index_risk_matrix(request: Request):
     return _service(request).index_risk_matrix()
 
 
+@router.get("/index-market-overview")
+def index_market_overview(request: Request, days: int = Query(366, ge=30, le=2000)):
+    return _service(request).index_market_overview(days)
+
+
 @router.get("/sources")
 def sources(request: Request):
     return _service(request).sources()
