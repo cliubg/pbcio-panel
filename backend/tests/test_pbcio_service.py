@@ -718,6 +718,38 @@ def test_catalog_selected_index_lookup_includes_latest_coverage_without_asset_ty
     assert round(row["day_change_pct"], 4) == 1.0823
 
 
+def test_catalog_selected_index_uses_local_daily_fallback_when_enriched_cache_misses(tmp_path):
+    from datetime import date
+
+    import polars as pl
+
+    empty = pl.DataFrame()
+    indices = pl.DataFrame([{
+        "symbol": "399299.SZ",
+        "name": "深信中低",
+        "asset_type": "index",
+        "market": "CN",
+    }])
+    daily = pl.DataFrame([
+        {"symbol": "399299.SZ", "date": date(2026, 12, 4), "close": 100.0, "price_basis": "price_index"},
+        {"symbol": "399299.SZ", "date": date(2026, 12, 7), "close": 101.0, "price_basis": "price_index"},
+    ])
+    repo = SimpleNamespace(
+        get_instruments=lambda: empty,
+        get_index_instruments=lambda: indices,
+        get_etf_instruments=lambda: empty,
+        get_enriched_latest_asset=lambda kind: (empty, None),
+        get_daily_asset=lambda kind, symbol, start, end: daily,
+    )
+    service = ResearchService(tmp_path, repo)
+
+    row = service.catalog(q="399299.SZ", limit=20)["items"][0]
+
+    assert row["latest_date"] == "2026-12-07"
+    assert row["price_basis"] == "price_index"
+    assert round(row["day_change_pct"], 6) == 1.0
+
+
 def test_index_cross_section_pages_catalog_without_changing_the_research_window(tmp_path, monkeypatch):
     service = ResearchService(tmp_path)
     catalog_calls = []

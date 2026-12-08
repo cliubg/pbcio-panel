@@ -996,6 +996,41 @@ class ResearchService:
                     except Exception:  # noqa: BLE001
                         # 目录查询不应因为本地指数缓存尚在预热而失败。
                         pass
+            # A selected-security lookup must not depend on the broad enriched
+            # cache containing that particular index. Read the local repository
+            # for a q-only miss and publish the same coverage metadata.
+            if q and self.repository is not None:
+                daily_getter = getattr(self.repository, "get_daily_asset", None)
+                today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+                for item in page:
+                    if item.get("market") != "CN" or item.get("asset_type") != "index" or item.get("latest_date") or daily_getter is None:
+                        continue
+                    try:
+                        frame = daily_getter("index", str(item["symbol"]), today - timedelta(days=45), today)
+                        if frame is None or frame.is_empty():
+                            continue
+                        latest_rows = sorted(
+                            (
+                                row for row in frame.to_dicts()
+                                if row.get("date") and str(row["date"]) <= today.isoformat()
+                            ),
+                            key=lambda row: str(row["date"]),
+                        )
+                        if not latest_rows:
+                            continue
+                        latest = latest_rows[-1]
+                        item["latest_date"] = str(latest["date"])
+                        item["price_basis"] = latest.get("price_basis") or "price_index"
+                        if len(latest_rows) > 1:
+                            previous = latest_rows[-2]
+                            previous_close = previous.get("close")
+                            latest_close = latest.get("close")
+                            if (type(previous_close) in (int, float) and math.isfinite(previous_close) and previous_close > 0
+                                    and type(latest_close) in (int, float) and math.isfinite(latest_close)):
+                                item["day_change_pct"] = (latest_close / previous_close - 1) * 100
+                    except Exception:  # noqa: BLE001
+                        # Selection still works when the local index cache is warming.
+                        continue
         return result
 
     def _index_latest_map(self, market: str) -> dict[str, str]:

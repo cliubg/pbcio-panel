@@ -11,6 +11,7 @@ import type { ResearchRow } from '@/lib/pbcioTypes'
 import { PriceReminderForm } from './Reminders'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
 import { IndexConstituentOverview } from './index-analysis/IndexConstituentOverview'
+import { InstrumentCoverageTimeline } from './index-analysis/InstrumentCoverageTimeline'
 import { IndexMarketOverview } from './index-analysis/MarketOverview'
 import {
   AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
@@ -211,6 +212,8 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
     update({ start: first.toISOString().slice(0, 10), end: latestAvailableDate })
   }
   return <section className="space-y-4">
+    {isIndex && <InstrumentCoverageTimeline start={start} end={end} rows={history.data?.rows ?? []}
+      summary={history.data?.summary} latestDate={latestAvailableDate} source={history.data?.source} />}
     {!!history.data?.rows.length && <Metrics items={[
       { label: '区间价格变化', value: signedNumber(typeof history.data.summary.change_ratio === 'number' ? history.data.summary.change_ratio * 100 : null) + '%', note: '所选来源的价格变化' },
       { label: '价格最大回撤', value: formatNumber(typeof history.data.summary.max_drawdown_ratio === 'number' ? history.data.summary.max_drawdown_ratio * 100 : null) + '%', note: '按有效价格观测计算' },

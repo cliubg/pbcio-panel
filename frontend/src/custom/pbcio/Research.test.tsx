@@ -363,6 +363,8 @@ it('uses the latest published quote to explain a range miss instead of asking fo
 
   expect(host.textContent).toContain('最新日期为 2026-12-08')
   expect(host.textContent).toContain('不需要重复同步')
+  expect(host.querySelector('[aria-label="指数区间覆盖诊断"]')).not.toBeNull()
+  expect(host.textContent).toContain('所选区间早于最新覆盖')
   expect(host.textContent).not.toContain('请先在数据管理核对标的')
   const reset = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '查看最近一年指数行情')!
   await act(async () => reset.click())
@@ -476,6 +478,42 @@ it('waits for the latest quote before deciding that an index range has no publis
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
   expect(host.textContent).toContain('最新日期为 2026-12-08')
   expect(host.textContent).toContain('不需要重复同步')
+})
+
+it('visualizes selected index coverage against the actual published observation span', async () => {
+  const symbol = '000010.SH'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基', source: 'tsp', latest_date: '2026-12-08' }],
+    total: 1,
+  })
+  vi.mocked(api.pbcioObservations).mockImplementation(async (_dataset, params) => {
+    if (params?.limit === 2) {
+      return {
+        symbol, dataset: 'daily', generation: 1, source: 'tsp', summary: {},
+        rows: [{ symbol, date: '2026-12-08', close: 9157.112, source: 'tsp' }],
+      }
+    }
+    return {
+      symbol, dataset: 'daily', generation: 1, source: 'tsp',
+      rows: [
+        { symbol, date: '2026-12-01', open: 9000, high: 9100, low: 8950, close: 9050, source: 'tsp' },
+        { symbol, date: '2026-12-02', open: 9050, high: 9160, low: 9010, close: 9150, source: 'tsp' },
+      ],
+      summary: { count: 2, start_date: '2026-12-01', end_date: '2026-12-02', change_ratio: 0.011, max_drawdown_ratio: -0.01 },
+    }
+  })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '', dates: [], series: {},
+  })
+
+  await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+
+  const timeline = host.querySelector('[aria-label="指数区间覆盖诊断"]')
+  expect(timeline).not.toBeNull()
+  expect(timeline?.textContent).toContain('区间有已发布数据')
+  expect(timeline?.textContent).toContain('2026-12-01 → 2026-12-02')
+  expect(timeline?.querySelector('[aria-label="指数查询窗口与实际发布覆盖时间线"]')).not.toBeNull()
 })
 
 it('renders ERP decomposition, valuation lag and the four-combination broad index matrix', async () => {
