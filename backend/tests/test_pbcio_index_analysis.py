@@ -9,6 +9,7 @@ from app.custom.pbcio.index_analysis import (
     drawdown_analysis,
     equity_risk_premium,
     fear_greed,
+    holding_period_analysis,
     index_cross_section,
     monthly_returns,
     relative_index_analysis,
@@ -193,6 +194,49 @@ def test_monthly_returns_summarize_completed_month_seasonality():
     assert december["worst_month"]["year"] == 2022
 
 
+def test_holding_period_analysis_summarizes_rolling_windows_and_distribution():
+    rows = [
+        {"date": f"2025-01-{index + 1:02d}", "close": close}
+        for index, close in enumerate([100.0, 110.0, 99.0, 120.0, 90.0, 130.0, 80.0, 150.0])
+    ]
+
+    result = holding_period_analysis(
+        rows,
+        horizons=((2, "2 个交易日"), (3, "3 个交易日")),
+        min_samples=6,
+    )
+
+    assert result["available"] is True
+    assert result["as_of"] == "2025-01-08"
+    assert result["horizons"][0]["available"] is True
+    first = result["horizons"][0]
+    assert first["samples"] == 6
+    assert first["positive_pct"] == 50.0
+    assert first["median_return_pct"] == pytest.approx(3.67)
+    assert first["p10_return_pct"] == pytest.approx(-10.1)
+    assert first["p90_return_pct"] == pytest.approx(12.24)
+    assert first["worst_return_pct"] == pytest.approx(-11.11)
+    assert first["best_return_pct"] == pytest.approx(15.38)
+    assert sum(item["count"] for item in first["distribution"]) == first["samples"]
+    assert [item["count"] for item in first["distribution"]] == [0, 1, 1, 1, 0, 2, 1, 0, 0]
+    assert result["horizons"][1]["available"] is False
+    assert "少于 6 个" in result["horizons"][1]["reason"]
+
+
+def test_holding_period_analysis_keeps_short_horizons_when_long_horizons_are_insufficient():
+    result = holding_period_analysis(
+        daily_rows(45),
+        horizons=((20, "20 个交易日"), (40, "40 个交易日")),
+        min_samples=20,
+    )
+
+    assert result["available"] is True
+    assert result["horizons"][0]["samples"] == 25
+    assert result["horizons"][0]["available"] is True
+    assert result["horizons"][1]["samples"] == 5
+    assert result["horizons"][1]["available"] is False
+
+
 def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
     result = analyze(daily_rows(500), [], bond_rows(), "SAMPLE.CN")
 
@@ -200,6 +244,8 @@ def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
     assert result["monthly_returns"]["as_of"] == result["metrics"]["as_of"]
     assert result["drawdown"]["available"] is True
     assert result["drawdown"]["as_of"] == result["metrics"]["as_of"]
+    assert result["holding_periods"]["available"] is True
+    assert result["holding_periods"]["as_of"] == result["metrics"]["as_of"]
     assert result["sources"]["daily"] == []
 
 

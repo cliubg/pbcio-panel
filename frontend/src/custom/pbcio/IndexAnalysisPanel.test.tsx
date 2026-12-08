@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
+import { HoldingPeriodDistribution } from './index-analysis/HoldingPeriodDistribution'
 
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => <div>真实图表组件占位</div> }))
 
@@ -67,6 +68,54 @@ beforeEach(() => {
         { date: '2026-12-08', drawdown_pct: -18.4 },
       ],
       note: '回撤按全历史已发布收盘相对此前峰值的跌幅计算。',
+    },
+    holding_periods: {
+      available: true,
+      as_of: '2026-12-08',
+      observations: 1924,
+      min_samples: 20,
+      horizons: [
+        {
+          horizon_days: 20, horizon_label: '20 个交易日', available: true, samples: 1904,
+          positive_pct: 55.2, median_return_pct: 0.8, mean_return_pct: 0.9,
+          p10_return_pct: -6.2, p90_return_pct: 7.8, worst_return_pct: -18.4, best_return_pct: 22.1,
+          first_window_start: '2016-01-04', first_window_end: '2016-02-01', last_window_end: '2026-12-08',
+          distribution: [
+            { label: '≤ -20%', tone: 'negative', count: 0, pct: 0 },
+            { label: '-20% ~ -10%', tone: 'negative', count: 31, pct: 1.6 },
+            { label: '-10% ~ -5%', tone: 'negative', count: 168, pct: 8.8 },
+            { label: '-5% ~ 0%', tone: 'negative', count: 654, pct: 34.3 },
+            { label: '0% ~ 5%', tone: 'positive', count: 760, pct: 39.9 },
+            { label: '5% ~ 10%', tone: 'positive', count: 236, pct: 12.4 },
+            { label: '10% ~ 20%', tone: 'positive', count: 53, pct: 2.8 },
+            { label: '20% ~ 30%', tone: 'positive', count: 2, pct: 0.1 },
+            { label: '> 30%', tone: 'positive', count: 0, pct: 0 },
+          ],
+        },
+        {
+          horizon_days: 60, horizon_label: '60 个交易日', available: true, samples: 1864,
+          positive_pct: 61.4, median_return_pct: 2.4, mean_return_pct: 2.8,
+          p10_return_pct: -10.1, p90_return_pct: 14.6, worst_return_pct: -24.5, best_return_pct: 35.2,
+          first_window_start: '2016-01-04', first_window_end: '2016-04-01', last_window_end: '2026-12-08',
+          distribution: [
+            { label: '≤ -20%', tone: 'negative', count: 12, pct: 0.6 },
+            { label: '-20% ~ -10%', tone: 'negative', count: 176, pct: 9.4 },
+            { label: '-10% ~ -5%', tone: 'negative', count: 268, pct: 14.4 },
+            { label: '-5% ~ 0%', tone: 'negative', count: 264, pct: 14.2 },
+            { label: '0% ~ 5%', tone: 'positive', count: 403, pct: 21.6 },
+            { label: '5% ~ 10%', tone: 'positive', count: 311, pct: 16.7 },
+            { label: '10% ~ 20%', tone: 'positive', count: 312, pct: 16.7 },
+            { label: '20% ~ 30%', tone: 'positive', count: 98, pct: 5.3 },
+            { label: '> 30%', tone: 'positive', count: 20, pct: 1.1 },
+          ],
+        },
+        {
+          horizon_days: 240, horizon_label: '240 个交易日', available: false, samples: 9,
+          reason: '当前仅 9 个滚动窗口，少于 20 个',
+          first_window_start: '2025-12-09', first_window_end: '2026-12-08', last_window_end: '2026-12-08',
+        },
+      ],
+      note: '滚动窗口相互重叠，分布描述历史体验，不代表未来收益概率。',
     },
     monthly_returns: {
       available: true,
@@ -173,6 +222,11 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('最长水下期')
   expect(host.querySelector('[aria-label="指数回撤分析"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="指数水下回撤曲线"]')).not.toBeNull()
+  expect(host.textContent).toContain('持有期收益分布')
+  expect(host.textContent).toContain('正收益占比')
+  expect(host.textContent).toContain('第10百分位')
+  expect(host.querySelector('[aria-label="指数持有期收益分布"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="20 个交易日历史持有期收益分布"]')).not.toBeNull()
   expect(host.textContent).toContain('月度收益热力图')
   expect(host.textContent).toContain('近三年累计')
   expect(host.textContent).toContain('2026年7月 · +8.60%')
@@ -199,4 +253,39 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   const drawdownTab = [...host.querySelectorAll('button')].find(button => button.textContent === '52周回撤')!
   await act(async () => drawdownTab.click())
   expect(host.querySelector('[aria-label*="52周回撤历史轨迹"]')).not.toBeNull()
+  const holdingTab = [...host.querySelectorAll('button')].find(button => button.textContent === '60 个交易日')!
+  await act(async () => holdingTab.click())
+  expect(host.querySelector('[aria-label="60 个交易日历史持有期收益分布"]')).not.toBeNull()
+})
+
+it('updates cleanly when holding-period data arrives after loading', async () => {
+  const result = {
+    available: true,
+    as_of: '2026-12-08',
+    observations: 300,
+    min_samples: 20,
+    horizons: [{
+      horizon_days: 20,
+      horizon_label: '20 个交易日',
+      available: true,
+      samples: 280,
+      positive_pct: 55,
+      median_return_pct: 0.8,
+      mean_return_pct: 1.1,
+      p10_return_pct: -5,
+      p90_return_pct: 7,
+      worst_return_pct: -10,
+      best_return_pct: 12,
+      first_window_start: '2025-01-01',
+      last_window_end: '2026-12-08',
+      distribution: [{ label: '0% ~ 5%', tone: 'positive' as const, count: 154, pct: 55 }],
+    }],
+  }
+
+  await act(async () => root.render(<HoldingPeriodDistribution />))
+  expect(host.textContent).toBe('')
+  await act(async () => root.render(<HoldingPeriodDistribution result={result} />))
+
+  expect(host.textContent).toContain('持有期收益分布')
+  expect(host.querySelector('[aria-label="20 个交易日历史持有期收益分布"]')).not.toBeNull()
 })

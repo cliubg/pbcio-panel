@@ -32,6 +32,23 @@ MARKET_BENCHMARKS = (
 FEAR_GREED_BANDS = (
     (20, "极度恐惧"), (40, "恐惧"), (60, "中性"), (80, "贪婪"), (101, "极度贪婪"),
 )
+HOLDING_PERIOD_HORIZONS = (
+    (20, "20 个交易日"),
+    (60, "60 个交易日"),
+    (120, "120 个交易日"),
+    (240, "240 个交易日"),
+)
+HOLDING_PERIOD_BANDS = (
+    (-math.inf, -20.0, "≤ -20%", "negative"),
+    (-20.0, -10.0, "-20% ~ -10%", "negative"),
+    (-10.0, -5.0, "-10% ~ -5%", "negative"),
+    (-5.0, 0.0, "-5% ~ 0%", "negative"),
+    (0.0, 5.0, "0% ~ 5%", "positive"),
+    (5.0, 10.0, "5% ~ 10%", "positive"),
+    (10.0, 20.0, "10% ~ 20%", "positive"),
+    (20.0, 30.0, "20% ~ 30%", "positive"),
+    (30.0, math.inf, "> 30%", "positive"),
+)
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
@@ -42,6 +59,19 @@ def _percent_rank(values: list[float], value: float) -> float:
     if not values:
         return 50.0
     return 100.0 * sum(1 for item in values if item <= value) / len(values)
+
+
+def _percentile(values: list[float], percentile: float) -> float:
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    rank = (len(ordered) - 1) * percentile / 100.0
+    lower = math.floor(rank)
+    upper = math.ceil(rank)
+    if lower == upper:
+        return ordered[lower]
+    weight = rank - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
 
 
 def _closes(rows: list[dict[str, Any]]) -> list[tuple[str, float]]:
@@ -1023,6 +1053,90 @@ def monthly_returns(rows: list[dict[str, Any]], years: int = 3) -> dict[str, Any
     }
 
 
+def holding_period_analysis(
+    rows: list[dict[str, Any]],
+    horizons: tuple[tuple[int, str], ...] = HOLDING_PERIOD_HORIZONS,
+    min_samples: int = 20,
+) -> dict[str, Any]:
+    """Describe realized returns for overlapping historical holding windows."""
+    points = _closes(rows)
+    closes = [close for _, close in points]
+    if len(closes) < 2:
+        return {"available": False, "reason": "至少需要两个已发布交易日才能分析持有期收益"}
+
+    results = []
+    for horizon, label in horizons:
+        values: list[float] = []
+        first_start = points[0][0]
+        first_end = points[horizon][0] if len(points) > horizon else None
+        last_end = points[-1][0]
+        for index in range(horizon, len(closes)):
+            values.append((closes[index] / closes[index - horizon] - 1.0) * 100.0)
+        if len(values) < min_samples:
+            results.append({
+                "horizon_days": horizon,
+                "horizon_label": label,
+                "available": False,
+                "samples": len(values),
+                "reason": f"当前仅 {len(values)} 个滚动窗口，少于 {min_samples} 个",
+                "first_window_start": first_start,
+                "first_window_end": first_end,
+                "last_window_end": last_end,
+            })
+            continue
+        counts = [0] * len(HOLDING_PERIOD_BANDS)
+        for value in values:
+            for position, (lower, upper, _, _) in enumerate(HOLDING_PERIOD_BANDS):
+                if value >= lower and value < upper:
+                    counts[position] += 1
+                    break
+        distribution = [
+            {
+                "label": band_label,
+                "tone": tone,
+                "count": counts[position],
+                "pct": round(counts[position] / len(values) * 100.0, 1),
+            }
+            for position, (_, _, band_label, tone) in enumerate(HOLDING_PERIOD_BANDS)
+        ]
+        results.append({
+            "horizon_days": horizon,
+            "horizon_label": label,
+            "available": True,
+            "samples": len(values),
+            "positive_pct": round(sum(value > 0 for value in values) / len(values) * 100.0, 1),
+            "median_return_pct": round(median(values), 2),
+            "mean_return_pct": round(mean(values), 2),
+            "p10_return_pct": round(_percentile(values, 10.0), 2),
+            "p90_return_pct": round(_percentile(values, 90.0), 2),
+            "worst_return_pct": round(min(values), 2),
+            "best_return_pct": round(max(values), 2),
+            "first_window_start": first_start,
+            "first_window_end": first_end,
+            "last_window_end": last_end,
+            "distribution": distribution,
+        })
+
+    available = any(item["available"] for item in results)
+    if not available:
+        return {
+            "available": False,
+            "reason": "历史日线不足，尚未形成足够的滚动持有期窗口",
+            "as_of": points[-1][0],
+            "observations": len(points),
+            "min_samples": min_samples,
+            "horizons": results,
+        }
+    return {
+        "available": True,
+        "as_of": points[-1][0],
+        "observations": len(points),
+        "min_samples": min_samples,
+        "horizons": results,
+        "note": "按每个历史起点买入并持有固定交易日数计算；滚动窗口相互重叠，分布描述历史体验，不代表未来收益概率。",
+    }
+
+
 def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     points = _closes(rows)
     closes = [close for _, close in points]
@@ -1075,6 +1189,7 @@ def analyze(
         "fear_greed": fear_greed(daily, bond),
         "erp": equity_risk_premium(valuation, bond),
         "metrics": trend_metrics(daily), "drawdown": drawdown_analysis(daily),
+        "holding_periods": holding_period_analysis(daily),
         "monthly_returns": monthly_returns(daily), "sources": sources,
     }
     if not daily:

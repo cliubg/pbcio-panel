@@ -6,6 +6,7 @@ import type { IndexAnalysis } from '@/lib/pbcioTypes'
 import { ErpCard } from './index-analysis/ErpCard'
 import { DrawdownAnalysisCard } from './index-analysis/DrawdownAnalysisCard'
 import { FearGreedCard } from './index-analysis/FearGreedCard'
+import { HoldingPeriodDistribution } from './index-analysis/HoldingPeriodDistribution'
 import { MonthlyReturnHeatmap } from './index-analysis/MonthlyReturnHeatmap'
 import { RelativeStrengthCard } from './index-analysis/RelativeStrengthCard'
 import { RiskMatrix } from './index-analysis/RiskMatrix'
@@ -160,6 +161,7 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
             ) : <Notice empty={data.metrics?.reason || '趋势与风险数据不足'} />}
           </section>
 
+          <HoldingPeriodDistribution result={data.holding_periods} />
           <MonthlyReturnHeatmap result={data.monthly_returns} />
           <RelativeStrengthCard data={relative.data} loading={relative.isLoading} error={relative.error}
             symbol={symbol} benchmark={relativeBenchmark} onBenchmarkChange={setRelativeBenchmark} />

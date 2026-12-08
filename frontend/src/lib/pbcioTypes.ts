@@ -527,6 +527,38 @@ export interface IndexMonthlyReturns {
   note?: string
 }
 
+export interface IndexHoldingPeriodAnalysis {
+  available: boolean
+  reason?: string
+  as_of?: string
+  observations?: number
+  min_samples?: number
+  horizons?: {
+    horizon_days: number
+    horizon_label: string
+    available: boolean
+    reason?: string
+    samples: number
+    positive_pct?: number
+    median_return_pct?: number
+    mean_return_pct?: number
+    p10_return_pct?: number
+    p90_return_pct?: number
+    worst_return_pct?: number
+    best_return_pct?: number
+    first_window_start?: string
+    first_window_end?: string | null
+    last_window_end?: string
+    distribution?: {
+      label: string
+      tone: 'negative' | 'positive'
+      count: number
+      pct: number
+    }[]
+  }[]
+  note?: string
+}
+
 export interface IndexAnalysis {
   symbol: string
   bond_market: 'CN' | 'US'
@@ -534,6 +566,7 @@ export interface IndexAnalysis {
   erp: ErpResult
   metrics: IndexTrendMetrics
   drawdown?: IndexDrawdownAnalysis
+  holding_periods?: IndexHoldingPeriodAnalysis
   monthly_returns?: IndexMonthlyReturns
   sources: { daily: string[]; valuation: string[]; bond: string[] }
 }
