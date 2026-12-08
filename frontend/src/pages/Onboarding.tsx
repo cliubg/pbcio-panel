@@ -222,7 +222,7 @@ function DisclaimerStep({ onNext, isPBCIO }: { onNext: () => void; isPBCIO: bool
             <div className="pt-5">
               <dt>软件许可与服务协议</dt>
               <dd className="mt-2 space-y-2 leading-6 text-violet-950/75 dark:text-violet-100/80">
-                <p>TSP 工作台采用 {PROJECT_LICENSE_NAME} 许可。分发副本或实质部分时须保留版权与许可声明。软件按现状提供，不作保证。Tivelo 组件适用各自的许可。</p>
+                <p>{isPBCIO ? 'PBCIO' : 'TSP'} 工作台采用 {PROJECT_LICENSE_NAME} 许可。分发副本或实质部分时须保留版权与许可声明。软件按现状提供，不作保证。Tivelo 组件适用各自的许可。</p>
                 <p>数据源、插件与模型服务适用各自条款。请取得必要授权，遵守使用范围与访问限制。</p>
               </dd>
             </div>

@@ -59,7 +59,7 @@ export function SettingsAboutPanel() {
         <div className="flex items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2">
             <Scale className="h-4 w-4 text-accent" />
-            <h3 className="text-sm font-medium text-foreground">TSP 工作台许可</h3>
+            <h3 className="text-sm font-medium text-foreground">{isPBCIO ? 'PBCIO 工作台许可' : 'TSP 工作台许可'}</h3>
           </div>
           <span className="shrink-0 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
             {PROJECT_LICENSE_NAME}
@@ -80,7 +80,7 @@ export function SettingsAboutPanel() {
                        bg-elevated text-secondary hover:text-foreground transition-colors"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            {isPBCIO ? 'TSP 上游仓库' : '仓库'}
+            {isPBCIO ? '上游仓库' : '仓库'}
           </a>
         </div>
 
@@ -130,7 +130,7 @@ export function SettingsAboutPanel() {
         <div className="flex items-center justify-between gap-4 py-2">
           <div className="min-w-0">
             <div className="text-sm text-foreground">{isPBCIO ? 'PBCIO 当前版本' : '当前版本'}</div>
-            <div className="text-[11px] text-muted truncate">{isPBCIO ? `TSP 上游基线 ${runtime.data?.upstream_version ?? versionData?.version ?? '—'}` : '已安装的应用版本'}</div>
+            <div className="text-[11px] text-muted truncate">{isPBCIO ? `上游基线 ${runtime.data?.upstream_version ?? versionData?.version ?? '—'}` : '已安装的应用版本'}</div>
           </div>
           <span className="font-mono text-xs text-secondary shrink-0">
             {currentVersion || '—'}
@@ -217,7 +217,7 @@ export function SettingsAboutPanel() {
           <div className="min-w-0 flex-1">
             <div className="text-sm text-foreground">支持这个项目</div>
             <div className="mt-0.5 text-[11px] leading-relaxed text-muted">
-              如果 TSP 对你的交易与研究有帮助, 欢迎请作者喝杯咖啡,
+              如果上游项目对你的交易与研究有帮助, 欢迎请作者喝杯咖啡,
               扫描右侧微信赞赏码即可支持项目持续维护。
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
