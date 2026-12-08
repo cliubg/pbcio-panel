@@ -64,24 +64,38 @@ function AnalysisSummary({ data, bondMarket }: { data: IndexAnalysis; bondMarket
 
 function SourceStatus({ data, symbol }: { data: IndexAnalysis; symbol: string }) {
   const items = [
-    { label: '指数日线', values: data.sources.daily, dataset: 'daily' },
-    { label: '指数估值', values: data.sources.valuation, dataset: 'index_valuation' },
-    { label: '国债曲线', values: data.sources.bond, dataset: 'yield_curve' },
+    { label: '指数日线', values: data.sources.daily, dataset: 'daily', date: data.metrics?.as_of },
+    { label: '指数估值', values: data.sources.valuation, dataset: 'index_valuation', date: data.valuation_history?.latest_date },
+    { label: '国债曲线', values: data.sources.bond, dataset: 'yield_curve', date: data.erp?.available ? data.erp.latest_date : undefined },
   ]
   return (
-    <div className="flex flex-wrap gap-2">
-      {items.map(item => {
-        const link = '/settings?' + new URLSearchParams({
-          tab: 'data-sources', source_view: 'routing', dataset: item.dataset, symbol,
-        })
-        return (
-          <Link key={item.dataset} to={link}
-            className={`rounded-full border px-2 py-1 text-[10px] ${item.values.length ? 'border-border text-secondary' : 'border-warning/30 bg-warning/5 text-warning'}`}>
-            {item.label} {item.values.length ? item.values.join('、') : '未同步'}
-          </Link>
-        )
-      })}
-    </div>
+    <section className="space-y-2 rounded-lg border border-border p-3" aria-label="指数分析来源状态">
+      <div>
+        <h3 className="text-xs font-medium text-foreground">数据来源与截止日</h3>
+        <p className="mt-1 text-[10px] text-secondary">三个输入分别保留来源和日期；缺口直接进入原数据源配置与同步入口。</p>
+      </div>
+      <div className="grid gap-2 md:grid-cols-3">
+        {items.map(item => {
+          const link = '/settings?' + new URLSearchParams({
+            tab: 'data-sources', source_view: 'routing', dataset: item.dataset, symbol,
+          })
+          const available = item.values.length > 0
+          return (
+            <div key={item.dataset} className="rounded-md border border-border bg-base/30 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">{item.label}</span>
+                <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${available ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'}`}>
+                  {available ? item.date ? '已发布' : '来源已登记' : '缺口'}
+                </span>
+              </div>
+              <div className="mt-1 text-[10px] text-secondary">{available ? item.values.join('、') : '未同步来源'}</div>
+              <div className="mt-1 text-[10px] text-muted">{item.date ? `截至 ${item.date}` : '日期未确认'}</div>
+              <Link to={link} className="mt-1 inline-flex text-[10px] text-accent underline">打开来源卡片 ↗</Link>
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }
 
@@ -139,6 +153,7 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
         <div className="space-y-3">
           <IndexAnalysisOverview data={data} />
           <AnalysisSummary data={data} bondMarket={bondMarket} />
+          <SourceStatus data={data} symbol={symbol} />
           <div className="grid gap-3 xl:grid-cols-2">
             <FearGreedCard result={data.fear_greed} />
             <ErpCard result={data.erp} bondMarket={bondMarket} symbol={symbol} marketAsOf={data.metrics?.as_of} />
@@ -171,7 +186,6 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
           <MonthlyReturnHeatmap result={data.monthly_returns} />
           <RelativeStrengthCard data={relative.data} loading={relative.isLoading} error={relative.error}
             symbol={symbol} benchmark={relativeBenchmark} onBenchmarkChange={setRelativeBenchmark} />
-          <SourceStatus data={data} symbol={symbol} />
         </div>
       )}
 

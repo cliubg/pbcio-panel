@@ -585,6 +585,8 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
   expect(host.textContent).toContain('指数分析总览')
   expect(host.textContent).toContain('信号分化')
   expect(host.querySelector('[aria-label="指数分析总览"]')).not.toBeNull()
+  expect(host.textContent).toContain('数据来源与截止日')
+  expect(host.querySelector('[aria-label="指数分析来源状态"]')).not.toBeNull()
   expect(host.textContent).toContain('情绪 × 估值联合象限')
   expect(host.textContent).toContain('低估偏恐惧')
   expect(host.querySelector('[aria-label="情绪与估值联合象限"]')).not.toBeNull()
