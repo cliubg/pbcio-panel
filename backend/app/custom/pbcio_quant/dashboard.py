@@ -178,6 +178,50 @@ def signal_change(
     }
 
 
+def run_reliability(rows: list[dict[str, Any]], limit: int = 12) -> dict[str, Any]:
+    """Summarize recent terminal receipts without re-reading strategy result payloads."""
+    terminal = [
+        {
+            "id": str(row.get("id") or ""),
+            "mode": str(row.get("mode") or ""),
+            "status": str(row.get("status") or ""),
+            "health": str(row.get("health") or ""),
+            "created_at": row.get("created_at"),
+            "finished_at": row.get("finished_at"),
+            "error": row.get("error"),
+        }
+        for row in rows
+        if row.get("status") in {"succeeded", "failed", "cancelled"}
+    ][:limit]
+    if not terminal:
+        return {"available": False, "reason": "尚无已结束任务", "states": []}
+    succeeded = [row for row in terminal if row["status"] == "succeeded" and row["health"] != "HALT"]
+    halted = [row for row in terminal if row["health"] == "HALT"]
+    failed = [row for row in terminal if row["status"] == "failed"]
+    cancelled = [row for row in terminal if row["status"] == "cancelled"]
+    failure_streak = 0
+    last_failure_at = None
+    for row in terminal:
+        unhealthy = row["status"] in {"failed", "cancelled"} or row["health"] == "HALT"
+        if not unhealthy:
+            break
+        failure_streak += 1
+        if last_failure_at is None:
+            last_failure_at = row.get("finished_at") or row.get("created_at")
+    return {
+        "available": True,
+        "total": len(terminal),
+        "success_count": len(succeeded),
+        "failed_count": len(failed),
+        "halt_count": len(halted),
+        "cancelled_count": len(cancelled),
+        "success_rate_pct": len(succeeded) / len(terminal) * 100,
+        "failure_streak": failure_streak,
+        "last_failure_at": last_failure_at,
+        "states": list(reversed(terminal)),
+    }
+
+
 def sampled_points(points: list[dict[str, Any]], limit: int = 320) -> list[dict[str, Any]]:
     if len(points) <= limit:
         return points

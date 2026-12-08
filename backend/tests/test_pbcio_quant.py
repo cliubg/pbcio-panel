@@ -19,6 +19,7 @@ from app.custom.pbcio_quant.dashboard import (
     aligned_comparison,
     curve_metrics,
     nav_points,
+    run_reliability,
     signal_change,
 )
 from app.custom.pbcio_quant.routes import build_router
@@ -547,6 +548,7 @@ def test_dashboard_returns_source_metrics_and_never_merges_account_curves(tmp_pa
     assert row["latest_run"]["id"] == task["id"]
     assert row["signal_count"] == 1
     assert row["signal_change"]["available"] is False
+    assert row["run_health"]["available"] is True
     assert row["top_signals"][0]["symbol"] == "600000.SH"
     assert row["curve"]["return_pct"] == pytest.approx(-1.0)
     assert row["curve"]["max_drawdown_pct"] == pytest.approx(-(1 - 99 / 102) * 100)
@@ -621,6 +623,25 @@ def test_signal_change_uses_top_scores_when_target_weights_are_absent():
     assert change["turnover_pct"] is None
     assert change["entrants_count"] == 1
     assert change["exits_count"] == 1
+
+
+def test_run_reliability_counts_halts_and_measures_failure_streak():
+    rows = [
+        {"id": "f", "mode": "infer", "status": "failed", "health": "", "finished_at": "2026-12-08T12:04:00Z"},
+        {"id": "h", "mode": "infer", "status": "succeeded", "health": "HALT", "finished_at": "2026-12-08T12:03:00Z"},
+        {"id": "s", "mode": "infer", "status": "succeeded", "health": "HEALTHY", "finished_at": "2026-12-08T12:02:00Z"},
+        {"id": "c", "mode": "refresh", "status": "cancelled", "health": "", "finished_at": "2026-12-08T12:01:00Z"},
+    ]
+    result = run_reliability(rows)
+    assert result["available"] is True
+    assert result["total"] == 4
+    assert result["success_count"] == 1
+    assert result["failed_count"] == 1
+    assert result["halt_count"] == 1
+    assert result["cancelled_count"] == 1
+    assert result["success_rate_pct"] == pytest.approx(25)
+    assert result["failure_streak"] == 2
+    assert [row["id"] for row in result["states"]] == ["c", "s", "h", "f"]
 
 
 def test_nav_curve_metrics_reject_empty_sections_and_keep_explicit_drawdown():

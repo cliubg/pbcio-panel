@@ -83,6 +83,37 @@ function SignalChangePanel({ rows }: { rows: QuantDashboardStrategy[] }) {
   </section>
 }
 
+function RunReliabilityPanel({ rows }: { rows: QuantDashboardStrategy[] }) {
+  const available = rows.filter(row => row.run_health?.available === true)
+  return <section aria-label="策略运行可靠性" className="space-y-3 rounded-lg border border-border p-4">
+    <div><h3 className="font-medium">运行可靠性</h3><p className="mt-1 text-xs text-secondary">最近 12 个已结束任务的状态分布；HALT 单独计数，不计为成功。</p></div>
+    {available.map(row => {
+      const health = row.run_health || {}
+      const states = Array.isArray(health.states) ? health.states as ResearchRow[] : []
+      const successRate = Number(health.success_rate_pct || 0)
+      return <div key={row.id} className="grid gap-2 border-t border-border pt-3 first:border-0 first:pt-0 md:grid-cols-[6rem_minmax(0,1fr)_auto] md:items-center">
+        <span className="text-sm font-medium">{row.name}</span>
+        <div className="space-y-1.5">
+          <div className="flex h-2 overflow-hidden rounded-full bg-elevated"><div className="h-full rounded-full bg-success/70" style={{ width: successRate + '%' }} /></div>
+          <div className="flex flex-wrap gap-1" aria-label={row.name + '最近任务状态'}>{states.map(state => {
+            const halted = state.health === 'HALT'
+            const failed = state.status === 'failed'
+            const cancelled = state.status === 'cancelled'
+            return <span key={String(state.id)} title={`${modeLabel[String(state.mode)] || state.mode || '任务'} · ${halted ? 'HALT' : statusLabel(String(state.status || ''))} · ${shortTime(state.finished_at || state.created_at)}`} className={`h-3 w-3 rounded-sm ${halted ? 'bg-amber-500' : failed ? 'bg-danger/75' : cancelled ? 'bg-muted/60' : 'bg-success/70'}`} />
+          })}</div>
+        </div>
+        <div className="flex flex-wrap gap-x-3 text-xs text-secondary">
+          <span>成功 {Number(health.success_count || 0)}/{Number(health.total || 0)}</span>
+          <span>失败 {Number(health.failed_count || 0)}</span>
+          <span>HALT {Number(health.halt_count || 0)}</span>
+          {Number(health.failure_streak || 0) > 0 && <span className="text-danger">连续异常 {Number(health.failure_streak)}</span>}
+        </div>
+      </div>
+    })}
+    {!available.length && <p className="text-sm text-secondary">尚无已结束策略任务。</p>}
+  </section>
+}
+
 function dashboardRows(rows: QuantDashboardStrategy[]): ResearchRow[] {
   return rows.map(row => {
     const latest = row.latest_run || {}
@@ -143,6 +174,7 @@ export function StrategyDashboard({ onSelect }: { onSelect?: (strategyId: string
         <DrawdownBars rows={strategies} />
       </div>
       <SignalChangePanel rows={strategies} />
+      <RunReliabilityPanel rows={strategies} />
       <Records
         rows={dashboardRows(strategies)}
         columns={[

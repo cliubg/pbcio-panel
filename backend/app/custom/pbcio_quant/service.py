@@ -32,6 +32,7 @@ from .dashboard import (
     aligned_comparison,
     curve_metrics,
     nav_points,
+    run_reliability,
     sampled_points,
     signal_change,
     signal_sort_value,
@@ -347,6 +348,15 @@ class QuantService:
                         (strategy_id, current_input, published["id"]),
                     ).fetchone()
                 previous_signal = self._run_record(previous_signal_row) if previous_signal_row else None
+            with self._db() as db:
+                reliability_rows = db.execute(
+                    "SELECT id,mode,status,created_at,finished_at,error,"
+                    "COALESCE(json_extract(result,'$.health'),'') AS health "
+                    "FROM runs WHERE strategy_id=? AND mode!='migration' "
+                    "AND status IN ('succeeded','failed','cancelled') "
+                    "ORDER BY COALESCE(finished_at,created_at) DESC,rowid DESC LIMIT 12",
+                    (strategy_id,),
+                ).fetchall()
             signals = result.get("signals", []) if isinstance(result.get("signals"), list) else []
             eligible = [row for row in signals if isinstance(row, dict)]
             eligible.sort(key=signal_sort_value, reverse=True)
@@ -392,6 +402,7 @@ class QuantService:
                 "signal_change": signal_change(
                     result, (previous_signal or {}).get("result"),
                 ),
+                "run_health": run_reliability([dict(row) for row in reliability_rows]),
                 "top_signals": [
                     {
                         "symbol": str(row.get("symbol") or row.get("code") or row.get("ts_code") or ""),

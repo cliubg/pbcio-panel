@@ -642,6 +642,16 @@ it('renders the cross-strategy status, curve comparison and drawdown risks in on
             { symbol: '000001.SZ', previous_weight: 0.08, current_weight: 0, delta_weight: -0.08 },
           ],
         },
+        run_health: {
+          available: true, total: 4, success_count: 3, failed_count: 1, halt_count: 0,
+          cancelled_count: 0, success_rate_pct: 75, failure_streak: 1,
+          states: [
+            { id: 's1', mode: 'infer', status: 'succeeded', health: 'HEALTHY', finished_at: '2026-12-08T12:00:00Z' },
+            { id: 's2', mode: 'refresh', status: 'succeeded', health: 'HEALTHY', finished_at: '2026-12-08T11:00:00Z' },
+            { id: 'f1', mode: 'infer', status: 'failed', health: '', finished_at: '2026-12-08T10:00:00Z' },
+            { id: 's3', mode: 'infer', status: 'succeeded', health: 'HEALTHY', finished_at: '2026-12-08T09:00:00Z' },
+          ],
+        },
       },
       {
         id: 'V6', name: 'V6', status: 'WATCH', input_as_of: '2026-12-08', signal_count: 1800,
@@ -672,6 +682,8 @@ it('renders the cross-strategy status, curve comparison and drawdown risks in on
   expect(host.textContent).toContain('75.0%')
   expect(host.textContent).toContain('300750.SZ')
   expect(host.textContent).toContain('000001.SZ')
+  expect(host.textContent).toContain('运行可靠性')
+  expect(host.textContent).toContain('成功 3/4')
   const first = host.querySelector('[aria-label="策略跟踪总览"] tbody button') as HTMLButtonElement
   await act(async () => first.click())
   expect(selected).toEqual(['V3'])
