@@ -330,6 +330,26 @@ export interface IndexRelativeAnalysis {
     }[]
     note?: string
   }
+  rolling_linkage?: {
+    available: boolean
+    reason?: string
+    window_days?: number
+    observations?: number
+    rolling_windows?: number
+    latest_date?: string
+    latest_correlation?: number | null
+    latest_beta?: number | null
+    correlation_min?: number | null
+    correlation_max?: number | null
+    beta_min?: number | null
+    beta_max?: number | null
+    points?: {
+      date: string
+      correlation: number | null
+      beta: number | null
+    }[]
+    note?: string
+  }
   sources?: { asset: string[]; benchmark: string[] }
   note?: string
   warnings?: string[]

@@ -359,6 +359,31 @@ def test_relative_index_analysis_uses_only_common_published_dates():
         for row in monthly["rows"]
     )
     assert 0 <= monthly["positive_month_pct"] <= 100
+    rolling = result["rolling_linkage"]
+    assert rolling["available"] is True
+    assert rolling["window_days"] == 60
+    assert rolling["rolling_windows"] == 77
+    assert rolling["latest_correlation"] == pytest.approx(1.0)
+    assert rolling["latest_beta"] == pytest.approx(1 / 0.7, rel=1e-3)
+    assert len(rolling["points"]) == 77
+    assert rolling["points"][-1]["date"] == result["common_end"]
+
+
+def test_relative_index_analysis_marks_rolling_linkage_unavailable_with_short_history():
+    asset = daily_rows(50)
+    benchmark = [
+        {"date": row["date"], "close": 100.0 + index}
+        for index, row in enumerate(asset)
+    ]
+
+    result = relative_index_analysis(
+        asset, benchmark, asset_symbol="ASSET.SH", benchmark_symbol="BENCH.SH",
+    )
+
+    assert result["available"] is True
+    assert result["rolling_linkage"]["available"] is False
+    assert result["rolling_linkage"]["observations"] == 49
+    assert "至少需要 60 个共同日收益" in result["rolling_linkage"]["reason"]
 
 
 def test_index_cross_section_sorts_returns_and_keeps_missing_items_explicit():

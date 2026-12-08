@@ -664,6 +664,62 @@ def index_cross_section(
     }
 
 
+def _rolling_beta_correlation(
+    asset_returns: list[float],
+    benchmark_returns: list[float],
+    dates: list[str],
+    *,
+    window: int = 60,
+    history_limit: int = 126,
+) -> dict[str, Any]:
+    if len(asset_returns) < window or len(benchmark_returns) != len(asset_returns):
+        return {
+            "available": False,
+            "reason": f"至少需要 {window} 个共同日收益才能计算滚动相关与 Beta",
+            "window_days": window,
+            "observations": len(asset_returns),
+        }
+    points = []
+    for end in range(window, len(asset_returns) + 1):
+        asset_window = asset_returns[end - window:end]
+        benchmark_window = benchmark_returns[end - window:end]
+        mean_asset = mean(asset_window)
+        mean_benchmark = mean(benchmark_window)
+        covariance = sum(
+            (asset_value - mean_asset) * (benchmark_value - mean_benchmark)
+            for asset_value, benchmark_value in zip(asset_window, benchmark_window, strict=True)
+        ) / window
+        asset_variance = sum((value - mean_asset) ** 2 for value in asset_window) / window
+        benchmark_variance = sum((value - mean_benchmark) ** 2 for value in benchmark_window) / window
+        correlation = (
+            covariance / math.sqrt(asset_variance * benchmark_variance)
+            if asset_variance and benchmark_variance else None
+        )
+        beta = covariance / benchmark_variance if benchmark_variance else None
+        points.append({
+            "date": dates[end],
+            "correlation": round(correlation, 4) if correlation is not None else None,
+            "beta": round(beta, 4) if beta is not None else None,
+        })
+    correlations = [item["correlation"] for item in points if item["correlation"] is not None]
+    betas = [item["beta"] for item in points if item["beta"] is not None]
+    latest = points[-1]
+    return {
+        "available": True,
+        "window_days": window,
+        "rolling_windows": len(points),
+        "latest_date": latest["date"],
+        "latest_correlation": latest["correlation"],
+        "latest_beta": latest["beta"],
+        "correlation_min": round(min(correlations), 4) if correlations else None,
+        "correlation_max": round(max(correlations), 4) if correlations else None,
+        "beta_min": round(min(betas), 4) if betas else None,
+        "beta_max": round(max(betas), 4) if betas else None,
+        "points": points[-max(1, min(history_limit, len(points))):],
+        "note": "滚动窗口使用共同已发布交易日的日收益，窗口之间相互重叠；用于观察联动变化，不解释为因果或稳定关系。",
+    }
+
+
 def relative_index_analysis(
     asset_rows: list[dict[str, Any]],
     benchmark_rows: list[dict[str, Any]],
@@ -726,6 +782,7 @@ def relative_index_analysis(
             ],
         })
     monthly_relative = _monthly_relative_excess(asset, benchmark, common)
+    rolling_linkage = _rolling_beta_correlation(asset_returns, benchmark_returns, common)
     return {
         "available": True,
         "common_start": common[0],
@@ -744,6 +801,7 @@ def relative_index_analysis(
         "benchmark_drawdown_52w": round(benchmark_drawdown, 2) if benchmark_drawdown is not None else None,
         "series": series,
         "monthly_relative": monthly_relative,
+        "rolling_linkage": rolling_linkage,
         "note": "只在双方共同已发布日期上计算；不同币种、收益版本或价格调整口径未做汇率和口径转换。",
         **({"warnings": ["双方价格口径不完全一致，区间收益和相对指标只按共同日期返回"]}
            if asset_rows and benchmark_rows and {

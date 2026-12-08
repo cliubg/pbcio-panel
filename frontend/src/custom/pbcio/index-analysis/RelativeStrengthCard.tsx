@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import type { IndexRelativeAnalysis } from '@/lib/pbcioTypes'
 import { ComparisonChart, Notice, inputClass } from '../ui'
 import { MonthlyExcessAnalysis } from './MonthlyExcessAnalysis'
+import { RollingLinkageChart } from './RollingLinkageChart'
 
 export const RELATIVE_BENCHMARKS = [
   ['000300.SH', '沪深300'],
@@ -72,6 +73,7 @@ export function RelativeStrengthCard({
             <span>共同观察 <b className="font-mono text-foreground">{data.observations ?? '—'} 日</b></span>
           </div>
           {data.series && data.series.length >= 2 && <ComparisonChart series={data.series} scope={`relative-${symbol}-${benchmark}`} />}
+          <RollingLinkageChart data={data.rolling_linkage} />
           <MonthlyExcessAnalysis data={data.monthly_relative} symbol={symbol} benchmark={benchmark} />
           <p className="text-[10px] leading-4 text-muted">{data.note}</p>
           {data.warnings?.map(warning => <p key={warning} className="text-[10px] text-warning">{warning}</p>)}

@@ -193,6 +193,24 @@ beforeEach(() => {
       })),
       note: '按月末共同已发布日期计算。',
     },
+    rolling_linkage: {
+      available: true,
+      window_days: 60,
+      rolling_windows: 181,
+      latest_date: '2026-12-08',
+      latest_correlation: 0.76,
+      latest_beta: 0.88,
+      correlation_min: 0.51,
+      correlation_max: 0.91,
+      beta_min: 0.62,
+      beta_max: 1.12,
+      points: [
+        { date: '2026-06-10', correlation: 0.61, beta: 0.72 },
+        { date: '2026-09-10', correlation: 0.84, beta: 1.02 },
+        { date: '2026-12-08', correlation: 0.76, beta: 0.88 },
+      ],
+      note: '滚动窗口使用共同已发布交易日的日收益。',
+    },
     note: '共同日期比较。',
     generation: 73,
   })
@@ -247,6 +265,11 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('月度胜率')
   expect(host.textContent).toContain('2026年4月 · +3.70%')
   expect(host.querySelector('[aria-label="指数相对基准月度超额分解"]')).not.toBeNull()
+  expect(host.textContent).toContain('60 日滚动相关与 Beta')
+  expect(host.textContent).toContain('最新滚动相关')
+  expect(host.querySelector('[aria-label="指数滚动联动"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="滚动相关系数历史轨迹"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="滚动 Beta历史轨迹"]')).not.toBeNull()
   const volatilityTab = [...host.querySelectorAll('button')].find(button => button.textContent === '20日波动')!
   await act(async () => volatilityTab.click())
   expect(host.querySelector('[aria-label*="20日年化波动历史轨迹"]')).not.toBeNull()
