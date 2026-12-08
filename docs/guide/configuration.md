@@ -12,7 +12,7 @@
 
 在手机或窄窗口中，顶部按钮打开完整菜单，点 PBCIO 可返回总览。
 
-macOS 桌面安装包默认沿用 `~/Library/Application Support/TSP`，可由部署环境指定独立的数据根。实际数据根以运行实例为准。源码验证时使用独立绝对路径，避免两个后台写同一目录。
+macOS 桌面安装包使用 `~/Library/Application Support/PBCIO`，首次启动会把旧的 `Application Support/TSP` 自动迁移过来。可由部署环境指定独立的数据根。实际数据根以运行实例为准。源码验证时使用独立绝对路径，避免两个后台写同一目录。
 
 ## 数据和凭据
 
