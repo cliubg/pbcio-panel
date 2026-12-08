@@ -10,6 +10,7 @@ import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { PriceReminderForm } from './Reminders'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
+import { IndexConstituentOverview } from './index-analysis/IndexConstituentOverview'
 import { IndexMarketOverview } from './index-analysis/MarketOverview'
 import {
   AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
@@ -329,7 +330,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
               {tab === 'stock' && params.get('view') !== 'financial' && <AskAI label="AI 个股分析" prompt="请研究当前个股，调用同一研究数据和技术计算，结合可取得的发行人财务与原披露，给出走势、价位、基本面和风险的客观分析，引用日期及来源。" />}
               {tab === 'stock' && <Tabs value={params.get('view') || 'price'} choices={[['price', '行情与技术'], ['financial', '财务报表']]} onChange={view => update({ view })} />}
               {(tab === 'index' || tab === 'sector') && <Tabs value={params.get('view') || 'price'} choices={[['price', '行情与技术'], ['members', '成分与权重']]} onChange={view => update({ view })} />}
-              {params.get('view') === 'members' ? <><Notice error={members.error} loading={members.isLoading} empty={!members.isLoading && !members.data?.rows.length ? '该观察日以前暂无已发布的成分快照。可在数据源同步官方当前成分。' : undefined} /><Records rows={members.data?.rows ?? []} columns={[['snapshot_date', '真实快照日'], ['constituent_name', '成分'], ['constituent_symbol', '代码'], ['weight', '原披露权重'], ['effective_date', '已核生效日']]} /><p className="text-xs text-secondary">未披露权重及单只证券加入日时保留空值；当前快照不会反推为历史成分。</p></> : params.get('view') === 'financial' ? <FinancialStatements key={'financial:' + symbol} symbol={symbol} name={entity?.name || symbol} market={market} /> :
+              {params.get('view') === 'members' ? <><Notice error={members.error} loading={members.isLoading} empty={!members.isLoading && !members.data?.rows.length ? '该观察日以前暂无已发布的成分快照。可在数据源同步官方当前成分。' : undefined} /><IndexConstituentOverview rows={members.data?.rows ?? []} /><Records rows={members.data?.rows ?? []} columns={[['snapshot_date', '真实快照日'], ['constituent_name', '成分'], ['constituent_symbol', '代码'], ['weight', '原披露权重'], ['effective_date', '已核生效日']]} /><p className="text-xs text-secondary">未披露权重及单只证券加入日时保留空值；当前快照不会反推为历史成分。</p></> : params.get('view') === 'financial' ? <FinancialStatements key={'financial:' + symbol} symbol={symbol} name={entity?.name || symbol} market={market} /> :
                 <InstrumentChart symbol={symbol} start={start} end={end}
                   isIndex={tab === 'index' || tab === 'sector' || entity?.asset_type === 'index'}
                   latestAvailableDate={latestPublishedDate}
