@@ -7,6 +7,7 @@ import { Notice, Tabs } from '../ui'
 
 const MARKET_LABELS = { CN: 'A股', HK: '港股', US: '美股' } as const
 const CATEGORIES = [['宽基', '宽基'], ['行业', '行业'], ['主题', '主题']] as const
+const RANGES = [[30, '近1月'], [90, '近3月'], [183, '近6月'], [366, '近1年'], [1096, '近3年']] as const
 type Market = keyof typeof MARKET_LABELS
 
 function signed(value: number | undefined): string {
@@ -137,9 +138,10 @@ function ItemLinks({ data }: { data: CrossSectionData }) {
 export function IndexCrossSection() {
   const [market, setMarket] = useState<Market>('CN')
   const [category, setCategory] = useState('宽基')
+  const [days, setDays] = useState(366)
   const query = useQuery({
-    queryKey: ['pbcio', 'index-cross-section', market, category],
-    queryFn: () => api.pbcioIndexCrossSection(market, category),
+    queryKey: ['pbcio', 'index-cross-section', market, category, days],
+    queryFn: () => api.pbcioIndexCrossSection(market, category, days),
     staleTime: 60_000,
   })
   const data = query.data
@@ -156,6 +158,8 @@ export function IndexCrossSection() {
         <Tabs value={market} choices={[['CN', 'A股'], ['HK', '港股'], ['US', '美股']]}
           onChange={value => setMarket(value as Market)} />
         <Tabs value={category} choices={CATEGORIES} onChange={setCategory} />
+        <Tabs value={String(days)} choices={RANGES.map(([value, label]) => [String(value), label])}
+          onChange={value => setDays(Number(value))} />
       </div>
       <Notice error={query.error} loading={query.isLoading} />
       {data && !data.available && <Notice empty={`${MARKET_LABELS[market]}暂无${category}指数的已发布日期线，可在数据源同步目录后再试。`} />}

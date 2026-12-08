@@ -185,11 +185,53 @@ it('shows a three-market broad index overview before drilling into a single inde
   expect(host.textContent).toContain('-13.15%')
 })
 
+it('changes the index cross-section research window without leaving the overview', async () => {
+  await mount(<IndexResearch />, '/research/indices?market=CN')
+
+  const quarter = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '近3月')!
+  expect(quarter).not.toBeUndefined()
+  await act(async () => quarter.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+
+  expect(api.pbcioIndexCrossSection).toHaveBeenLastCalledWith('CN', '宽基', 90)
+})
+
 it('shows an actionable index-specific gap and the existing source update entry', async () => {
   await mount(<IndexResearch />, '/research/indices?market=HK&symbol=HSI.HK')
-  expect(host.textContent).toContain('A股指数会优先读取本机指数仓库')
-  expect(host.textContent).toContain('选择数据源并同步该指数')
+  expect(host.textContent).toContain('可先在“来源与更新”核对数据源与同步区间')
   expect(host.textContent).toContain('来源与更新')
+})
+
+it('uses the latest published quote to explain a range miss instead of asking for another sync', async () => {
+  const symbol = '000010.SH'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基', source: 'tsp' }],
+    total: 1,
+  })
+  vi.mocked(api.pbcioObservations).mockImplementation(async (_dataset, params) => {
+    if (params?.limit === 2) {
+      return {
+        symbol, dataset: 'daily', generation: 1, summary: {},
+        rows: [{ symbol, date: '2026-12-08', close: 9157.11, source: 'tsp' }],
+      }
+    }
+    return { symbol, dataset: 'daily', rows: [], summary: {}, generation: 1 }
+  })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '', dates: [], series: {},
+  })
+
+  await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
+
+  expect(host.textContent).toContain('最新日期为 2026-12-08')
+  expect(host.textContent).toContain('不需要重复同步')
+  expect(host.textContent).not.toContain('请先在数据管理核对标的')
+  const reset = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '查看最近一年指数行情')!
+  await act(async () => reset.click())
+  expect(api.pbcioObservations).toHaveBeenCalledWith('daily', expect.objectContaining({
+    symbol, start_date: '2025-12-08', end_date: '2026-12-08',
+  }))
 })
 
 it('renders ERP decomposition, valuation lag and the four-combination broad index matrix', async () => {

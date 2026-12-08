@@ -654,6 +654,38 @@ def test_cn_index_falls_back_to_tsp_repository_when_selected_route_has_no_rows_i
     assert result["rows"][0]["close"] == 9020.0
 
 
+def test_catalog_fills_latest_cn_index_quote_from_native_repository(tmp_path):
+    from datetime import date
+
+    import polars as pl
+
+    empty = pl.DataFrame()
+    indices = pl.DataFrame([{
+        "symbol": "000001.SH",
+        "name": "上证指数",
+        "asset_type": "index",
+    }])
+    latest = pl.DataFrame([{
+        "symbol": "000001.SH",
+        "date": date(2026, 12, 8),
+        "close": 3639.59,
+        "change_pct": 0.0108228553,
+    }])
+    repo = SimpleNamespace(
+        get_instruments=lambda: empty,
+        get_index_instruments=lambda: indices,
+        get_etf_instruments=lambda: empty,
+        get_enriched_latest_asset=lambda kind: (latest, date(2026, 12, 8)),
+    )
+    service = ResearchService(tmp_path, repo)
+
+    result = service.catalog(market="CN", asset_type="index", common_only=True, limit=100)
+    row = next(item for item in result["items"] if item["symbol"] == "000001.SH")
+
+    assert row["latest_date"] == "2026-12-08"
+    assert round(row["day_change_pct"], 4) == 1.0823
+
+
 def test_official_halt_isolates_conflicting_vendor_quote_without_deleting_it(tmp_path):
     service = ResearchService(tmp_path)
     service.store.publish("daily", "yahoo", [{"symbol": "SVA.US", "date": "2026-11-20", "close": 4}])

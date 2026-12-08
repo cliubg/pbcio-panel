@@ -964,6 +964,32 @@ class ResearchService:
                         item["latest_date"] = latest[-1]["date"]
                         item["price_basis"] = latest[-1].get("price_basis")
                         item["day_change_pct"] = (latest[-1]["close"] / latest[-2]["close"] - 1) * 100 if len(latest) > 1 and latest[-2].get("close") else None
+            # A 股指数目录来自原 TSP 指数仓库，不一定进入研究发布清单。
+            # 目录页仍需显示仓库中的最新有效日期，否则会把“有数据”误呈现成“—”。
+            missing_latest = any(item.get("market") == "CN" and not item.get("latest_date") for item in page)
+            if missing_latest and self.repository is not None:
+                getter = getattr(self.repository, "get_enriched_latest_asset", None)
+                if getter is not None:
+                    try:
+                        latest_frame, _ = getter("index")
+                        if latest_frame is not None and not latest_frame.is_empty():
+                            latest_by_symbol = {
+                                str(row["symbol"]): row
+                                for row in latest_frame.to_dicts()
+                                if row.get("symbol") and row.get("date")
+                            }
+                            for item in page:
+                                row = latest_by_symbol.get(str(item.get("symbol")))
+                                if not row or item.get("latest_date"):
+                                    continue
+                                item["latest_date"] = str(row["date"])
+                                item["price_basis"] = row.get("price_basis") or "price_index"
+                                change = row.get("change_pct")
+                                if isinstance(change, (int, float)) and math.isfinite(change):
+                                    item["day_change_pct"] = change * 100
+                    except Exception:  # noqa: BLE001
+                        # 目录查询不应因为本地指数缓存尚在预热而失败。
+                        pass
         return result
 
     def index_analysis(self, symbol: str, bond_market: str = "CN") -> dict:
