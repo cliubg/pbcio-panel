@@ -7,6 +7,7 @@ import { ErpCard } from './index-analysis/ErpCard'
 import { DrawdownAnalysisCard } from './index-analysis/DrawdownAnalysisCard'
 import { FearGreedCard } from './index-analysis/FearGreedCard'
 import { HoldingPeriodDistribution } from './index-analysis/HoldingPeriodDistribution'
+import { IndexAnalysisOverview } from './index-analysis/IndexAnalysisOverview'
 import { MonthlyReturnHeatmap } from './index-analysis/MonthlyReturnHeatmap'
 import { RelativeStrengthCard } from './index-analysis/RelativeStrengthCard'
 import { RiskMatrix } from './index-analysis/RiskMatrix'
@@ -136,6 +137,7 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
       <Notice error={query.error} loading={query.isLoading} />
       {data && (
         <div className="space-y-3">
+          <IndexAnalysisOverview data={data} />
           <AnalysisSummary data={data} bondMarket={bondMarket} />
           <div className="grid gap-3 xl:grid-cols-2">
             <FearGreedCard result={data.fear_greed} />
