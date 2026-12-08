@@ -36,7 +36,7 @@ def verify(url: str, commit: str, phase: str, password: str) -> dict:
         try:
             auth = json.loads(request("/api/auth/status"))
             break
-        except (URLError, TimeoutError):
+        except (URLError, ConnectionError, TimeoutError):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.5)
