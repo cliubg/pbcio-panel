@@ -17,6 +17,7 @@ function signed(value: number | undefined): string {
 function ReturnChart({ data }: { data: CrossSectionData }) {
   const items = data.items.filter(item => Number.isFinite(item.period_return_pct))
   if (!items.length) return <Notice empty="当前类别没有足够日线计算横截面排名。" />
+  const duplicateNames = new Set(items.map(item => item.name).filter((name, index, names) => names.indexOf(name) !== index))
   const width = 640
   const left = 130
   const right = 62
@@ -42,7 +43,9 @@ function ReturnChart({ data }: { data: CrossSectionData }) {
           const barX = Math.min(zero, valueX)
           const barWidth = Math.max(2, Math.abs(valueX - zero))
           return <g key={item.symbol}>
-            <text x={left - 10} y={y + 13} textAnchor="end" className="fill-current text-[10px] text-secondary">{item.name}</text>
+            <text x={left - 10} y={y + 13} textAnchor="end" className="fill-current text-[10px] text-secondary">
+              {duplicateNames.has(item.name) ? item.name + ' · ' + item.symbol : item.name}
+            </text>
             <rect x={barX} y={y + 3} width={barWidth} height={14} rx={3}
               fill={item.period_return_pct >= 0 ? '#16a34a' : '#dc2626'} opacity={0.8} />
             <text x={width - right + 5} y={y + 14} className="fill-current text-[9px] text-foreground">{signed(item.period_return_pct)}</text>
@@ -63,7 +66,7 @@ function ItemLinks({ data }: { data: CrossSectionData }) {
       {data.items.map(item => (
         <Link key={item.symbol} to={`/research/indices?market=${item.market}&symbol=${encodeURIComponent(item.symbol)}`}
           className="flex items-center justify-between gap-2 rounded-md border border-border bg-base/30 px-2.5 py-2 text-xs hover:border-accent/40">
-          <span className="min-w-0 truncate text-secondary">{item.name}</span>
+          <span className="min-w-0"><span className="block truncate text-secondary">{item.name}</span><span className="block font-mono text-[9px] text-muted">{item.symbol}</span></span>
           <span className={`shrink-0 font-mono ${item.period_return_pct >= 0 ? 'text-bull' : 'text-bear'}`}>{signed(item.period_return_pct)}</span>
         </Link>
       ))}
