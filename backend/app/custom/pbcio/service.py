@@ -1081,8 +1081,12 @@ class ResearchService:
             if hit:
                 kind = "etf" if hit["asset_type"] == "fund" else hit["asset_type"]
                 frame = self.repository.get_daily_asset(kind, symbol, date.fromisoformat(start or "1900-01-01"), date.fromisoformat(end or date.today().isoformat()))
+                price_fields = ("open", "high", "low", "close", "pre_close", "change", "pct_chg", "volume", "amount", "quote_state")
                 rows = [{
-                    **row, "date": str(row["date"]), "source": "tsp", "currency": "CNY", "market": "CN",
+                    "symbol": symbol,
+                    "date": str(row["date"]),
+                    **{field: row[field] for field in price_fields if field in row},
+                    "source": "tsp", "currency": "CNY", "market": "CN",
                     "price_basis": "price_index" if kind == "index" else "qfq",
                 } for row in frame.to_dicts()]
                 if rows:

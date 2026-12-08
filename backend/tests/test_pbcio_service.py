@@ -561,6 +561,8 @@ def test_us_stock_market_route_preserves_index_sources_and_cn_fallback(tmp_path)
 
 
 def test_cn_index_falls_back_to_tsp_repository_when_selected_research_route_has_no_entity(tmp_path):
+    from datetime import date, timedelta
+
     import polars as pl
 
     empty = pl.DataFrame()
@@ -570,43 +572,44 @@ def test_cn_index_falls_back_to_tsp_repository_when_selected_research_route_has_
         "asset_type": "index",
         "market": "CN",
     }])
-    daily = pl.DataFrame([{
-        "symbol": "000001.SH",
-        "date": "2026-12-08",
-        "open": 3900.0,
-        "high": 3950.0,
-        "low": 3880.0,
-        "close": 3940.0,
-    }])
+    class DailyFrame:
+        def to_dicts(self):
+            return [{
+                "symbol": "000001.SH",
+                "date": date(2026, 10, 1) + timedelta(days=index),
+                "open": 3900.0 + index,
+                "high": 3950.0 + index,
+                "low": 3880.0 + index,
+                "close": 3940.0 + index,
+                "quote_ts": "2026-12-08T15:00:00+08:00" if index == 0 else 1796744447000 + index,
+            } for index in range(60)]
+
     calls = []
     repo = SimpleNamespace(
         get_instruments=lambda: empty,
         get_index_instruments=lambda: indices,
         get_etf_instruments=lambda: empty,
-        get_daily_asset=lambda kind, symbol, start, end: calls.append((kind, symbol, start, end)) or daily,
+        get_daily_asset=lambda kind, symbol, start, end: calls.append((kind, symbol, start, end)) or DailyFrame(),
     )
     service = ResearchService(tmp_path, repo)
     service.configure_source("tushare", {}, True)
     service.set_routes({"daily:000001.SH": "tushare"})
 
     result = service.observations(
-        "daily", "000001.SH", start="2026-12-01", end="2026-12-08", limit=10,
+        "daily", "000001.SH", start="2026-12-01", end="2026-12-08", limit=100,
     )
 
     assert calls and calls[0][0] == "index"
     assert result["source"] == "tsp"
-    assert result["rows"] == [{
-        "symbol": "000001.SH",
-        "date": "2026-12-08",
-        "open": 3900.0,
-        "high": 3950.0,
-        "low": 3880.0,
-        "close": 3940.0,
-        "source": "tsp",
-        "currency": "CNY",
-        "market": "CN",
-        "price_basis": "price_index",
-    }]
+    assert len(result["rows"]) == 60
+    assert result["rows"][0] == {
+        "symbol": "000001.SH", "date": "2026-10-01", "open": 3900.0, "high": 3950.0,
+        "low": 3880.0, "close": 3940.0, "source": "tsp", "currency": "CNY",
+        "market": "CN", "price_basis": "price_index",
+    }
+    assert "quote_ts" not in result["rows"][0]
+    technical = service.technical("000001.SH", "2026-10-01", "2026-11-29")
+    assert len(technical["dates"]) == 60
 
 
 def test_official_halt_isolates_conflicting_vendor_quote_without_deleting_it(tmp_path):
