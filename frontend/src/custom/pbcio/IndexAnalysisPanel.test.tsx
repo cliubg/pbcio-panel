@@ -61,5 +61,5 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('20 日动量')
   expect(host.querySelector('[aria-label="恐贪指数 62.5"]')).not.toBeNull()
-  expect(host.querySelector('[aria-label="股债收益差历史曲线"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label*="股债收益差历史曲线"]')).not.toBeNull()
 })

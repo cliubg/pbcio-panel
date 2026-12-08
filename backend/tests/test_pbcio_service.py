@@ -612,6 +612,48 @@ def test_cn_index_falls_back_to_tsp_repository_when_selected_research_route_has_
     assert len(technical["dates"]) == 60
 
 
+def test_cn_index_falls_back_to_tsp_repository_when_selected_route_has_no_rows_in_window(tmp_path):
+    from datetime import date, timedelta
+
+    import polars as pl
+
+    empty = pl.DataFrame()
+    indices = pl.DataFrame([{
+        "symbol": "000010.SH",
+        "name": "上证180",
+        "asset_type": "index",
+        "market": "CN",
+    }])
+    class DailyFrame:
+        def to_dicts(self):
+            return [{
+                "symbol": "000010.SH",
+                "date": date(2026, 12, 1) + timedelta(days=index),
+                "open": 9000.0 + index,
+                "high": 9050.0 + index,
+                "low": 8950.0 + index,
+                "close": 9020.0 + index,
+            } for index in range(5)]
+
+    repo = SimpleNamespace(
+        get_instruments=lambda: empty,
+        get_index_instruments=lambda: indices,
+        get_etf_instruments=lambda: empty,
+        get_daily_asset=lambda kind, symbol, start, end: DailyFrame(),
+    )
+    service = ResearchService(tmp_path, repo)
+    service.store.publish("catalog", "tushare", [{"symbol": "000010.SH", "asset_type": "index", "market": "CN"}])
+    service.store.publish("daily", "tushare", [{"symbol": "000010.SH", "date": "2025-01-02", "close": 8000.0}])
+    service.configure_source("tushare", {}, True)
+    service.set_routes({"daily:000010.SH": "tushare"})
+
+    result = service.observations("daily", "000010.SH", start="2026-12-01", end="2026-12-08", limit=100)
+
+    assert result["source"] == "tsp"
+    assert len(result["rows"]) == 5
+    assert result["rows"][0]["close"] == 9020.0
+
+
 def test_official_halt_isolates_conflicting_vendor_quote_without_deleting_it(tmp_path):
     service = ResearchService(tmp_path)
     service.store.publish("daily", "yahoo", [{"symbol": "SVA.US", "date": "2026-11-20", "close": 4}])

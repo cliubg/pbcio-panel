@@ -1101,12 +1101,7 @@ class ResearchService:
             retained = [row for row in rows if row["date"] < halt_start or (resume and row["date"] >= resume) or (not latest and last_observed and row["date"] > last_observed)]
             isolated += len(rows) - len(retained)
             rows = retained
-        selected_has_entity = bool(
-            selected_source
-            and symbol
-            and symbol in self.store.manifest()["datasets"].get("daily", {}).get(selected_source, {})
-        )
-        if not rows and dataset == "daily" and self.repository and symbol and not selected_has_entity:
+        if not rows and dataset == "daily" and self.repository and symbol and not source:
             catalog = self.catalog(q=symbol, limit=5)["items"]
             hit = next((item for item in catalog if item["symbol"] == symbol and item.get("market") == "CN"), None)
             if hit:

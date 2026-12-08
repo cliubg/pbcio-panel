@@ -315,6 +315,25 @@ it('keeps a close-only index as a line on the aggregated views without presentin
   }
 })
 
+it('describes an empty index range with its symbol and dates instead of stock copy', async () => {
+  const symbol = '000010.SH'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol, name: '上证180', market: 'CN', asset_type: 'index', category: '宽基' }],
+    total: 1,
+  })
+  vi.mocked(api.pbcioObservations).mockResolvedValue({ symbol, dataset: 'daily', rows: [], summary: {}, generation: 1 })
+  vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({
+    levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
+    summary: '', dates: [], series: {},
+  })
+
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-09&end=2026-12-09`)
+
+  expect(host.textContent).toContain('2026-12-09 至 2026-12-09')
+  expect(host.textContent).toContain(symbol)
+  expect(host.textContent).not.toContain('尚无该区间的已发布日线')
+})
+
 it('keeps the source investment type independent from the fund category in queries and AI context', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [], total: 0, categories: ['指数型-股票'], investment_types: ['被动指数型', '增强指数型'] })
   await mount(<Funds />, '/research/funds?category=指数型-股票&invest_type=增强指数型')

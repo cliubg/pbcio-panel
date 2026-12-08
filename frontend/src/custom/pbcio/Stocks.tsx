@@ -182,6 +182,10 @@ function InstrumentChart({ symbol, start, end, isIndex = false }: { symbol: stri
     return [...closes.values()]
   }, [history.data, rows.length, frequency])
   const lastObservation = history.data?.rows.at(-1)
+  const historySettled = history.isSuccess && !history.isFetching
+  const emptyReason = history.data?.reason || (isIndex
+    ? `${start} 至 ${end} 未取到 ${symbol} 的已发布日线。A股指数会优先读取本机指数仓库；港美股指数请在“来源与更新”中选择数据源并同步该指数。`
+    : `${start} 至 ${end} 未取到 ${symbol} 的已发布日线。请先在数据管理核对标的、来源和同步区间。`)
   return <section className="space-y-4">
     {!!history.data?.rows.length && <Metrics items={[
       { label: '区间价格变化', value: signedNumber(typeof history.data.summary.change_ratio === 'number' ? history.data.summary.change_ratio * 100 : null) + '%', note: '所选来源的价格变化' },
@@ -192,11 +196,8 @@ function InstrumentChart({ symbol, start, end, isIndex = false }: { symbol: stri
       ['daily', '日线技术'], ['week', '周线'], ['month', '月线'],
       ...(/\.(SH|SZ|BJ)$/.test(symbol) ? [['native', '日线与分时'] as const] : []),
     ]} onChange={setFrequency} />
-    <Notice error={history.error} loading={history.isLoading} empty={!history.isLoading && !history.data?.rows.length
-      ? history.data?.reason || (isIndex
-        ? `当前来源尚未发布 ${symbol} 在本区间的日线。A股指数会优先读取本机指数仓库；港美股指数或新标的请点右上角“来源与更新”，选择数据源并同步该指数。`
-        : '尚无该区间的已发布日线，请在数据管理同步该标的。')
-      : undefined} />
+    <Notice error={history.error} loading={history.isLoading || history.isFetching && !history.data?.rows.length}
+      empty={historySettled && !history.data?.rows.length ? emptyReason : undefined} />
     {!!history.data?.rows.length && history.data.rows.length < 30 && <p className="text-xs text-secondary">所选区间实际发布 {history.data.rows.length} 个观察日，未以零变动代替未取得的历史；上市、停牌及来源覆盖需分别核对。</p>}
     {!!closeOnlyRows.length && <>
       <LineChart rows={closeOnlyRows} field="close" scope={symbol + '-close-' + frequency}
@@ -297,7 +298,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
               {tab === 'stock' && <Tabs value={params.get('view') || 'price'} choices={[['price', '行情与技术'], ['financial', '财务报表']]} onChange={view => update({ view })} />}
               {(tab === 'index' || tab === 'sector') && <Tabs value={params.get('view') || 'price'} choices={[['price', '行情与技术'], ['members', '成分与权重']]} onChange={view => update({ view })} />}
               {params.get('view') === 'members' ? <><Notice error={members.error} loading={members.isLoading} empty={!members.isLoading && !members.data?.rows.length ? '该观察日以前暂无已发布的成分快照。可在数据源同步官方当前成分。' : undefined} /><Records rows={members.data?.rows ?? []} columns={[['snapshot_date', '真实快照日'], ['constituent_name', '成分'], ['constituent_symbol', '代码'], ['weight', '原披露权重'], ['effective_date', '已核生效日']]} /><p className="text-xs text-secondary">未披露权重及单只证券加入日时保留空值；当前快照不会反推为历史成分。</p></> : params.get('view') === 'financial' ? <FinancialStatements key={'financial:' + symbol} symbol={symbol} name={entity?.name || symbol} market={market} /> :
-                <InstrumentChart symbol={symbol} start={start} end={end} isIndex={tab === 'index' || tab === 'sector'} />}
+                <InstrumentChart symbol={symbol} start={start} end={end} isIndex={tab === 'index' || tab === 'sector' || entity?.asset_type === 'index'} />}
               {focus === 'index' && <IndexAnalysisPanel symbol={symbol} name={entity?.name} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
