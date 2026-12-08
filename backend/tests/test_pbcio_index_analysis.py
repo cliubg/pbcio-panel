@@ -3,11 +3,13 @@ from datetime import date, timedelta
 import pytest
 
 from app.custom.pbcio.index_analysis import (
+    analyze,
     cross_market_erp,
     cross_market_index_overview,
     equity_risk_premium,
     fear_greed,
     index_cross_section,
+    monthly_returns,
     relative_index_analysis,
     trend_metrics,
 )
@@ -62,6 +64,55 @@ def test_trend_metrics_report_momentum_and_drawdown():
     assert len(result["history"]) == 100
     assert result["history"][-1]["date"] == result["as_of"]
     assert result["history"][-1]["momentum_20d"] == result["momentum_20d"]
+
+
+def test_monthly_returns_preserve_missing_months_and_year_to_date():
+    rows = [
+        {"date": "2024-12-31", "close": 100.0},
+        {"date": "2025-01-31", "close": 110.0},
+        {"date": "2025-02-28", "close": 99.0},
+        {"date": "2025-04-30", "close": 108.9},
+        {"date": "2025-05-30", "close": 120.0},
+        {"date": "2025-12-31", "close": 132.0},
+        {"date": "2026-01-30", "close": 138.6},
+    ]
+
+    result = monthly_returns(rows)
+
+    assert result["available"] is True
+    assert result["as_of"] == "2026-01-30"
+    assert result["latest_month"] == "2026-01"
+    assert result["samples"] == 4
+    assert result["best_month"] == {"year": 2025, "month": 5, "return_pct": 10.19}
+    assert result["worst_month"] == {"year": 2025, "month": 2, "return_pct": -10.0}
+    years = {row["year"]: row for row in result["years"]}
+    assert years[2025]["months"][2] is None
+    assert years[2025]["months"][3] is None
+    assert years[2025]["months"][4] == 10.19
+    assert years[2025]["annual_return_pct"] == 32.0
+    assert years[2026]["annual_return_pct"] == 5.0
+
+
+def test_monthly_returns_limit_the_heatmap_to_three_years():
+    rows = []
+    price = 100.0
+    for year in range(2021, 2025):
+        for month in range(1, 13):
+            price *= 1.001
+            rows.append({"date": f"{year}-{month:02d}-28", "close": price})
+
+    result = monthly_returns(rows)
+
+    assert [row["year"] for row in result["years"]] == [2024, 2023, 2022]
+    assert sum(row["observed_months"] for row in result["years"]) == 36
+
+
+def test_analyze_exposes_monthly_returns_with_the_same_snapshot():
+    result = analyze(daily_rows(500), [], bond_rows(), "SAMPLE.CN")
+
+    assert result["monthly_returns"]["available"] is True
+    assert result["monthly_returns"]["as_of"] == result["metrics"]["as_of"]
+    assert result["sources"]["daily"] == []
 
 
 def test_cross_market_erp_compares_registered_broad_indices_with_two_bond_markets():

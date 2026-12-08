@@ -407,11 +407,35 @@ export interface IndexTrendMetrics {
   }[]
 }
 
+export interface IndexMonthlyReturns {
+  available: boolean
+  reason?: string
+  as_of?: string
+  latest_month?: string
+  samples?: number
+  total_return_pct?: number
+  positive_month_pct?: number
+  best_month?: { year: number; month: number; return_pct: number }
+  worst_month?: { year: number; month: number; return_pct: number }
+  years?: {
+    year: number
+    months: (number | null)[]
+    annual_return_pct?: number | null
+    positive_months?: number
+    negative_months?: number
+    flat_months?: number
+    observed_months?: number
+    through_date?: string | null
+  }[]
+  note?: string
+}
+
 export interface IndexAnalysis {
   symbol: string
   bond_market: 'CN' | 'US'
   fear_greed: FearGreedResult
   erp: ErpResult
   metrics: IndexTrendMetrics
+  monthly_returns?: IndexMonthlyReturns
   sources: { daily: string[]; valuation: string[]; bond: string[] }
 }

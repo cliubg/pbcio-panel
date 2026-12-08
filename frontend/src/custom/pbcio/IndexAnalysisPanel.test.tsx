@@ -44,6 +44,29 @@ beforeEach(() => {
         { date: '2026-12-08', momentum_20d: 1.5, volatility_20d: 18.9, drawdown_52w: -8.2, rsi_14: 47.7, ma20_deviation: 0.3 },
       ],
     },
+    monthly_returns: {
+      available: true,
+      as_of: '2026-12-08',
+      latest_month: '2026-12',
+      samples: 13,
+      total_return_pct: 12.4,
+      positive_month_pct: 61.5,
+      best_month: { year: 2026, month: 7, return_pct: 8.6 },
+      worst_month: { year: 2025, month: 2, return_pct: -6.4 },
+      years: [
+        {
+          year: 2026,
+          months: [1.2, -2.1, 0.8, 3.4, 1.1, 2.5, 8.6, -1.3, 2.0, null, null, 1.6],
+          annual_return_pct: 9.4, positive_months: 8, negative_months: 2, flat_months: 0, observed_months: 10, through_date: '2026-12-08',
+        },
+        {
+          year: 2025,
+          months: [-1.1, -6.4, 2.2, 1.7, 0.4, 2.8, -3.2, 1.1, 4.2, -0.5, 2.6, 1.9],
+          annual_return_pct: 5.8, positive_months: 8, negative_months: 4, flat_months: 0, observed_months: 12, through_date: '2025-12-31',
+        },
+      ],
+      note: '按每个自然月最后一个已发布收盘计算。',
+    },
     sources: { daily: ['tsp'], valuation: ['csi'], bond: ['chinabond'] },
   })
   vi.spyOn(api, 'pbcioIndexRelative').mockResolvedValue({
@@ -83,6 +106,10 @@ it('renders the fear and greed gauge, ERP card and trend metrics', async () => {
   expect(host.textContent).toContain('2.40')
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('20 日动量')
+  expect(host.textContent).toContain('月度收益热力图')
+  expect(host.textContent).toContain('近三年累计')
+  expect(host.textContent).toContain('2026年7月 · +8.60%')
+  expect(host.querySelector('[aria-label="指数月度收益热力图"]')).not.toBeNull()
   expect(host.querySelector('[aria-label="恐贪指数 62.5"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="股债收益差历史曲线"]')).not.toBeNull()
   expect(host.querySelector('[aria-label*="20日动量历史轨迹"]')).not.toBeNull()

@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import type { IndexAnalysis } from '@/lib/pbcioTypes'
 import { ErpCard } from './index-analysis/ErpCard'
 import { FearGreedCard } from './index-analysis/FearGreedCard'
+import { MonthlyReturnHeatmap } from './index-analysis/MonthlyReturnHeatmap'
 import { RelativeStrengthCard } from './index-analysis/RelativeStrengthCard'
 import { RiskMatrix } from './index-analysis/RiskMatrix'
 import { TrendRiskCard } from './index-analysis/TrendRiskCard'
@@ -157,6 +158,7 @@ export function IndexAnalysisPanel({ symbol, name, start, end }: {
             ) : <Notice empty={data.metrics?.reason || '趋势与风险数据不足'} />}
           </section>
 
+          <MonthlyReturnHeatmap result={data.monthly_returns} />
           <RelativeStrengthCard data={relative.data} loading={relative.isLoading} error={relative.error}
             symbol={symbol} benchmark={relativeBenchmark} onBenchmarkChange={setRelativeBenchmark} />
           <SourceStatus data={data} symbol={symbol} />

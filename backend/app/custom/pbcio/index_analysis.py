@@ -643,6 +643,90 @@ def _max_drawdown(closes: list[float]) -> float | None:
     return worst * 100.0
 
 
+def _next_month(key: str) -> str:
+    year, month = (int(part) for part in key.split("-", 1))
+    return f"{year + 1}-01" if month == 12 else f"{year}-{month + 1:02d}"
+
+
+def monthly_returns(rows: list[dict[str, Any]], years: int = 3) -> dict[str, Any]:
+    """Month-end published returns with gaps preserved and no forward filling."""
+    points = _closes(rows)
+    if len(points) < 2:
+        return {"available": False, "reason": "至少需要两个已发布交易日才能计算月度收益"}
+    month_end: dict[str, tuple[str, float]] = {}
+    for day, close in points:
+        month_end[day[:7]] = (day, close)
+    computed: dict[str, float] = {}
+    for previous_key, key in pairwise(sorted(month_end)):
+        if _next_month(previous_key) != key:
+            continue
+        previous_close = month_end[previous_key][1]
+        current_close = month_end[key][1]
+        if previous_close > 0 and current_close > 0:
+            computed[key] = (current_close / previous_close - 1.0) * 100.0
+    if not computed:
+        return {"available": False, "reason": "缺少连续月份收盘，暂不能计算月度收益"}
+
+    selected_years = sorted({int(key[:4]) for key in computed}, reverse=True)[:max(1, years)]
+    selected_keys = [key for key in sorted(computed) if int(key[:4]) in selected_years]
+    if not selected_keys:
+        return {"available": False, "reason": "所选年份没有可计算月份"}
+
+    year_end: dict[int, tuple[str, float]] = {}
+    for key, value in month_end.items():
+        year_end[int(key[:4])] = value
+
+    year_rows = []
+    for year in selected_years:
+        values = []
+        for month in range(1, 13):
+            value = computed.get(f"{year}-{month:02d}")
+            values.append(round(value, 2) if value is not None else None)
+        observed = [value for value in values if value is not None]
+        previous_year_end = year_end.get(year - 1)
+        current_year_keys = [key for key in month_end if int(key[:4]) == year]
+        current_year_end = month_end[max(current_year_keys)] if current_year_keys else None
+        annual = None
+        if previous_year_end and current_year_end and previous_year_end[1] > 0:
+            annual = round((current_year_end[1] / previous_year_end[1] - 1.0) * 100.0, 2)
+        year_rows.append({
+            "year": year,
+            "months": values,
+            "annual_return_pct": annual,
+            "positive_months": sum(1 for value in observed if value > 0),
+            "negative_months": sum(1 for value in observed if value < 0),
+            "flat_months": sum(1 for value in observed if value == 0),
+            "observed_months": len(observed),
+            "through_date": current_year_end[0] if current_year_end else None,
+        })
+
+    compounded = 1.0
+    for key in selected_keys:
+        compounded *= 1.0 + computed[key] / 100.0
+    positive = sum(1 for key in selected_keys if computed[key] > 0)
+    best_key = max(selected_keys, key=lambda key: computed[key])
+    worst_key = min(selected_keys, key=lambda key: computed[key])
+
+    def month_point(key: str) -> dict[str, Any]:
+        return {
+            "year": int(key[:4]), "month": int(key[5:7]),
+            "return_pct": round(computed[key], 2),
+        }
+
+    return {
+        "available": True,
+        "as_of": points[-1][0],
+        "latest_month": points[-1][0][:7],
+        "samples": len(selected_keys),
+        "total_return_pct": round((compounded - 1.0) * 100.0, 2),
+        "positive_month_pct": round(positive / len(selected_keys) * 100.0, 1),
+        "best_month": month_point(best_key),
+        "worst_month": month_point(worst_key),
+        "years": year_rows,
+        "note": f"按每个自然月最后一个已发布收盘计算；缺失或不连续月份保留为空，不用前值补齐。最新月份按截至 {points[-1][0]} 的已发布收盘计算。",
+    }
+
+
 def trend_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     points = _closes(rows)
     closes = [close for _, close in points]
@@ -694,7 +778,7 @@ def analyze(
         "symbol": symbol, "bond_market": bond_market,
         "fear_greed": fear_greed(daily, bond),
         "erp": equity_risk_premium(valuation, bond),
-        "metrics": trend_metrics(daily), "sources": sources,
+        "metrics": trend_metrics(daily), "monthly_returns": monthly_returns(daily), "sources": sources,
     }
     if not daily:
         result["metrics"] = {"available": False, "reason": "没有该指数的日线；请先在数据源同步指数日线"}
