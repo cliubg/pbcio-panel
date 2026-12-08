@@ -298,7 +298,7 @@ def _location(anchor, state):
 def manage(anchor, arguments):
     from .workspace_verify import certify, check_clone, record_deliveries, suspend_rewound_schedules
 
-    parser = argparse.ArgumentParser(prog="TSP --engine workspace")
+    parser = argparse.ArgumentParser(prog="PBCIO --engine workspace")
     sub = parser.add_subparsers(dest="operation", required=True)
     sub.add_parser("status")
     migrate = sub.add_parser("migrate")
