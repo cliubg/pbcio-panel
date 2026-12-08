@@ -37,6 +37,11 @@ def test_fear_greed_returns_components_and_score():
     assert 0 <= result["score"] <= 100
     assert {component["key"] for component in result["components"]} >= {"momentum", "volatility", "strength", "rsi", "safe_haven"}
     assert result["components"][-1]["key"] == "safe_haven"
+    assert len(result["history"]) == 126
+    assert result["history"][-1]["score"] == result["score"]
+    assert all(0 <= point["score"] <= 100 for point in result["history"])
+    assert sum(item["count"] for item in result["regime_distribution"]) == len(result["history"])
+    assert result["history_change_20d"] is not None
 
 
 def test_erp_is_earnings_yield_minus_bond_yield():

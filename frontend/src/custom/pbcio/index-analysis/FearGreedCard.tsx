@@ -76,6 +76,76 @@ function ComponentBar({ component }: { component: IndexAnalysisComponent }) {
   )
 }
 
+function FearGreedHistoryChart({ result }: { result: FearGreedResult }) {
+  const history = result.history ?? []
+  if (history.length < 2) return null
+  const width = 640
+  const height = 170
+  const left = 36
+  const right = 14
+  const top = 12
+  const bottom = 26
+  const plotWidth = width - left - right
+  const plotHeight = height - top - bottom
+  const x = (index: number) => left + index / (history.length - 1) * plotWidth
+  const y = (score: number) => top + (100 - score) / 100 * plotHeight
+  const line = history.map((point, index) => `${x(index).toFixed(1)},${y(point.score).toFixed(1)}`).join(' ')
+  const latest = history[history.length - 1]
+  const middle = history[Math.floor((history.length - 1) / 2)]
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-[11px] font-medium text-foreground">恐贪轨迹</h4>
+        <span className="text-[10px] text-muted">最近 {history.length} 个交易日</span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="h-44 w-full" role="img"
+        aria-label={`恐贪指数历史轨迹，${history[0].date} 至 ${latest.date}`}>
+        {[[0, 20, BANDS[0][0]], [20, 40, BANDS[1][0]], [40, 60, BANDS[2][0]], [60, 80, BANDS[3][0]], [80, 100, BANDS[4][0]]].map(([low, high, color]) => (
+          <rect key={String(low)} x={left} y={y(Number(high))} width={plotWidth} height={Math.abs(y(Number(low)) - y(Number(high)))} fill={String(color)} opacity={0.07} />
+        ))}
+        {[20, 40, 60, 80].map(value => (
+          <g key={value}>
+            <line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className="stroke-border" strokeDasharray="3 5" />
+            <text x={left - 6} y={y(value) + 3} textAnchor="end" className="fill-current text-[9px] text-muted">{value}</text>
+          </g>
+        ))}
+        <polyline points={line} fill="none" className="stroke-accent" strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" />
+        <circle cx={x(history.length - 1)} cy={y(latest.score)} r={4} fill={scoreColor(latest.score)} />
+        {[history[0], middle, latest].map((point, index) => (
+          <text key={`${point.date}-${index}`} x={x(index === 0 ? 0 : index === 1 ? Math.floor((history.length - 1) / 2) : history.length - 1)}
+            y={height - 7} textAnchor={index === 0 ? 'start' : index === 2 ? 'end' : 'middle'} className="fill-current text-[9px] text-muted">
+            {point.date}
+          </text>
+        ))}
+      </svg>
+    </div>
+  )
+}
+
+function RegimeDistribution({ result }: { result: FearGreedResult }) {
+  const distribution = result.regime_distribution ?? []
+  if (!distribution.length) return null
+  const colors = new Map<string, string>(BANDS.map(([color, label]) => [label, color]))
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-[11px] font-medium text-foreground">历史区间分布</h4>
+        {typeof result.history_change_20d === 'number' && (
+          <span className={`text-[10px] ${result.history_change_20d >= 0 ? 'text-danger' : 'text-success'}`}>近 20 日 {result.history_change_20d > 0 ? '+' : ''}{result.history_change_20d.toFixed(1)}</span>
+        )}
+      </div>
+      <div className="flex h-2.5 overflow-hidden rounded-full bg-elevated" role="img" aria-label="恐贪指数历史区间分布">
+        {distribution.filter(item => item.pct > 0).map(item => (
+          <div key={item.label} style={{ width: `${item.pct}%`, backgroundColor: colors.get(item.label) }} title={`${item.label} ${item.count} 日 · ${item.pct}%`} />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-muted">
+        {distribution.map(item => <span key={item.label}>{item.label} {item.pct.toFixed(1)}% · {item.count} 日</span>)}
+      </div>
+    </div>
+  )
+}
+
 export function FearGreedCard({ result }: { result?: FearGreedResult }) {
   return (
     <div className="rounded-lg border border-border p-3">
@@ -101,6 +171,8 @@ export function FearGreedCard({ result }: { result?: FearGreedResult }) {
           <ul className="space-y-2">
             {(result.components ?? []).map(component => <ComponentBar key={component.key} component={component} />)}
           </ul>
+          <FearGreedHistoryChart result={result} />
+          <RegimeDistribution result={result} />
           <p className="text-[10px] leading-4 text-muted">{result.note}</p>
         </div>
       ) : <Notice empty={result?.reason || '恐贪指数数据不足'} />}

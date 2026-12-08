@@ -106,6 +106,63 @@ def _value_on_or_before(series: list[tuple[str, float]], day: str) -> float | No
     return series[index][1] if index >= 0 else None
 
 
+def _fear_greed_label(score: float) -> str:
+    return next(name for threshold, name in FEAR_GREED_BANDS if score < threshold)
+
+
+def _fear_greed_history(
+    points: list[tuple[str, float]], closes: list[float], bond_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return the recent simplified Fear & Greed path using only data known by each day."""
+    momentum_by_index = {
+        index: closes[index] / mean(closes[index - 124:index + 1]) - 1.0
+        for index in range(124, len(closes))
+    }
+    volatility_by_index = {
+        index: value
+        for index in range(20, len(closes))
+        if (value := _annualized_vol(closes[:index + 1])) is not None
+    }
+    momentum_values = [
+        momentum_by_index[index] for index in range(124, len(closes))
+    ]
+    volatility_values = [
+        volatility_by_index[index] for index in range(20, len(closes))
+    ]
+    bond = _bond_series(bond_rows)
+    history = []
+    for index in range(124, len(closes)):
+        momentum = momentum_by_index[index]
+        volatility = volatility_by_index[index]
+        components = {
+            "momentum": _percent_rank(momentum_values[:index - 124 + 1], momentum),
+            "volatility": 100.0 - _percent_rank(volatility_values[:index - 20 + 1], volatility),
+        }
+        high_52 = max(closes[max(0, index - 251):index + 1])
+        drawdown = closes[index] / high_52 - 1.0
+        components["strength"] = _clamp(100.0 + drawdown * 200.0)
+        rsi = _rsi(closes[:index + 1])
+        if rsi is not None:
+            components["rsi"] = _clamp(rsi)
+        if bond and index >= 20:
+            current_day = points[index][0]
+            twenty_days_ago = points[index - 20][0]
+            current_yield = _value_on_or_before(bond, current_day)
+            prior_yield = _value_on_or_before(bond, twenty_days_ago)
+            if current_yield is not None and prior_yield is not None:
+                equity_return = closes[index] / closes[index - 20] - 1.0
+                bond_return = -8.0 * (current_yield - prior_yield) / 100.0
+                components["safe_haven"] = _clamp(50.0 + (equity_return - bond_return) * 500.0)
+        score = round(mean(components.values()), 1)
+        history.append({
+            "date": points[index][0],
+            "score": score,
+            "label": _fear_greed_label(score),
+            "components": {key: round(value, 1) for key, value in components.items()},
+        })
+    return history[-126:]
+
+
 def fear_greed(rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]]) -> dict[str, Any]:
     points = _closes(rows)
     closes = [close for _, close in points]
@@ -172,11 +229,27 @@ def fear_greed(rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]]) -> d
         })
     available = [component for component in components if component.get("available")]
     score = mean(component["score"] for component in available)
-    label = next(name for threshold, name in FEAR_GREED_BANDS if score < threshold)
+    score = round(score, 1)
+    label = _fear_greed_label(score)
+    history = _fear_greed_history(points, closes, bond_rows)
+    regime_counts = {name: 0 for _, name in FEAR_GREED_BANDS}
+    for point in history:
+        regime_counts[point["label"]] += 1
+    regime_distribution = [
+        {
+            "label": name,
+            "count": regime_counts[name],
+            "pct": round(regime_counts[name] / len(history) * 100.0, 1) if history else 0.0,
+        }
+        for _, name in FEAR_GREED_BANDS
+    ]
     return {
-        "available": True, "score": round(score, 1), "label": label,
+        "available": True, "score": score, "label": label,
         "components": components, "as_of": points[-1][0],
         "observations": len(closes),
+        "history": history,
+        "regime_distribution": regime_distribution,
+        "history_change_20d": round(history[-1]["score"] - history[-21]["score"], 1) if len(history) >= 21 else None,
         "note": "简化版恐贪指数，纳入动量、波动率、价格强度、RSI 和避险需求；未纳入 CNN 原始的看跌/看涨比、VIX、垃圾债需求和纽交所高低点广度。",
     }
 

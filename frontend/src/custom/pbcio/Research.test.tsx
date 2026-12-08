@@ -177,6 +177,19 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
     fear_greed: {
       available: true, score: 36.5, label: '恐惧', observations: 500,
       components: [{ key: 'momentum', label: '价格动量', available: true, value: -2.1, unit: '%', score: 36, note: '样本' }],
+      history: [
+        { date: '2026-09-01', score: 29.5, label: '恐惧', components: { momentum: 29.5 } },
+        { date: '2026-10-15', score: 33.2, label: '恐惧', components: { momentum: 33.2 } },
+        { date: '2026-12-07', score: 36.5, label: '恐惧', components: { momentum: 36.5 } },
+      ],
+      regime_distribution: [
+        { label: '极度恐惧', count: 0, pct: 0 },
+        { label: '恐惧', count: 20, pct: 15.9 },
+        { label: '中性', count: 34, pct: 27 },
+        { label: '贪婪', count: 72, pct: 57.1 },
+        { label: '极度贪婪', count: 0, pct: 0 },
+      ],
+      history_change_20d: 7,
       note: '简化版恐贪指数',
     },
     erp: {
@@ -222,6 +235,9 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
 
   expect(host.textContent).toContain('盈利收益率')
   expect(host.textContent).toContain('股债收益差')
+  expect(host.textContent).toContain('恐贪轨迹')
+  expect(host.textContent).toContain('历史区间分布')
+  expect(host.textContent).toContain('近 20 日 +7.0')
   expect(host.textContent).toContain('估值截止 2026-09-01，行情截止 2026-12-07')
   expect(host.textContent).toContain('宽基基准四组合')
   expect(host.textContent).toContain('沪深300')

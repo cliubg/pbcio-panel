@@ -178,6 +178,18 @@ export interface FearGreedResult {
   components?: IndexAnalysisComponent[]
   as_of?: string
   observations?: number
+  history?: {
+    date: string
+    score: number
+    label: string
+    components: Record<string, number>
+  }[]
+  regime_distribution?: {
+    label: string
+    count: number
+    pct: number
+  }[]
+  history_change_20d?: number | null
   note?: string
 }
 
