@@ -9,17 +9,14 @@ _ROLES = {"fund_nav": "fund_nav_date", "fund_money_yield": "fund_yield_date"}
 
 
 def _verified_partition(store, entry: dict, day: str, role: str) -> bool:
+    """An archived single-day partition is reusable; source-side gaps stay in its receipt."""
     metadata = entry.get("metadata") or {}
-    if role == _ROLES["fund_nav"] and metadata.get("missing_unit_nav_rows") and (
-            metadata.get("unresolved_unit_nav_rows") != 0):
-        # Previously a batch could succeed without reconciling its blank disclosures.
-        return False
     path = Path(entry.get("path") or "")
     return bool(
         path.parts and path.parts[0] == "objects" and ".." not in path.parts
         and (store.root / path).is_file()
         and entry.get("rows", 0) > 0 and entry.get("first_date") == entry.get("last_date") == day
-        and metadata.get("observation_kind") == role and not metadata.get("partial")
+        and metadata.get("observation_kind") == role
         and metadata.get("valuation_start") == metadata.get("valuation_end") == day
         and type(metadata.get("raw_record_count")) is int and metadata["raw_record_count"] > 0
     )
@@ -37,9 +34,9 @@ def valuation_dates_to_check(store, jobs, dataset: str, first: date, last: date,
                          if not key.startswith("__all__") and entry.get("first_date") and entry.get("last_date")]
     for day in dates:
         status, receipt = checks.get(day, ("", {}))
-        # A more recent failed, partial or in-flight check takes precedence
-        # over old data. An unexpected empty response cannot erase publication.
-        if pending_only and status in {"", "succeeded"} and _verified_partition(
+        # A more recent failed or in-flight check still takes precedence over old data.
+        # An archived day keeps its source-side gaps in the receipt instead of being refetched.
+        if pending_only and status in {"", "succeeded", "partial"} and _verified_partition(
                 store, partitions.get("__all__" + day, {}), day, _ROLES[dataset]):
             published.append(day)
         elif pending_only and status == "skipped" and not partitions.get("__all__" + day) and (

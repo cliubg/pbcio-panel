@@ -1,8 +1,10 @@
 import json
+from datetime import date
 
 import httpx
 import pytest
 
+from app.custom.pbcio.fund_valuation import valuation_dates_to_check
 from app.custom.pbcio.service import ResearchService
 from app.data_providers import pbcio
 from app.data_providers.pbcio.fund_nav_registrations import (
@@ -14,7 +16,7 @@ from app.data_providers.pbcio.fund_nav_registrations import (
 DAY = "2026-12-04"
 
 
-def test_csrc_market_history_reuses_only_verified_dates_and_keeps_weekends(tmp_path, monkeypatch):
+def test_csrc_market_history_reuses_archived_dates_and_keeps_weekends(tmp_path, monkeypatch):
     service = ResearchService(tmp_path)
     service.store.publish("catalog", "fixture", [
         {"symbol": "510300.SH", "market": "CN", "asset_type": "fund"},
@@ -57,10 +59,10 @@ def test_csrc_market_history_reuses_only_verified_dates_and_keeps_weekends(tmp_p
         "start_date": DAY, "end_date": partial, "only_pending_valuation_dates": True,
     })["job"]
     result = reopened.jobs.run_one(plan["id"])["result"]
-    assert result["metadata"]["valuation_dates_published"] == [DAY]
+    assert result["metadata"]["valuation_dates_published"] == [DAY, partial]
     assert result["metadata"]["valuation_dates_no_disclosures"] == [missing]
-    assert result["metadata"]["valuation_dates_queued"] == [no_value, partial]
-    assert len(result["child_job_ids"]) == 2
+    assert result["metadata"]["valuation_dates_queued"] == [no_value]
+    assert len(result["child_job_ids"]) == 1
     assert len(calls) == 4
 
     reopened.store.publish("fund_nav", "csrc_eid", [{
@@ -228,26 +230,43 @@ def test_unavailable_money_filter_preserves_nav_but_does_not_confirm_the_date(mo
     assert result.metadata["partial"] is True
 
 
-def test_pending_nav_plan_rechecks_legacy_success_with_unaudited_blank_rows(tmp_path):
+def test_pending_nav_plan_keeps_archived_days_with_source_gaps(tmp_path):
     service = ResearchService(tmp_path)
     entry = {"symbol": "100011.OF", "date": DAY, "unit_nav": 1.2, "date_role": "fund_nav_date"}
     metadata = {"market_batch": True, "observation_kind": "fund_nav_date", "valuation_start": DAY,
                 "valuation_end": DAY, "raw_record_count": 2, "missing_unit_nav_rows": 1}
     service.store.publish("fund_nav", "csrc_eid", [entry], metadata)
-    verified_day = "2026-12-03"
-    service.store.publish("fund_nav", "csrc_eid", [{**entry, "date": verified_day}], {
-        **metadata, "valuation_start": verified_day, "valuation_end": verified_day,
+    audited_day = "2026-12-03"
+    service.store.publish("fund_nav", "csrc_eid", [{**entry, "date": audited_day}], {
+        **metadata, "valuation_start": audited_day, "valuation_end": audited_day,
         "unresolved_unit_nav_rows": 0, "fund_level_companion_nav_rows": 1,
         "money_market_without_unit_nav_rows": 0,
     })
     service.configure_source("csrc_eid", {}, True)
-    job = service.submit("csrc_eid", "fund_nav", {"start_date": verified_day, "end_date": DAY,
+    job = service.submit("csrc_eid", "fund_nav", {"start_date": audited_day, "end_date": DAY,
                                                  "only_pending_valuation_dates": True})["job"]
     result = service.jobs.run_one(job["id"])["result"]
-    assert result["metadata"]["valuation_dates_published"] == [verified_day]
-    assert result["metadata"]["valuation_dates_queued"] == [DAY]
+    assert result["metadata"]["valuation_dates_published"] == [audited_day, DAY]
+    assert result["metadata"]["valuation_dates_queued"] == []
     assert service.store.rows("fund_nav", source="csrc_eid", symbol="100011.OF",
                               start=DAY, end=DAY)[0]["unit_nav"] == 1.2
+
+
+def test_pending_nav_plan_retries_a_day_whose_latest_check_failed(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("fund_nav", "csrc_eid", [
+        {"symbol": "100011.OF", "date": DAY, "unit_nav": 1.2, "date_role": "fund_nav_date"},
+    ], {"market_batch": True, "observation_kind": "fund_nav_date", "valuation_start": DAY,
+        "valuation_end": DAY, "raw_record_count": 2})
+
+    class Checks:
+        def latest_market_date_checks(self, source, dataset, dates):
+            return {DAY: ("failed", {})}
+
+    plan = valuation_dates_to_check(service.store, Checks(), "fund_nav", date.fromisoformat(DAY),
+                                    date.fromisoformat(DAY), pending_only=True)
+    assert plan["valuation_dates_published"] == []
+    assert plan["valuation_dates_queued"] == [DAY]
 
 
 def test_official_market_pages_map_only_unambiguous_registered_fund_shares(monkeypatch):
