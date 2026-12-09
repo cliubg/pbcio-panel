@@ -1,6 +1,6 @@
 # PBCIO 私人银行投研工作台
 
-PBCIO 把市场研究、资产比较、策略检验和数据更新放在同一套本地工作台。它基于 TSP v0.4.3，保留现有 A 股、回测和监控功能，再将股票、债券、外汇、商品和境内公募基金纳入统一的入口。Mac 窗口与浏览器可使用同一后台、数据目录、自选和策略台账。
+PBCIO 把市场研究、资产比较、策略检验和数据更新放在同一套本地工作台。它基于 TSP v0.4.3，保留现有 A 股、回测和监控功能，再将股票、债券、外汇、商品和境内公募基金纳入统一的入口。当前产品范围限定为 macOS Apple Silicon 本地单机版，Mac 窗口与浏览器共用同一后台、数据目录、自选和策略台账。
 
 **当前正式版本 0.2.38。** 指数覆盖地图新增发布日期新鲜度：相对覆盖基准日把目录格子标成最新、滞后或陈旧，并用“发布新鲜度”指标卡汇总；历史覆盖仍保留实际数量和截止日，来源健康和任务入口继续并列显示。0.2.37 的来源健康层、0.2.36 的区间空态修正、0.2.35 的来源健康回执、0.2.34 的跨市场质量、0.2.33 的来源闭环、0.2.32 的输入状态、0.2.31 的来源状态卡、0.2.30 的六卡总览、0.2.29 的情绪 × 估值联合象限、0.2.28 的区间覆盖诊断、0.2.27 的覆盖兜底、0.2.26 的 PE 估值分位、0.2.25 的成分结构快照、0.2.24 的滚动相关与 Beta、0.2.23 的持有期收益分布、0.2.22 的相关性热力矩阵、0.2.21 的回撤修复、0.2.20 的月度超额、0.2.19 的月度季节性和 0.2.18 的指数区间空态修复继续保留。六套本机策略继续在同一后台跟踪；美股个股仍不在本版，v1.0.0 为后续完整目标。[安装与首次运行](docs/guide/quick-start.md) · [使用指南](docs/guide/navigation.md) · [版本与发布状态](docs/guide/releases.md)
 
@@ -19,10 +19,10 @@ PBCIO 把市场研究、资产比较、策略检验和数据更新放在同一�
 
 ## 快速开始
 
-当前请使用源码方式验证。需要 Python 3.11 或以上、Node.js 20 或以上、uv 和 pnpm 9。
+正式用户从[版本与下载](docs/guide/releases.md)选择已发布的 macOS Apple Silicon 安装包。开发者从当前 `main` 构建源码，需要 Python 3.11 或以上、Node.js 20 或以上、uv 和 pnpm 9。
 
 ```bash
-git clone --branch custom/quant-workbench https://github.com/cliubg/pbcio-panel.git
+git clone https://github.com/cliubg/pbcio-panel.git
 cd pbcio-panel/frontend
 pnpm install --frozen-lockfile
 pnpm build
@@ -31,11 +31,11 @@ uv sync --frozen --no-default-groups
 DATA_DIR="$HOME/pbcio-data" uv run --no-sync python -m uvicorn app.main:app --host 127.0.0.1 --port 3018
 ```
 
-Git 克隆遇到网络错误时，可[下载开发分支源码 ZIP](https://codeload.github.com/cliubg/pbcio-panel/zip/refs/heads/custom/quant-workbench)。解压后进入 `frontend`，继续构建和启动步骤。
+Git 克隆遇到网络错误时，可[下载 `main` 源码 ZIP](https://codeload.github.com/cliubg/pbcio-panel/zip/refs/heads/main)。解压后进入 `frontend`，继续构建和启动步骤。
 
-打开 [本机工作台](http://127.0.0.1:3018)，从「设置 → 数据源」打开来源卡片，保存配置并测试连接。同步一段历史后，在对应研究页查看结果。适用于 Windows 的命令、端口占用和现有数据说明见[安装与首次运行](docs/guide/quick-start.md)。银行工作使用请先核对[许可与数据权益](docs/guide/licenses.md)。
+打开 [本机工作台](http://127.0.0.1:3018)，从「设置 → 数据源」打开来源卡片，保存配置并测试连接。同步一段历史后，在对应研究页查看结果。端口、首次配置和现有数据说明见[安装与首次运行](docs/guide/quick-start.md)。银行工作使用请先核对[许可与数据权益](docs/guide/licenses.md)。
 
-在 macOS 上可按[构建工作台候选](docs/guide/development.md#构建和验证)生成安装镜像和构建检验记录。
+在 macOS 上可按[构建工作台候选](docs/guide/development.md#构建和验证)生成安装镜像和构建检验记录。Windows、Linux 和服务器多用户版不属于当前正式支持范围。
 
 ## 文档
 

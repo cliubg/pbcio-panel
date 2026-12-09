@@ -1,6 +1,6 @@
-# 部署兼容参考
+# 部署兼容参考（非正式产品支持）
 
-PBCIO 的源码构建、启动和升级见[安装与首次运行](./guide/quick-start.md)及[升级、备份与恢复](./guide/maintenance.md)。下面的 Docker、旧版 TSP 与特殊环境说明供已有部署迁移时参考。
+PBCIO 当前正式产品是 macOS Apple Silicon 本地单机版。PBCIO 的源码构建、启动和升级见[安装与首次运行](./guide/quick-start.md)及[升级、备份与恢复](./guide/maintenance.md)。下面的 Docker、旧版 TSP 与特殊环境说明只供已有部署迁移参考，不代表 Windows、Linux 或服务器多用户版进入产品支持范围。
 
 > 📌 前置依赖(仅方式 D 需要):Python ≥ 3.11 · Node ≥ 20 · [`uv`](https://docs.astral.sh/uv/) · `pnpm`（`npm i -g pnpm`）
 
@@ -70,10 +70,10 @@ docker compose up --build -d
 开发模式使用当前检出的源码、工作区默认配置与锁定依赖。验证本地候选分支前，先确认工作区和实际启动目录一致。
 
 ```bash
-git clone --branch custom/quant-workbench https://github.com/cliubg/pbcio-panel.git
+git clone https://github.com/cliubg/pbcio-panel.git
 cd pbcio-panel
 cp .env.example .env       # 按需填 TICKFLOW_API_KEY(留空 = None 模式)
-./dev.sh                   # Windows: .\dev.ps1
+./dev.sh
 ```
 
 `dev.sh` 检查依赖、释放所用端口并启动前后端，Ctrl-C 一并关闭。有其他开发实例时，可显式使用另一组端口。默认地址如下。
@@ -99,7 +99,7 @@ cd frontend && pnpm install && pnpm dev   # http://localhost:3011
 
 如果运行时报 `avx2`/`fma` 缺失,或进程 `exit 132`,说明 CPU 不支持 AVX2 指令集(常见于老 VPS)。解决:
 
-- **Dev 源码启动**:在根目录 `.env` 设置后运行 `./dev.sh` 或 Windows 的 `.\dev.ps1`;即使已有 `.venv`,启动器也会同步兼容内核
+- **Dev 源码启动**:在根目录 `.env` 设置后运行 `./dev.sh`;即使已有 `.venv`,启动器也会同步兼容内核
 - **Docker**:在根目录 `.env` 设置后执行 `docker compose up --build`
 
 ```ini

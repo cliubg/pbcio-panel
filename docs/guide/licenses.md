@@ -6,7 +6,7 @@
 
 | 范围 | 从哪里核对 |
 | :--- | :--- |
-| TSP 上游与仓库内按 MIT 提供的材料 | [上游项目](https://github.com/shy3130/tick-stock-panel)和[本仓库根许可](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/LICENSE) |
+| TSP 上游与仓库内按 MIT 提供的材料 | [上游项目](https://github.com/shy3130/tick-stock-panel)和[本仓库根许可](https://github.com/cliubg/pbcio-panel/blob/main/LICENSE) |
 | Tivelo Data、Contracts、Extensions、Market CN、Backtest | 各包下的 `LICENSE`、`LICENSE-MIT` 和 `NOTICE`。已有 MIT 授权持续适用于其所涵盖的材料。另有采用 [PolyForm Noncommercial 许可](https://spdx.org/licenses/PolyForm-Noncommercial-1.0.0.html) 的实现。 |
 | 其他依赖和独立资源 | 各锁定版本、发行物及随附的版权和许可声明。VitePress 文档工具与软件发行依赖分开核对。 |
 
@@ -18,7 +18,7 @@ macOS 工作台在应用包内的 `Contents/Resources/licenses` 提供 Python �
 
 主程序和引擎通过 `pbcio-host-core` 共用行情规范化、请求节流、市场时间、仓位策略和日线完整性基础实现。分钟成交判定、截面排名、部分绩效统计及参数优化的网格和打分规则也采用可追溯到原 MIT 版本的实现。组件随附 MIT 文本和逐模块来源说明。其余 Tivelo 组件保留原许可并单独核验。[对应上游源码树和许可](https://github.com/cliubg/pbcio-panel/tree/9975dc6a72a614937ca68e3245e8a77385cda067)
 
-主程序提供普通回测、报告留档和旧过滤数据版本回读。市场过滤所需的交易日历以公开休市公告及本地标准日线记录为依据。已发布且包含原始 A 股日 K 和完整累计复权因子的快照，可以由主程序直接读回并运行前后复权回测。独立引擎任务仍需核对相应组件的许可。[回测证据](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/backtest-evidence.md)
+主程序提供普通回测、报告留档和旧过滤数据版本回读。市场过滤所需的交易日历以公开休市公告及本地标准日线记录为依据。已发布且包含原始 A 股日 K 和完整累计复权因子的快照，可以由主程序直接读回并运行前后复权回测。独立引擎任务仍需核对相应组件的许可。[回测证据](https://github.com/cliubg/pbcio-panel/blob/main/docs/backtest-evidence.md)
 
 研究任务的旧计划、进度、报告和结果 ZIP 由主程序读取与校验。工作台可独立执行本地日K快照计划，依据标准归档派发、保存快照并保留派发回执。独立引擎的计算、快照处理和当前候选随附组件继续按各自许可核查。
 

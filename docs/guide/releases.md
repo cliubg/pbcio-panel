@@ -189,4 +189,4 @@ PBCIO 产品版本写在仓库根目录的 `PBCIO_VERSION` 中，可在「设置
 - `0.1.0-rc.24` 开发候选增加原生关系表的多字段主键与类型校验。曲线、基金经理和持仓先进行影子验证。期货合约上市日期与行情日期分开展示。FRED 的 DEXCHUS 可用美联储同一序列的原始发布补齐延迟日期。PBCIO 的应用内更新检查连接本项目发布记录。
 - `0.1.0-rc.23` 恢复原数据源卡片和详情操作。在来源卡片中设置连接、测试、套用和同步。相关更新计划与真实结果在原入口查看。
 
-开发分支在保留 TSP 原页面和配置的基础上增加 PBCIO 导航、跨市场研究、数据源统一入口、研究同步计划、量化接入与页面 AI 上下文。细项及当前未完成验收见[功能与验收范围](./scope.md)。逐次变更可查看[开发分支提交记录](https://github.com/cliubg/pbcio-panel/commits/custom/quant-workbench/)；上游发布史仍由 [Tick Stock Panel 项目](https://github.com/shy3130/tick-stock-panel/releases)保留。
+PBCIO 在保留 TSP 原页面和配置的基础上增加 PBCIO 导航、跨市场研究、数据源统一入口、研究同步计划、量化接入与页面 AI 上下文。细项及当前未完成验收见[功能与验收范围](./scope.md)。逐次变更可查看 [`main` 提交记录](https://github.com/cliubg/pbcio-panel/commits/main/)；上游发布史仍由 [Tick Stock Panel 项目](https://github.com/shy3130/tick-stock-panel/releases)保留。
