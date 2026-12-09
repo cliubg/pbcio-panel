@@ -462,7 +462,7 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
                 || event.name,
               status: event.ok ? 'ok' : event.action_status === 'failed' ? 'failed' : 'error',
               decisionKind: previousCall?.decision?.kind,
-              decisionMessage: previousCall?.decision?.message || event.summary,
+              decisionMessage: event.summary,
               ...metadata,
             },
           }, false)
