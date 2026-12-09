@@ -194,3 +194,84 @@ def test_default_provider_uses_the_checked_in_bundle_and_exposes_ai_context():
         for row in assistant.json()["rows"]
         for ref in row["data_refs"]
     } == {"pbcio-demo-2026-12-01-v1"}
+
+
+def test_catalog_http_request_filters_to_requested_asset_type(tmp_path):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.state.pbcio_demo_provider = _provider(tmp_path)
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/custom/pbcio/observations/catalog",
+            params={
+                "data_mode": "sample",
+                "bundle_id": "pbcio-demo-2026-12-01-v1",
+                "asset_type": "stock",
+            },
+        )
+
+    assert response.status_code == 200
+    assert len(response.json()["rows"]) == 1
+    assert response.json()["object"] == {
+        "kind": "stock",
+        "id": "600519.SH",
+        "market": "CN",
+        "currency": "CNY",
+    }
+
+
+def test_fixed_object_dataset_rejects_mismatched_asset_type_over_http(tmp_path):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.state.pbcio_demo_provider = _provider(tmp_path)
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/custom/pbcio/observations/yield_curve",
+            params={
+                "data_mode": "sample",
+                "bundle_id": "pbcio-demo-2026-12-01-v1",
+                "asset_type": "stock",
+                "symbol": "UST.US",
+            },
+        )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "sample_asset_type_mismatch"
+
+
+def test_sample_health_and_observation_expose_redacted_integrity_failure(tmp_path):
+    provider = _provider(tmp_path)
+    path = tmp_path / "pbcio-demo-2026-12-01-v1" / "stock" / "daily.jsonl"
+    path.write_bytes(path.read_bytes().replace(b'"close":', b'"close":0', 1))
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.state.pbcio_demo_provider = provider
+    with TestClient(app) as client:
+        health = client.get("/api/custom/pbcio/samples/pbcio-demo-2026-12-01-v1/health")
+        observation = client.get(
+            "/api/custom/pbcio/observations/daily",
+            params={
+                "data_mode": "sample",
+                "bundle_id": "pbcio-demo-2026-12-01-v1",
+                "asset_type": "stock",
+                "symbol": "600519.SH",
+            },
+        )
+
+    assert health.status_code == 200
+    assert health.json()["status"] == "failed"
+    assert health.json()["issues"] == [
+        {
+            "relative_path": "stock/daily.jsonl",
+            "rule": "sha256",
+            "dataset": "daily",
+            "message": "Dataset 文件哈希不一致",
+        }
+    ]
+    assert observation.status_code == 503
+    assert observation.json()["detail"]["code"] == "sample_data_integrity_failed"
+    assert observation.json()["detail"]["relative_path"] == "stock/daily.jsonl"
+    assert observation.json()["detail"]["rule"] == "sha256"
+    assert str(tmp_path) not in health.text
+    assert str(tmp_path) not in observation.text

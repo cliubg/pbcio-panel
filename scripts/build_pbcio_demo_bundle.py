@@ -27,6 +27,8 @@ from app.data_providers.pbcio_demo.schema import (  # noqa: E402
     WINDOW_END,
     WINDOW_START,
     bundle_sha256,
+    dataset_schema_document,
+    dataset_schema_ref,
     validate_sample_bundle,
 )
 
@@ -465,43 +467,6 @@ def _write(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
-def _schema_document() -> dict[str, Any]:
-    common_required = [
-        "schema_version", "snapshot_id", "data_mode", "data_origin", "provider_id",
-        "source", "dataset", "asset_type", "symbol",
-    ]
-    defs: dict[str, Any] = {
-        "common": {
-            "type": "object",
-            "required": common_required,
-            "properties": {
-                "schema_version": {"const": SCHEMA_VERSION},
-                "snapshot_id": {"const": BUNDLE_ID},
-                "data_mode": {"const": "sample"},
-                "data_origin": {"const": "synthetic"},
-                "provider_id": {"const": PROVIDER_ID},
-                "source": {"const": PROVIDER_ID},
-                "dataset": {"type": "string"},
-                "asset_type": {"type": "string"},
-                "symbol": {"type": "string"},
-            },
-        },
-    }
-    for spec in DATASET_SPECS:
-        defs[spec.dataset if spec.dataset not in {"daily", "series"} else f"{spec.dataset}_{spec.asset_type}"] = {
-            "allOf": [
-                {"$ref": "#/$defs/common"},
-                {"type": "object", "required": list(spec.primary_key)},
-            ],
-        }
-    return {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": f"https://pbcio.local/schemas/{BUNDLE_ID}/datasets.schema.json",
-        "title": "PBCIO synthetic demonstration datasets",
-        "$defs": defs,
-    }
-
-
 def _license_text() -> str:
     return (
         "# PBCIO synthetic demonstration data\n\n"
@@ -529,16 +494,17 @@ def build_bundle_tree(output: Path) -> dict[str, Any]:
             "asset_type": spec.asset_type,
             "symbols": list(spec.symbols),
             "path": spec.path,
-            "schema_ref": f"#/$defs/{spec.dataset if spec.dataset not in {'daily', 'series'} else f'{spec.dataset}_{spec.asset_type}'}",
+            "schema_ref": dataset_schema_ref(spec),
             "primary_key": list(spec.primary_key),
             "row_count": spec.row_count,
             "first_date": spec.first_date,
             "last_date": spec.last_date,
             "sha256": sha256(data).hexdigest(),
+            "size": len(data),
         })
 
     assets = [
-        ("schemas/datasets.schema.json", _json_bytes(_schema_document(), pretty=True)),
+        ("schemas/datasets.schema.json", _json_bytes(dataset_schema_document(), pretty=True)),
         ("licenses/PBCIO-SYNTHETIC.md", _license_text().encode("utf-8")),
     ]
     asset_entries = []

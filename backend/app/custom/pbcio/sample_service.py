@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import threading
+from pathlib import Path
 from typing import Any
 
 from fastapi import Request
@@ -84,12 +85,13 @@ def error_detail(error: DemoSampleError, *, dataset: str = "", bundle_id: str = 
         "sample_object_not_found": 404,
         "sample_window_outside_bundle": 422,
         "sample_asset_type_required": 422,
+        "sample_asset_type_mismatch": 422,
         "sample_source_invalid": 422,
         "unsupported_sample_schema": 409,
         "sample_data_integrity_failed": 503,
     }.get(error.code, 500)
     details = copy.deepcopy(error.details)
-    return status, {
+    detail = {
         "code": error.code,
         "message": error.message,
         "data_mode": "sample",
@@ -98,3 +100,16 @@ def error_detail(error: DemoSampleError, *, dataset: str = "", bundle_id: str = 
         "object_id": details.get("symbol"),
         "recovery": "inspect_sample_bundle" if status >= 500 else "adjust_request",
     }
+    relative_path = details.get("relative_path") or details.get("path")
+    if (
+        isinstance(relative_path, str)
+        and relative_path
+        and not Path(relative_path).is_absolute()
+        and ".." not in Path(relative_path).parts
+    ):
+        detail["relative_path"] = relative_path
+    if isinstance(details.get("rule"), str):
+        detail["rule"] = details["rule"]
+    if isinstance(details.get("field"), str):
+        detail["field"] = details["field"]
+    return status, detail

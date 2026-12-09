@@ -3,8 +3,8 @@
   "assets": [
     {
       "path": "schemas/datasets.schema.json",
-      "sha256": "486403a03cee778cffb80156f2ad60c58e881c4cdcc323d2fbfe19785441ef4a",
-      "size": 5593
+      "sha256": "129b9d0d9b224620c4a1b234ce7358147362fe3e3f1935d71a9349459ca59510",
+      "size": 35995
     },
     {
       "path": "licenses/PBCIO-SYNTHETIC.md",
@@ -30,6 +30,7 @@
       "row_count": 6,
       "schema_ref": "#/$defs/catalog",
       "sha256": "df985eda89aed198a68eb450f89a45e1072b187e8af53d52468b864d9e2ddb33",
+      "size": 2104,
       "symbols": []
     },
     {
@@ -46,6 +47,7 @@
       "row_count": 22,
       "schema_ref": "#/$defs/daily_stock",
       "sha256": "d055b5e0712b171cb7b1a222445b09604b9252d288fc3e31652aaf9a63a5500e",
+      "size": 10714,
       "symbols": [
         "600519.SH"
       ]
@@ -64,6 +66,7 @@
       "row_count": 1,
       "schema_ref": "#/$defs/company_profiles",
       "sha256": "25d5cfec47c9f2040977bfc3ef3c2c3ef78c6cac3ac4e372af5e20532fe1a6b5",
+      "size": 427,
       "symbols": [
         "600519.SH"
       ]
@@ -84,6 +87,7 @@
       "row_count": 6,
       "schema_ref": "#/$defs/financials",
       "sha256": "6733f94553718aa291ab025266b6d68b5d155d94d1f7fbe747dacc3da9cf8d06",
+      "size": 3268,
       "symbols": [
         "600519.SH"
       ]
@@ -102,6 +106,7 @@
       "row_count": 1,
       "schema_ref": "#/$defs/filings",
       "sha256": "2962b39df55247b2c71a3cac62ec865895e8ebab0fcbe709bcb25714cab1cd09",
+      "size": 442,
       "symbols": [
         "600519.SH"
       ]
@@ -121,6 +126,7 @@
       "row_count": 60,
       "schema_ref": "#/$defs/yield_curve",
       "sha256": "a95c8000910cf8941403b6c6e872caf5a35273a1d02fd4d2f046b2b6f8610ebd",
+      "size": 29230,
       "symbols": [
         "UST.US"
       ]
@@ -139,6 +145,7 @@
       "row_count": 22,
       "schema_ref": "#/$defs/daily_index",
       "sha256": "48ca9afd96081334e50ccfbace483724ef76707454d3110fd8a61074e0889a25",
+      "size": 10482,
       "symbols": [
         "000300.SH"
       ]
@@ -157,6 +164,7 @@
       "row_count": 22,
       "schema_ref": "#/$defs/index_valuation",
       "sha256": "caef89681ed832dee50558270a0450239a7f885a36fdd3e95488ae77523c01fc",
+      "size": 8487,
       "symbols": [
         "000300.SH"
       ]
@@ -176,6 +184,7 @@
       "row_count": 300,
       "schema_ref": "#/$defs/index_constituents",
       "sha256": "d80e05a10dc720e6958f237f8c43fb7f09e5ca35dcf921fd159d9356c29b5942",
+      "size": 147900,
       "symbols": [
         "000300.SH"
       ]
@@ -194,6 +203,7 @@
       "row_count": 1,
       "schema_ref": "#/$defs/fund_classifications",
       "sha256": "8248d8b749b433aa62189b6954b5bedd87ef93c590f2e8be9a14afd7bcbd2db1",
+      "size": 448,
       "symbols": [
         "110022.OF"
       ]
@@ -212,6 +222,7 @@
       "row_count": 1,
       "schema_ref": "#/$defs/fund_profiles",
       "sha256": "672dae6fea6d6aa21379359b676618660eefb32c143f2281a673d6a5ded33832",
+      "size": 418,
       "symbols": [
         "110022.OF"
       ]
@@ -231,6 +242,7 @@
       "row_count": 2,
       "schema_ref": "#/$defs/fund_managers",
       "sha256": "f5ebf97e663028c5636f79725b8807e9a06543b287a6dce7f0f4ce5ec144f113",
+      "size": 864,
       "symbols": [
         "110022.OF"
       ]
@@ -250,6 +262,7 @@
       "row_count": 22,
       "schema_ref": "#/$defs/fund_nav",
       "sha256": "15f085b1021293316cc6f760710961edb7e62f7aa8595d15d73180ce1efa86b7",
+      "size": 8876,
       "symbols": [
         "110022.OF"
       ]
@@ -269,6 +282,7 @@
       "row_count": 10,
       "schema_ref": "#/$defs/fund_holdings",
       "sha256": "4b275bf913a0664e32c5288274063382e6862dcb09e52ca91d2b4aa222f7fba3",
+      "size": 4259,
       "symbols": [
         "110022.OF"
       ]
@@ -288,6 +302,7 @@
       "row_count": 1,
       "schema_ref": "#/$defs/fund_assets",
       "sha256": "c56fb091a7f98b36ba68f4bf8012821ed253e615a1d679da046e91ebba4317a3",
+      "size": 438,
       "symbols": [
         "110022.OF"
       ]
@@ -306,6 +321,7 @@
       "row_count": 22,
       "schema_ref": "#/$defs/series_fx",
       "sha256": "b4cb931d3f242077a6e404be6e341788b08db4416c32ade03d659831565f0a9e",
+      "size": 9168,
       "symbols": [
         "DEXCHUS"
       ]
@@ -324,6 +340,7 @@
       "row_count": 22,
       "schema_ref": "#/$defs/series_commodity",
       "sha256": "d6be19bc3c96592630617eb9e4e7bf870d22e976e449f6c7b949dbdb39ed04e3",
+      "size": 9567,
       "symbols": [
         "DCOILWTICO"
       ]
@@ -342,6 +359,7 @@
       "row_count": 6,
       "schema_ref": "#/$defs/assistant_context",
       "sha256": "bd395a593269bff22da4ec8d482db89ae19138807181f126ceae635dbf5bc099",
+      "size": 6679,
       "symbols": []
     }
   ],

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import sys
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ class BundledSampleProvider:
         self.bundle_root = Path(bundle_root or default_bundle_root()).resolve()
         self._lock = threading.RLock()
         self._validated: ValidatedSampleBundle | None = None
+        self._failure_receipt: dict[str, Any] | None = None
 
     def _bundle(self) -> ValidatedSampleBundle:
         with self._lock:
@@ -43,9 +45,15 @@ class BundledSampleProvider:
                 return self._validated
             try:
                 index_path = self.bundle_root / "index.json"
+                if index_path.is_symlink():
+                    raise DemoSampleError(
+                        "sample_data_integrity_failed",
+                        "样本 index.json 不能是符号链接",
+                        details={"relative_path": "index.json", "rule": "symlink"},
+                    )
                 if not index_path.is_file():
                     raise DemoSampleError("sample_bundle_missing", "内置样本 bundle 不存在")
-                index = read_json(index_path)
+                index = read_json(index_path, relative_path="index.json")
                 active_id = index.get("active_bundle_id") if isinstance(index, dict) else None
                 bundles = index.get("bundles") if isinstance(index, dict) else None
                 if active_id != BUNDLE_ID or not isinstance(bundles, list) or len(bundles) != 1:
@@ -54,10 +62,19 @@ class BundledSampleProvider:
                 if not isinstance(relative, str) or not relative or Path(relative).is_absolute() or ".." in Path(relative).parts:
                     raise DemoSampleError("sample_data_integrity_failed", "样本索引路径无效")
                 bundle_path = self.bundle_root / relative
+                if bundle_path.is_symlink():
+                    raise DemoSampleError(
+                        "sample_data_integrity_failed",
+                        "活动样本 bundle 不能是符号链接",
+                        details={"relative_path": relative, "rule": "symlink"},
+                    )
                 if not bundle_path.is_dir():
                     raise DemoSampleError("sample_bundle_missing", "内置样本 bundle 不存在")
                 self._validated = validate_sample_bundle(bundle_path, index_root=self.bundle_root)
-            except DemoSampleError:
+                self._failure_receipt = None
+            except DemoSampleError as exc:
+                if exc.code in {"sample_data_integrity_failed", "unsupported_sample_schema"}:
+                    self._failure_receipt = self._failed_health(exc)
                 raise
             except (OSError, TypeError, KeyError) as exc:
                 raise DemoSampleError("sample_bundle_missing", "内置样本 bundle 不可用") from exc
@@ -70,13 +87,30 @@ class BundledSampleProvider:
         return copy.deepcopy(self._bundle().manifest["tasks"])
 
     def health(self) -> dict[str, Any]:
-        return self._bundle().health()
+        with self._lock:
+            try:
+                return self._bundle().health()
+            except DemoSampleError as exc:
+                if exc.code not in {"sample_data_integrity_failed", "unsupported_sample_schema"}:
+                    raise
+                receipt = self._failure_receipt or self._failed_health(exc)
+                self._failure_receipt = copy.deepcopy(receipt)
+                return receipt
 
     def fetch(self, dataset: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         params = dict(params or {})
         validated = self._bundle()
-        spec = self._select_spec(dataset, str(params.get("asset_type") or ""))
+        requested_asset_type = str(params.get("asset_type") or "").strip()
+        spec = self._select_spec(dataset, requested_asset_type)
         rows = copy.deepcopy(list(validated.rows_by_key[spec.key]))
+        if requested_asset_type:
+            rows = [row for row in rows if row.get("asset_type") == requested_asset_type]
+            if not rows:
+                raise DemoSampleError(
+                    "sample_asset_type_mismatch",
+                    "内置样本资产类型不匹配",
+                    details={"dataset": dataset, "asset_type": requested_asset_type},
+                )
         symbol = str(params.get("symbol") or "").strip()
         if symbol:
             rows = [row for row in rows if row.get("symbol") == symbol]
@@ -107,8 +141,9 @@ class BundledSampleProvider:
                 raise DemoSampleError("sample_window_outside_bundle", "所选窗口没有内置样本")
 
         dates = [value for row in rows if (value := _observation_date(row)) is not None]
-        object_type = str(params.get("asset_type") or spec.asset_type)
-        object_id = symbol or (spec.symbols[0] if len(spec.symbols) == 1 else "all")
+        row_asset_types = {str(row.get("asset_type")) for row in rows if row.get("asset_type")}
+        object_type = next(iter(row_asset_types)) if len(row_asset_types) == 1 else "catalog"
+        object_id = symbol or (str(rows[0]["symbol"]) if len({row.get("symbol") for row in rows}) == 1 else "all")
         return {
             "schema_version": SCHEMA_VERSION,
             "data_mode": "sample",
@@ -163,10 +198,20 @@ class BundledSampleProvider:
                     details={"dataset": dataset},
                 )
             candidates = [item for item in candidates if item.asset_type == asset_type]
-        elif asset_type:
-            exact = [item for item in candidates if item.asset_type == asset_type]
-            if exact:
-                candidates = exact
+            if not candidates:
+                raise DemoSampleError(
+                    "sample_asset_type_mismatch",
+                    "内置样本资产类型不匹配",
+                    details={"dataset": dataset, "asset_type": asset_type},
+                )
+        elif asset_type and dataset != "catalog":
+            candidates = [item for item in candidates if item.asset_type == asset_type]
+            if not candidates:
+                raise DemoSampleError(
+                    "sample_asset_type_mismatch",
+                    "内置样本资产类型不匹配",
+                    details={"dataset": dataset, "asset_type": asset_type},
+                )
         if len(candidates) != 1:
             raise DemoSampleError(
                 "sample_object_not_found",
@@ -174,6 +219,41 @@ class BundledSampleProvider:
                 details={"dataset": dataset, "asset_type": asset_type or None},
             )
         return candidates[0]
+
+    def _failed_health(self, error: DemoSampleError) -> dict[str, Any]:
+        details = error.details if isinstance(error.details, dict) else {}
+        relative_path = details.get("relative_path") or details.get("path") or "index.json"
+        if (
+            not isinstance(relative_path, str)
+            or not relative_path
+            or Path(relative_path).is_absolute()
+            or ".." in Path(relative_path).parts
+        ):
+            relative_path = "index.json"
+        rule = details.get("rule") if isinstance(details.get("rule"), str) else "validation"
+        issue: dict[str, Any] = {
+            "relative_path": relative_path,
+            "rule": rule,
+        }
+        if isinstance(details.get("field"), str):
+            issue["field"] = details["field"]
+        if isinstance(details.get("dataset"), str):
+            issue["dataset"] = details["dataset"]
+        issue["message"] = error.message
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "data_mode": "sample",
+            "provider_id": PROVIDER_ID,
+            "bundle_id": BUNDLE_ID,
+            "status": "incompatible" if error.code == "unsupported_sample_schema" else "failed",
+            "checked_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "network_used": False,
+            "credential_used": False,
+            "manifest_sha256": None,
+            "bundle_sha256": None,
+            "datasets": [],
+            "issues": [issue],
+        }
 
 
 def _observation_date(row: dict[str, Any]) -> str | None:
