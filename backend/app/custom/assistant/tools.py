@@ -45,7 +45,7 @@ QUICK_SUGGESTS: list[dict[str, str]] = [
     {
         "id": "market-overview",
         "group": "行情与大盘",
-        "label": "今天市场怎么样？",  # noqa: RUF001 — 面向用户中文文案含全角问号
+        "label": "今天市场怎么样？",  # 面向用户中文文案含全角问号
         "prompt": "帮我看看今天的市场总览: 涨跌家数、成交额、涨停与连板梯队、情绪雷达, 以及领涨领跌板块。",
     },
     {
@@ -64,7 +64,7 @@ QUICK_SUGGESTS: list[dict[str, str]] = [
         "id": "regime-check",
         "group": "行情与大盘",
         "label": "当前市场环境",
-        "prompt": "最近一个月市场环境(regime)状态如何演变？今天是强势还是弱势, 情绪周期处于什么阶段？",  # noqa: RUF001
+        "prompt": "最近一个月市场环境(regime)状态如何演变？今天是强势还是弱势, 情绪周期处于什么阶段？",
     },
     {
         "id": "indices-check",
@@ -107,8 +107,8 @@ QUICK_SUGGESTS: list[dict[str, str]] = [
     {
         "id": "list-strategies",
         "group": "策略与信号",
-        "label": "我有哪些策略？",  # noqa: RUF001
-        "prompt": "我目前有哪些策略？分别简述每个策略是做什么的、适用什么资产。",  # noqa: RUF001
+        "label": "我有哪些策略？",
+        "prompt": "我目前有哪些策略？分别简述每个策略是做什么的、适用什么资产。",
     },
     {
         "id": "strategy-compare",
@@ -156,10 +156,17 @@ QUICK_SUGGESTS: list[dict[str, str]] = [
 ]
 
 
-def suggestions_for_context(context: dict[str, Any] | None = None) -> list[dict[str, str]]:
+def suggestions_for_context(
+    context: dict[str, Any] | None = None,
+    *,
+    action_resolution: Any = None,
+) -> list[dict[str, Any]]:
     """Return short, grounded prompts for the page and object currently shown."""
+    from app.custom.assistant import actions as assistant_actions
+
     if not context:
         return list(QUICK_SUGGESTS)
+    resolution = action_resolution or assistant_actions.resolve_action_context(context)
 
     page = str(context.get("page") or "当前页面")
     domain = str(context.get("domain") or "")
@@ -171,11 +178,17 @@ def suggestions_for_context(context: dict[str, Any] | None = None) -> list[dict[
     period = f"{start_date} 至 {end_date}" if start_date and end_date else ""
     object_text = symbol or "当前页面选中的对象"
     page_key = page.casefold()
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
 
-    def add(item_id: str, label: str, prompt: str, group: str = "当前页面") -> None:
+    def add(
+        item_id: str,
+        label: str,
+        prompt: str,
+        group: str = "当前页面",
+        **metadata: Any,
+    ) -> None:
         if not any(item["id"] == item_id for item in items):
-            items.append({"id": item_id, "label": label, "prompt": prompt, "group": group})
+            items.append({"id": item_id, "label": label, "prompt": prompt, "group": group, **metadata})
 
     scope = "，".join(part for part in (
         f"页面为“{page}”",
@@ -254,7 +267,39 @@ def suggestions_for_context(context: dict[str, Any] | None = None) -> list[dict[
     else:
         add("source-check", "数据来源是否最新", f"请核对 {object_text} 当前结果的来源和截止日，并说明是否落后或存在缺数。", "数据与来源")
 
+    if resolution.mode != "legacy" and resolution.effective_action_ids:
+        action_id = resolution.effective_action_ids[0]
+        spec = assistant_actions.ACTION_SPECS[action_id]
+        add(
+            f"action-{action_id}",
+            f"准备{spec.label}",
+            f"请先说明“{spec.label}”会修改的对象、范围、影响和回读方式；只使用当前页面允许的动作，并在执行前等待确认。",
+            "下一步",
+            action_id=action_id,
+            intent_kind="action",
+            analysis_level="L4",
+            available=True,
+        )
+
     return items[:6]
+
+
+def suggestions_response_for_context(context: dict[str, Any] | None = None) -> dict[str, Any]:
+    from app.custom.assistant import actions as assistant_actions
+
+    resolution = assistant_actions.resolve_action_context(context)
+    return {
+        "schema_version": 1,
+        "context_digest": assistant_actions.context_digest(context),
+        "model_required": False,
+        "context_resolution": "route_fallback" if context is None else "page_context",
+        "action_context_mode": resolution.mode,
+        "page_id": resolution.page_id,
+        "action_context_error": resolution.error,
+        "effective_action_ids": list(resolution.effective_action_ids),
+        "rejected_action_ids": list(resolution.rejected_action_ids),
+        "suggests": suggestions_for_context(context, action_resolution=resolution),
+    }
 
 
 # ----------------------------------------------------------------
@@ -274,6 +319,7 @@ class ToolContext:
     engine_job_manager: Any = None
     local_daily_snapshot_manager: Any = None
     engine_research: dict | None = None
+    assistant_context: dict[str, Any] | None = None
 
     @classmethod
     def build(
@@ -290,6 +336,7 @@ class ToolContext:
         engine_job_manager: Any = None,
         local_daily_snapshot_manager: Any = None,
         engine_research: dict | None = None,
+        assistant_context: dict[str, Any] | None = None,
     ) -> ToolContext:
         return cls(
             repo=repo,
@@ -303,6 +350,7 @@ class ToolContext:
             engine_job_manager=engine_job_manager,
             local_daily_snapshot_manager=local_daily_snapshot_manager,
             engine_research=engine_research,
+            assistant_context=assistant_context,
         )
 
 
@@ -399,7 +447,7 @@ def _quotes_map(ctx: ToolContext, symbols: list[str]) -> dict[str, dict[str, Any
         return {}
     try:
         df = _asset_quote_frame(ctx, symbols)
-    except Exception:  # 行情服务未就绪时静默降级为无价格列
+    except Exception:  # noqa: BLE001 — 行情服务未就绪时静默降级为无价格列
         return {}
     if df is None or df.is_empty() or "symbol" not in df.columns:
         return {}
@@ -487,7 +535,7 @@ def _intraday_chart_payload(
         # 最近交易日, 按服务器本地 date.today() 查分钟分区会永远为空; 无快照日期时按北京日期。
         _, trade_date = ctx.repo.get_enriched_latest_asset(asset_type, refresh=False)
         df = ctx.repo.get_minute(symbol, trade_date or cn_today(), asset_type)
-    except Exception:
+    except Exception:  # noqa: BLE001 — 分钟行情不可用时返回空
         return None
     if df is None or df.is_empty() or "close" not in df.columns or "datetime" not in df.columns:
         return None
@@ -779,7 +827,7 @@ def _run_strategy(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             available = ", ".join(
                 str(s.get("id")) for s in ctx.engine.list_strategies()[:12] if s.get("id")
             )
-        except Exception:  # 列举失败不影响错误本身
+        except Exception:  # noqa: BLE001 — 列举失败不影响错误本身
             available = ""
         hint = f"; 可用策略: {available}" if available else "; 可先用 list_strategies 查询"
         raise ValueError(f"策略 {strategy_id} 不存在{hint}")
@@ -1171,7 +1219,7 @@ def _symbol_coverage(
                 out["latest_daily"] = latest
                 out["daily_rows_30d"] = df.height
                 out["daily_missing"] = bool(global_daily_latest and latest and str(latest)[:10] < global_daily_latest)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — 单股覆盖失败写入诊断字段
             out["daily_error"] = str(exc)[:80]
     if ctx.data_dir is not None:
         try:
@@ -1186,7 +1234,7 @@ def _symbol_coverage(
                 period = next((c for c in ("period_end", "report_date", "end_date") if c in sub.columns), None)
                 if period and sub.height:
                     out["latest_financial_period"] = _clean_value(sub[period].max())
-        except Exception:
+        except Exception:  # noqa: BLE001 — 财务覆盖失败不阻断整体检查
             pass
     return out
 
@@ -1222,7 +1270,7 @@ def _check_data_coverage(args: dict[str, Any], ctx: ToolContext) -> dict[str, An
     for table in FINANCIAL_TABLES:
         try:
             df = get_financial_df(ctx.data_dir, table)
-        except Exception:
+        except Exception:  # noqa: BLE001 — 财务目录不可读时按空数据处理
             df = None
         if df is None or df.is_empty():
             financials[table] = {"present": False}
@@ -1249,7 +1297,7 @@ def _check_data_coverage(args: dict[str, Any], ctx: ToolContext) -> dict[str, An
     try:
         job_store.reap_stale()
         active_id = job_store.active_id()
-    except Exception:
+    except Exception:  # noqa: BLE001 — 原数据任务状态读取失败时返回空
         active_id = None
     if active_id:
         job = job_store.get(active_id) or {}
@@ -1758,8 +1806,9 @@ def _local_tool_schemas() -> list[dict[str, Any]]:
     ]
 
 
-def build_tool_schemas() -> list[dict[str, Any]]:
+def build_tool_schemas(context: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """核心工具目录(因子/策略/能力/回测) + 本模块的页面查询工具。"""
+    from app.custom.assistant import actions as assistant_actions
     from app.custom.pbcio.assistant_tools import schemas
 
     engine_research = _schema(
@@ -1773,7 +1822,16 @@ def build_tool_schemas() -> list[dict[str, Any]]:
             "end": {"type": "string", "description": "日K结束日期 YYYY-MM-DD"},
         }, [],
     )
-    return [*tool_catalog.build_tool_schemas(), *_local_tool_schemas(), *schemas(), engine_research]
+    schemas_all = [*tool_catalog.build_tool_schemas(), *_local_tool_schemas(), *schemas(), engine_research]
+    resolution = assistant_actions.resolve_action_context(context)
+    if resolution.mode == "legacy":
+        return schemas_all
+    effective = set(resolution.effective_action_ids)
+    return [
+        schema for schema in schemas_all
+        if schema["function"]["name"] not in assistant_actions.ACTION_TOOLS
+        or schema["function"]["name"] in effective
+    ]
 
 
 async def execute_assistant_tool(
@@ -1786,7 +1844,17 @@ async def execute_assistant_tool(
     created / added / started, 模型要逐工具记住哪个字段表示"已生效"。统一补
     action_ok 后, 模型只需认一个字段 (原字段保留, 不破坏既有消费方)。
     """
+    from app.custom.assistant import actions as assistant_actions
     from app.custom.pbcio.assistant_tools import HANDLERS
+
+    if name in assistant_actions.ACTION_TOOLS:
+        resolution = assistant_actions.resolve_action_context(ctx.assistant_context)
+        if not resolution.allows(name):
+            return {
+                "ok": False,
+                "error": "当前页面不允许执行该动作，已拒绝。",
+                "action_id": name,
+            }
 
     handler = get_engine_research if name == GET_ENGINE_RESEARCH else _LOCAL_TOOLS.get(name) or HANDLERS.get(name)
     if handler is not None:
@@ -1796,12 +1864,12 @@ async def execute_assistant_tool(
                 result = await handler(dict(args or {}), ctx)
             else:
                 result = await asyncio.to_thread(handler, dict(args or {}), ctx)
-            return {"ok": True, "result": _mark_action_result(name, args, result)}
+            return {"ok": True, "result": _mark_action_result(name, args, result, ctx)}
         except OSError as exc:
             if name == GET_ENGINE_RESEARCH:
                 return {"ok": False, "error": "研究任务的归档文件暂不可读，请在工作台检查。"}
             return {"ok": False, "error": str(exc) or exc.__class__.__name__}
-        except Exception as exc:  # 工具失败按契约回填给模型, 不打断对话流
+        except Exception as exc:  # noqa: BLE001 — 工具失败按契约回填给模型, 不打断对话流
             return {"ok": False, "error": str(exc) or exc.__class__.__name__}
     if name == tool_catalog.RUN_BACKTEST and (ctx.engine_research or {}).get("view") == "snapshot" and pinned is None:
         try:
@@ -1820,22 +1888,70 @@ async def execute_assistant_tool(
     )
 
 
-def _mark_action_result(name: str, args: dict[str, Any] | None, result: Any) -> Any:
+def _mark_action_result(
+    name: str,
+    args: dict[str, Any] | None,
+    result: Any,
+    ctx: ToolContext | None = None,
+) -> Any:
     """给写操作结果补统一的 action_ok / action 字段 (幂等, 不改原字段)。
 
     只读调用不标记: create_strategy(show_guide=true) 只返回编写规范、不落盘,
     标成 action_ok 会让模型以为策略已创建。
     """
-    if not isinstance(result, dict) or name not in ACTION_RESULT_TOOLS:
-        return result
-    if "action_ok" in result:
+    from app.custom.assistant import actions as assistant_actions
+
+    if not isinstance(result, dict) or name not in assistant_actions.ACTION_TOOLS:
         return result
     if name == "create_strategy" and (args or {}).get("show_guide"):
         return result
     marked = dict(result)
-    marked["action"] = name
-    marked["action_ok"] = True
+    marked.setdefault("action", name)
+    marked.setdefault("action_ok", True)
+    spec = assistant_actions.ACTION_SPECS[name]
+    resource_id = _action_resource_id(name, args or {}, marked)
+    context = ctx.assistant_context or {} if ctx is not None else {}
+    readback_args = {
+        key: _resolve_readback_value(value, args or {}, marked, context, resource_id)
+        for key, value in spec.readback_args.items()
+    }
+    marked.setdefault("action_id", spec.action_id)
+    marked.setdefault("resource_id", resource_id)
+    marked.setdefault("readback_tool", spec.readback_tool)
+    marked.setdefault("readback_args", readback_args)
+    marked.setdefault("receipt_target", spec.receipt_target)
+    marked.setdefault("idempotency", spec.idempotency)
     return marked
+
+
+def _action_resource_id(name: str, args: dict[str, Any], result: dict[str, Any]) -> str:
+    for container, key in (("job", "id"), ("run", "id"), ("signal", "id"), ("strategy", "id"), ("reminder", "id")):
+        value = result.get(container)
+        if isinstance(value, dict) and value.get(key):
+            return str(value[key])
+    for key in ("resource_id", "id", "event_id", "job_id", "run_id", "signal_id", "strategy_id"):
+        if result.get(key):
+            return str(result[key])
+    for key in ("symbol", "job_id", "run_id", "strategy_id", "plan_id", "source", "kind"):
+        if args.get(key):
+            return str(args[key])
+    return name
+
+
+def _resolve_readback_value(
+    template: str,
+    args: dict[str, Any],
+    result: dict[str, Any],
+    context: dict[str, Any],
+    resource_id: str,
+) -> str:
+    values = {**context, **args, **result, "resource_id": resource_id}
+    if template == "<current>":
+        return str(context.get("symbol") or args.get("symbol") or resource_id)
+    if template.startswith("<") and template.endswith(">"):
+        key = template[1:-1]
+        return str(values.get(key) or "")
+    return template
 
 
 def summarize_tool_result(name: str, payload: dict[str, Any]) -> str:

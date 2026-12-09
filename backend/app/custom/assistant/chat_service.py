@@ -28,8 +28,6 @@ from app.custom.assistant.codex import stream_codex_round
 from app.custom.assistant.engine_research import GET_ENGINE_RESEARCH, prepare_snapshot_backtest
 from app.custom.assistant.prompt import build_system_prompt
 from app.custom.assistant.streaming import stream_openai_round
-from app.services.engine_jobs.storage import JobError
-from app.services.tool_catalog import RUN_BACKTEST
 from app.services.ai_provider import (
     ai_configured,
     current_ai_context_window,
@@ -37,6 +35,8 @@ from app.services.ai_provider import (
     current_reasoning_context_key,
     is_codex_cli_provider,
 )
+from app.services.engine_jobs.storage import JobError
+from app.services.tool_catalog import RUN_BACKTEST
 
 # 单轮最多保留的用户/助手消息条数(约 8 轮对话), 更早历史截断以控 token。
 _MAX_HISTORY_MESSAGES = 16
@@ -53,7 +53,7 @@ def _round_checkpoint() -> int:
 
     try:
         return max(0, int(current_ai_round_checkpoint()))
-    except Exception:  # 配置异常时退回默认, 不因配置问题掐断对话
+    except Exception:  # noqa: BLE001 — 配置异常时退回默认, 不因配置问题掐断对话
         return _TOOL_ROUND_CHECKPOINT
 
 _SETTINGS_HINT = "/settings?tab=ai"
@@ -196,7 +196,7 @@ async def chat_stream(
         {"role": "system", "content": build_system_prompt(context)},
         *truncated,
     ]
-    schemas = assistant_tools.build_tool_schemas()
+    schemas = assistant_tools.build_tool_schemas(context)
     research_selection = (context or {}).get("engine_research")
     tool_ctx = assistant_tools.ToolContext.build(
         repo=repo,
@@ -210,7 +210,14 @@ async def chat_stream(
         engine_job_manager=engine_job_manager,
         local_daily_snapshot_manager=local_daily_snapshot_manager,
         engine_research=research_selection,
+        assistant_context=context,
     )
+    action_resolution = assistant_actions.resolve_action_context(context)
+    if action_resolution.mode != "legacy":
+        effective = "、".join(action_resolution.effective_action_ids) or "无"
+        req_messages[0]["content"] += (
+            f"\n当前页面有效写动作仅限：{effective}。未出现在此列表中的动作工具不得调用。"
+        )
     if data_dir and (context or {}).get("domain") and not research_selection:
         from app.custom.pbcio.service import get_service
 
@@ -266,19 +273,30 @@ async def chat_stream(
         # 轮次检查点走的是下面独立的 rounds_confirm 分支, 不受该开关影响。
         # 只读调用 (如 create_strategy(show_guide=true) 取编写规范) 不产生写副作用,
         # 不弹确认卡 —— 否则一个两步的建策略流程要用户点两次。
+        spec = assistant_actions.ACTION_SPECS.get(name)
         if (
-            name in assistant_actions.ACTION_TOOLS
+            spec is not None
             and not assistant_actions.is_read_only_call(name, args)
-            and (name == "research_quant_acknowledge" or not assistant_actions.auto_approve_enabled())
+            and (spec.confirmation == "always" or not assistant_actions.auto_approve_enabled())
         ):
-            action = await assistant_actions.registry.register(call_id, name, display_args)
-            meta = assistant_actions.ACTION_META.get(name, {"label": name, "risk": ""})
+            intent_id = uuid.uuid4().hex
+            action = await assistant_actions.registry.register(
+                call_id, name, display_args, intent_id=intent_id,
+            )
             await queue.put({
                 "type": "action_confirm",
                 "call_id": call_id,
                 "name": name,
-                "label": meta["label"],
-                "risk": meta["risk"],
+                "action_id": name,
+                "label": spec.label,
+                "risk": spec.risk,
+                "confirmation": spec.confirmation,
+                "idempotency": spec.idempotency,
+                "preview_required": spec.preview_required,
+                "readback_tool": spec.readback_tool,
+                "readback_args": _compact_args(spec.readback_args),
+                "receipt_target": spec.receipt_target,
+                "intent_id": intent_id,
                 "expires_in": int(assistant_actions.registry.timeout_s),
             })
             decision = await assistant_actions.registry.await_decision(action)
@@ -312,6 +330,10 @@ async def chat_stream(
         }
         # 可绘图数据(分时/日K)随事件透传, 前端自动附图
         inner = result.get("result")
+        if isinstance(inner, dict) and name in assistant_actions.ACTION_TOOLS:
+            for key in ("action_id", "resource_id", "readback_tool", "readback_args", "receipt_target", "idempotency"):
+                if key in inner:
+                    event[key] = inner[key]
         charts = inner.get("charts") if isinstance(inner, dict) else None
         if charts:
             event["charts"] = charts
@@ -403,7 +425,7 @@ async def chat_stream(
                         "tool_call_id": call["id"],
                         "content": json.dumps(result, ensure_ascii=False),
                     })
-        except Exception as exc:  # 单轮失败收敛为 error 事件, 不打断流
+        except Exception as exc:  # noqa: BLE001 — 单轮失败收敛为 error 事件, 不打断流
             await queue.put(_classify_exception(exc))
         finally:
             await queue.put({"type": "done"})

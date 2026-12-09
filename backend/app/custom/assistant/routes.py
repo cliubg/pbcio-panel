@@ -12,7 +12,7 @@ POST /api/custom/assistant/actions/{call_id}/decision
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -29,6 +29,8 @@ from app.services.ai_provider import (
     current_ai_provider,
 )
 from app.services.ndjson_heartbeat import with_heartbeat
+
+ActionId = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9_]*$")]
 
 
 class HistoryMessage(BaseModel):
@@ -53,6 +55,12 @@ class AssistantContext(BaseModel):
     filters: dict[str, str | int | float | bool] = Field(default_factory=dict)
     generation: int | None = None
     engine_research: EngineResearchSelection | None = None
+    page_id: str | None = Field(
+        default=None,
+        max_length=100,
+        pattern=r"^[a-z0-9]+(?:\.[a-z0-9_]+)+$",
+    )
+    action_ids: list[ActionId] | None = Field(default=None, max_length=24)
 
 
 class ChatRequest(BaseModel):
@@ -133,7 +141,7 @@ def build_router() -> APIRouter:
     @router.post("/suggests")
     def suggests_for_page(req: SuggestRequest) -> dict:
         context = req.context.model_dump() if req.context else None
-        return {"suggests": assistant_tools.suggestions_for_context(context)}
+        return assistant_tools.suggestions_response_for_context(context)
 
     @router.get("/sessions")
     def sessions(request: Request) -> dict:
@@ -156,9 +164,17 @@ def build_router() -> APIRouter:
     @router.post("/actions/{call_id}/decision")
     async def action_decision(call_id: str, req: ActionDecisionRequest) -> dict:
         """确认卡回调: 唤醒挂起中的动作工具(批准执行或拒绝)。"""
-        action = await assistant_actions.registry.resolve(call_id, req.approve)
+        try:
+            action, resolution = await assistant_actions.registry.resolve_decision(call_id, req.approve)
+        except assistant_actions.DecisionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         if action is None:
             raise HTTPException(status_code=404, detail="确认请求不存在或已过期")
-        return {"ok": True, "call_id": call_id, "decision": "approved" if req.approve else "denied"}
+        return {
+            "ok": True,
+            "call_id": call_id,
+            "decision": "approved" if req.approve else "denied",
+            "duplicate": resolution == "duplicate",
+        }
 
     return router

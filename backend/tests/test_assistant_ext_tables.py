@@ -217,3 +217,32 @@ def test_contextual_suggestions_follow_page_asset_and_object() -> None:
     legacy_ids = {item["id"] for item in legacy}
     assert legacy[0]["id"] == "strategy-current"
     assert "page-guide" in legacy_ids
+
+
+def test_action_suggestions_only_use_effective_page_actions() -> None:
+    response = assistant_tools.suggestions_response_for_context({
+        "page": "数据管理 / 更新任务",
+        "domain": "数据管理",
+        "dataset": "jobs",
+        "page_id": "data.tasks",
+        "action_ids": ["research_retry_job", "research_favorite"],
+    })
+
+    assert response["schema_version"] == 1
+    assert response["effective_action_ids"] == ["research_retry_job"]
+    assert response["rejected_action_ids"] == [
+        {"action_id": "research_favorite", "reason": "page_not_allowed"},
+    ]
+    action_items = [item for item in response["suggests"] if item.get("intent_kind") == "action"]
+    assert len(action_items) == 1
+    assert action_items[0]["action_id"] == "research_retry_job"
+    assert action_items[0]["group"] == "下一步"
+
+    no_actions = assistant_tools.suggestions_response_for_context({
+        "page": "数据管理 / 更新任务",
+        "domain": "数据管理",
+        "dataset": "jobs",
+        "page_id": "data.tasks",
+        "action_ids": [],
+    })
+    assert not [item for item in no_actions["suggests"] if item.get("intent_kind") == "action"]

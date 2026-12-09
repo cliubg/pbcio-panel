@@ -26,6 +26,58 @@ from app.extensions.loader import configure_backend_extensions
 
 # ── PendingRegistry 单元: 批准 / 拒绝 / 超时 / 未知 id ─────────────
 
+def test_action_context_intersection_and_diagnostics() -> None:
+    assert set(assistant_actions.ACTION_TOOLS) == set(assistant_actions.ACTION_SPECS)
+    assert set(assistant_actions.ACTION_TOOLS) == set(assistant_actions.ACTION_TOOL_ORDER)
+    resolution = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.detail",
+        "action_ids": ["research_favorite", "research_reminder", "research_route_apply", "unknown_action"],
+    })
+
+    assert resolution.effective_action_ids == ("research_favorite", "research_reminder")
+    assert resolution.rejected_action_ids == (
+        {"action_id": "research_route_apply", "reason": "page_not_allowed"},
+        {"action_id": "unknown_action", "reason": "unknown_action"},
+    )
+
+    legacy = assistant_actions.resolve_action_context({"page": "自选"})
+    assert legacy.mode == "legacy"
+    assert set(legacy.effective_action_ids) == set(assistant_actions.ACTION_TOOLS)
+
+    missing_page = assistant_actions.resolve_action_context({"action_ids": ["research_favorite"]})
+    assert missing_page.effective_action_ids == ()
+    assert missing_page.rejected_action_ids == ({"action_id": "research_favorite", "reason": "missing_page_id"},)
+
+    unknown_page = assistant_actions.resolve_action_context({
+        "page_id": "asset.unknown",
+        "action_ids": ["research_favorite"],
+    })
+    assert unknown_page.effective_action_ids == ()
+    assert unknown_page.rejected_action_ids == ({"action_id": "research_favorite", "reason": "unknown_page"},)
+
+    no_declared_actions = assistant_actions.resolve_action_context({"page_id": "asset.stock.detail"})
+    assert no_declared_actions.effective_action_ids == ()
+
+
+def test_duplicate_action_ids_are_deduplicated_in_declared_order() -> None:
+    resolution = assistant_actions.resolve_action_context({
+        "page_id": "strategy.tracking",
+        "action_ids": ["research_quant_acknowledge", "research_quant_run", "research_quant_run"],
+    })
+    assert resolution.effective_action_ids == ("research_quant_acknowledge", "research_quant_run")
+
+
+def test_unavailable_current_state_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(assistant_actions, "action_available_for_context", lambda action_id, context: False)
+    resolution = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.detail",
+        "action_ids": ["research_favorite"],
+    })
+    assert resolution.effective_action_ids == ()
+    assert resolution.rejected_action_ids == ({"action_id": "research_favorite", "reason": "action_unavailable"},)
+    assert assistant_actions.ACTION_SPECS["research_quant_acknowledge"].confirmation == "always"
+
+
 async def test_registry_approve_wakes_waiter() -> None:
     reg = assistant_actions.PendingRegistry(timeout_s=5.0)
     action = await reg.register(assistant_actions.new_call_id(), "run_backtest", {})
@@ -57,6 +109,18 @@ async def test_registry_timeout_expires_and_recycles() -> None:
 async def test_registry_resolve_unknown_returns_none() -> None:
     reg = assistant_actions.PendingRegistry()
     assert await reg.resolve("deadbeef", True) is None
+
+
+async def test_registry_duplicate_decision_is_idempotent_and_conflict_is_rejected() -> None:
+    reg = assistant_actions.PendingRegistry(timeout_s=5.0)
+    action = await reg.register(assistant_actions.new_call_id(), "research_favorite", {"symbol": "AAPL.US"})
+
+    first, state = await reg.resolve_decision(action.call_id, True)
+    assert first is action and state == "resolved"
+    duplicate, state = await reg.resolve_decision(action.call_id, True)
+    assert duplicate is action and state == "duplicate"
+    with pytest.raises(assistant_actions.DecisionConflictError):
+        await reg.resolve_decision(action.call_id, False)
 
 
 # ── 闸门集成: chat_stream 事件序 + 执行/不执行 ────────────────────
@@ -114,6 +178,12 @@ async def test_action_tool_gated_and_executes_after_approval(monkeypatch: pytest
     assert confirms[0]["label"] == "加入自选"
     assert confirms[0]["risk"]
     assert confirms[0]["expires_in"] == 120
+    assert confirms[0]["action_id"] == "add_to_watchlist"
+    assert confirms[0]["confirmation"] == "user_preference"
+    assert confirms[0]["idempotency"] == "membership_set"
+    assert confirms[0]["readback_tool"] == "get_watchlist"
+    assert confirms[0]["readback_args"] == {"symbol": "<symbol>"}
+    assert confirms[0]["intent_id"]
     # tool_call 与确认卡共用同一 call_id, 前端据此关联足迹记录
     tool_calls = [e for e in events if e["type"] == "tool_call"]
     assert tool_calls[0]["call_id"] == confirms[0]["call_id"]
@@ -166,6 +236,48 @@ async def test_query_tool_has_no_confirm_gate(monkeypatch: pytest.MonkeyPatch) -
     assert executed == ["get_stock_quote"]
 
 
+def test_action_tool_schema_filters_write_actions_but_keeps_read_tools() -> None:
+    legacy_names = {item["function"]["name"] for item in assistant_tools.build_tool_schemas()}
+    assert legacy_names >= assistant_actions.ACTION_TOOLS
+
+    schemas = assistant_tools.build_tool_schemas({
+        "page_id": "data.tasks",
+        "action_ids": ["research_retry_job", "research_quant_acknowledge"],
+    })
+    names = {item["function"]["name"] for item in schemas}
+    assert "research_retry_job" in names
+    assert "research_quant_acknowledge" not in names
+    assert "research_status" in names
+    assert "run_backtest" not in names
+
+    empty = assistant_tools.build_tool_schemas({
+        "page_id": "data.tasks",
+        "action_ids": [],
+    })
+    empty_names = {item["function"]["name"] for item in empty}
+    assert assistant_actions.ACTION_TOOLS.isdisjoint(empty_names)
+    assert "research_status" in empty_names
+
+
+async def test_execution_gate_rejects_forged_action_without_side_effect(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from app.custom.pbcio import assistant_tools as pbcio_tools
+
+    executed: list[str] = []
+    monkeypatch.setitem(pbcio_tools.HANDLERS, "research_favorite", lambda args, ctx: executed.append(args["symbol"]) or {})
+    ctx = assistant_tools.ToolContext.build(
+        data_dir=tmp_path,
+        assistant_context={"page_id": "asset.stock.detail", "action_ids": []},
+    )
+
+    payload = await assistant_tools.execute_assistant_tool(
+        "research_favorite", {"symbol": "AAPL.US", "enabled": True}, ctx,
+    )
+
+    assert payload["ok"] is False
+    assert "当前页面不允许" in payload["error"]
+    assert executed == []
+
+
 # ── 决策端点: 未知/过期 call_id 404 ───────────────────────────────
 
 def test_decision_endpoint_rejects_unknown_call() -> None:
@@ -177,6 +289,39 @@ def test_decision_endpoint_rejects_unknown_call() -> None:
         json={"approve": True},
     )
     assert resp.status_code == 404
+
+
+async def test_decision_endpoint_returns_duplicate_and_rejects_conflict() -> None:
+    app = FastAPI()
+    configure_backend_extensions(app)
+    client = TestClient(app)
+    call_id = assistant_actions.new_call_id()
+    await assistant_actions.registry.register(call_id, "research_favorite", {"symbol": "AAPL.US"})
+
+    first = client.post(f"/api/custom/assistant/actions/{call_id}/decision", json={"approve": True})
+    duplicate = client.post(f"/api/custom/assistant/actions/{call_id}/decision", json={"approve": True})
+    conflict = client.post(f"/api/custom/assistant/actions/{call_id}/decision", json={"approve": False})
+
+    assert first.status_code == 200 and first.json()["duplicate"] is False
+    assert duplicate.status_code == 200 and duplicate.json()["duplicate"] is True
+    assert conflict.status_code == 409
+
+
+async def test_research_favorite_result_metadata_and_status_readback(tmp_path: Path) -> None:
+    ctx = assistant_tools.ToolContext.build(data_dir=tmp_path)
+    payload = await assistant_tools.execute_assistant_tool(
+        "research_favorite",
+        {"symbol": "AAPL.US", "enabled": True},
+        ctx,
+    )
+    result = payload["result"]
+    assert result["action_id"] == "research_favorite"
+    assert result["resource_id"] == "AAPL.US"
+    assert result["readback_tool"] == "research_status"
+    assert result["readback_args"] == {"symbol": "AAPL.US"}
+
+    status = await assistant_tools.execute_assistant_tool("research_status", {}, ctx)
+    assert "AAPL.US" in status["result"]["favorites"]
 
 
 # ── 写工具往返 ────────────────────────────────────────────────────
