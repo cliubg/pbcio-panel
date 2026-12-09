@@ -1,36 +1,10 @@
 {
   "$defs": {
     "assistant_context": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
-        },
-        {
-          "required": [
-            "page_id",
-            "object_id"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "catalog": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
-        },
-        {
-          "required": [
-            "symbol"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "common": {
+      "additionalProperties": false,
       "properties": {
         "asset_type": {
-          "type": "string"
+          "const": "assistant"
         },
         "data_mode": {
           "const": "sample"
@@ -38,11 +12,106 @@
         "data_origin": {
           "const": "synthetic"
         },
+        "data_refs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "as_of": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "data_mode": {
+                "const": "sample"
+              },
+              "dataset": {
+                "type": "string"
+              },
+              "provider_id": {
+                "const": "pbcio.demo.bundle"
+              },
+              "snapshot_id": {
+                "const": "pbcio-demo-2026-12-01-v1"
+              },
+              "source": {
+                "const": "pbcio.demo.bundle"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dataset",
+              "source",
+              "as_of",
+              "data_mode",
+              "provider_id",
+              "snapshot_id",
+              "status"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
         "dataset": {
+          "const": "assistant_context"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "filters": {
+          "additionalProperties": false,
+          "properties": {
+            "data_mode": {
+              "const": "sample"
+            },
+            "end_date": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            },
+            "start_date": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "start_date",
+            "end_date",
+            "data_mode"
+          ],
+          "type": "object"
+        },
+        "model_absent": {
+          "additionalProperties": false,
+          "properties": {
+            "copy_available": {
+              "type": "boolean"
+            },
+            "preview_available": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "preview_available",
+            "copy_available"
+          ],
+          "type": "object"
+        },
+        "object_id": {
+          "type": "string"
+        },
+        "page_id": {
           "type": "string"
         },
         "provider_id": {
           "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "route": {
+          "type": "string"
         },
         "schema_version": {
           "const": 1
@@ -53,7 +122,25 @@
         "source": {
           "const": "pbcio.demo.bundle"
         },
+        "suggests": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
         "symbol": {
+          "enum": [
+            "600519.SH",
+            "UST.US",
+            "000300.SH",
+            "110022.OF",
+            "DEXCHUS",
+            "DCOILWTICO"
+          ],
+          "type": "string"
+        },
+        "task_id": {
           "type": "string"
         }
       },
@@ -66,241 +153,1524 @@
         "source",
         "dataset",
         "asset_type",
-        "symbol"
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "page_id",
+        "route",
+        "task_id",
+        "object_id",
+        "filters",
+        "data_refs",
+        "suggests",
+        "model_absent",
+        "record_id"
+      ],
+      "type": "object"
+    },
+    "catalog": {
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "enum": [
+            "stock",
+            "bond",
+            "index",
+            "fund",
+            "fx",
+            "commodity"
+          ],
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "catalog"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "market": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "600519.SH",
+            "UST.US",
+            "000300.SH",
+            "110022.OF",
+            "DEXCHUS",
+            "DCOILWTICO"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "name",
+        "market",
+        "currency",
+        "frequency",
+        "record_id"
       ],
       "type": "object"
     },
     "company_profiles": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "stock"
         },
-        {
-          "required": [
-            "symbol",
-            "record_id"
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "company_profiles"
+        },
+        "industry": {
+          "type": "string"
+        },
+        "market": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "profile_as_of": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "600519.SH"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "website": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "name",
+        "industry",
+        "market",
+        "currency",
+        "profile_as_of",
+        "website",
+        "record_id"
+      ],
+      "type": "object"
     },
     "daily_index": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": [
+            "number",
+            "null"
+          ]
         },
-        {
-          "required": [
-            "symbol",
-            "date"
+        "asset_type": {
+          "const": "index"
+        },
+        "close": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "daily"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "high": {
+          "type": "number"
+        },
+        "low": {
+          "type": "number"
+        },
+        "market": {
+          "type": "string"
+        },
+        "native_symbol": {
+          "type": "string"
+        },
+        "open": {
+          "type": "number"
+        },
+        "price_basis": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "000300.SH"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "volume": {
+          "type": [
+            "number",
+            "null"
+          ]
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "native_symbol",
+        "date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "market",
+        "currency",
+        "price_basis",
+        "frequency",
+        "record_id"
+      ],
+      "type": "object"
     },
     "daily_stock": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": [
+            "number",
+            "null"
+          ]
         },
-        {
-          "required": [
-            "symbol",
-            "date"
+        "asset_type": {
+          "const": "stock"
+        },
+        "close": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "daily"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "high": {
+          "type": "number"
+        },
+        "low": {
+          "type": "number"
+        },
+        "market": {
+          "type": "string"
+        },
+        "native_symbol": {
+          "type": "string"
+        },
+        "open": {
+          "type": "number"
+        },
+        "price_basis": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "600519.SH"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "volume": {
+          "type": [
+            "integer",
+            "null"
+          ]
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "native_symbol",
+        "date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "market",
+        "currency",
+        "price_basis",
+        "frequency",
+        "record_id"
+      ],
+      "type": "object"
     },
     "filings": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "announcement_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
         },
-        {
-          "required": [
-            "symbol",
-            "record_id"
+        "asset_type": {
+          "const": "stock"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "filings"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "form": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "report_period": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "source_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "symbol": {
+          "enum": [
+            "600519.SH"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "synthetic": {
+          "const": true
+        },
+        "title": {
+          "type": "string"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "announcement_date",
+        "report_period",
+        "form",
+        "title",
+        "source_url",
+        "record_id",
+        "synthetic"
+      ],
+      "type": "object"
     },
     "financials": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "accession": {
+          "type": "string"
         },
-        {
-          "required": [
-            "symbol",
-            "table",
-            "period_end",
-            "accession"
+        "accounting_standard": {
+          "type": "string"
+        },
+        "asset_type": {
+          "const": "stock"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "financials"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "filing_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "net_financing_cash_flow": {
+          "type": "number"
+        },
+        "net_investing_cash_flow": {
+          "type": "number"
+        },
+        "net_operating_cash_flow": {
+          "type": "number"
+        },
+        "net_profit": {
+          "type": "number"
+        },
+        "operating_profit": {
+          "type": "number"
+        },
+        "period_end": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "revenue": {
+          "type": "number"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "600519.SH"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "table": {
+          "enum": [
+            "income",
+            "balance_sheet",
+            "cash_flow"
+          ],
+          "type": "string"
+        },
+        "total_assets": {
+          "type": "number"
+        },
+        "total_equity": {
+          "type": "number"
+        },
+        "total_liabilities": {
+          "type": "number"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "period_end",
+        "filing_date",
+        "currency",
+        "accounting_standard",
+        "accession",
+        "table",
+        "record_id"
+      ],
+      "type": "object"
     },
     "fund_assets": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_data_kind": {
+          "type": "string"
         },
-        {
-          "required": [
-            "symbol",
-            "period_end",
-            "asset_data_kind"
+        "asset_type": {
+          "const": "fund"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "fund_assets"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "net_asset": {
+          "type": "number"
+        },
+        "period_end": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "110022.OF"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "period_end",
+        "value",
+        "net_asset",
+        "asset_data_kind",
+        "unit",
+        "currency",
+        "record_id"
+      ],
+      "type": "object"
     },
     "fund_classifications": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "fund"
         },
-        {
-          "required": [
-            "symbol",
-            "record_id"
+        "category": {
+          "type": "string"
+        },
+        "classification_basis": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "fund_classifications"
+        },
+        "fund_code": {
+          "type": "string"
+        },
+        "market": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "110022.OF"
           ],
-          "type": "object"
+          "type": "string"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "fund_code",
+        "name",
+        "category",
+        "classification_basis",
+        "market",
+        "currency",
+        "record_id"
+      ],
+      "type": "object"
     },
     "fund_holdings": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "fund"
         },
-        {
-          "required": [
-            "symbol",
-            "period_end",
-            "security"
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "fund_holdings"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "holding_scope": {
+          "type": "string"
+        },
+        "period_end": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "security": {
+          "type": "string"
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "110022.OF"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "weight_nav_ratio": {
+          "type": "number"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "period_end",
+        "security",
+        "weight_nav_ratio",
+        "holding_scope",
+        "record_id"
+      ],
+      "type": "object"
     },
     "fund_managers": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "announcement_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
         },
-        {
-          "required": [
-            "symbol",
-            "person_id",
-            "start_date"
+        "asset_type": {
+          "const": "fund"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "fund_managers"
+        },
+        "end_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "start_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "symbol": {
+          "enum": [
+            "110022.OF"
           ],
-          "type": "object"
+          "type": "string"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "person_id",
+        "name",
+        "start_date",
+        "end_date",
+        "announcement_date",
+        "record_id"
+      ],
+      "type": "object"
     },
     "fund_nav": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "accum_nav": {
+          "type": "number"
         },
-        {
-          "required": [
-            "symbol",
-            "date",
-            "date_role"
+        "asset_type": {
+          "const": "fund"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "fund_nav"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "date_role": {
+          "const": "fund_nav_date"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "110022.OF"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "unit_nav": {
+          "type": "number"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "date_role",
+        "unit_nav",
+        "accum_nav",
+        "currency",
+        "unit",
+        "record_id"
+      ],
+      "type": "object"
     },
     "fund_profiles": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "fund"
         },
-        {
-          "required": [
-            "symbol",
-            "record_id"
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "fund_profiles"
+        },
+        "market": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "native_symbol": {
+          "type": "string"
+        },
+        "profile_as_of": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "share_class": {
+          "type": "string"
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "110022.OF"
           ],
-          "type": "object"
+          "type": "string"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "native_symbol",
+        "name",
+        "share_class",
+        "market",
+        "currency",
+        "profile_as_of",
+        "record_id"
+      ],
+      "type": "object"
     },
     "index_constituents": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "index"
         },
-        {
-          "required": [
-            "symbol",
-            "date",
-            "constituent_symbol"
+        "constituent_exchange": {
+          "type": "string"
+        },
+        "constituent_name": {
+          "type": "string"
+        },
+        "constituent_symbol": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "index_constituents"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "effective_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "000300.SH"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "weight": {
+          "type": "number"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "snapshot_date",
+        "constituent_symbol",
+        "constituent_name",
+        "constituent_exchange",
+        "weight",
+        "effective_date",
+        "record_id"
+      ],
+      "type": "object"
     },
     "index_valuation": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "index"
         },
-        {
-          "required": [
-            "symbol",
-            "date"
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "index_valuation"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "pe": {
+          "type": "number"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "000300.SH"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "valuation_field": {
+          "type": "string"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "pe",
+        "unit",
+        "frequency",
+        "valuation_field",
+        "record_id"
+      ],
+      "type": "object"
     },
     "series_commodity": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "commodity"
         },
-        {
-          "required": [
-            "symbol",
-            "date"
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "series"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "quote_direction": {
+          "type": "string"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "source_release_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "symbol": {
+          "enum": [
+            "DCOILWTICO"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "value",
+        "unit",
+        "frequency",
+        "currency",
+        "quote_direction",
+        "source_release_date",
+        "record_id"
+      ],
+      "type": "object"
     },
     "series_fx": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "fx"
         },
-        {
-          "required": [
-            "symbol",
-            "date"
+        "currency": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "series"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "quote_direction": {
+          "type": "string"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "source_release_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "symbol": {
+          "enum": [
+            "DEXCHUS"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "value",
+        "unit",
+        "frequency",
+        "currency",
+        "quote_direction",
+        "source_release_date",
+        "record_id"
+      ],
+      "type": "object"
     },
     "yield_curve": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/common"
+      "additionalProperties": false,
+      "properties": {
+        "asset_type": {
+          "const": "bond"
         },
-        {
-          "required": [
-            "symbol",
-            "date",
-            "term_years"
+        "currency": {
+          "type": "string"
+        },
+        "curve_provider": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "const": "yield_curve"
+        },
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "market": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "raw_value_percent": {
+          "type": "number"
+        },
+        "record_id": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "enum": [
+            "UST.US"
           ],
-          "type": "object"
+          "type": "string"
+        },
+        "tenor": {
+          "enum": [
+            "2Y",
+            "10Y",
+            "30Y"
+          ],
+          "type": "string"
+        },
+        "term_years": {
+          "enum": [
+            2,
+            10,
+            30
+          ],
+          "type": "number"
+        },
+        "unit": {
+          "const": "ratio"
+        },
+        "value": {
+          "type": "number"
+        },
+        "yield_type": {
+          "type": "string"
         }
-      ]
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "dataset",
+        "asset_type",
+        "symbol",
+        "date",
+        "term_years",
+        "tenor",
+        "value",
+        "raw_value_percent",
+        "unit",
+        "frequency",
+        "currency",
+        "market",
+        "yield_type",
+        "curve_provider",
+        "record_id"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://pbcio.local/schemas/pbcio-demo-2026-12-01-v1/datasets.schema.json",
