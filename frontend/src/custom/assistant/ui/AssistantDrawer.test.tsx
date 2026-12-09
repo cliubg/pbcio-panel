@@ -193,3 +193,31 @@ it('renders action receipt metadata and the business readback target', async () 
   expect(host.querySelector('[aria-label="最近动作回执"]')?.textContent).not.toContain('research_favorite')
   document.documentElement.classList.remove('dark')
 })
+
+it.each([
+  ['ok', '动作完成', '已更新关注'],
+  ['failed', '处理失败', '失败: 关注写入失败'],
+] as const)('renders the %s receipt without confirmation waiting copy', async (status, statusLabel, summary) => {
+  assistantState.receipt = {
+    callId: `action-${status}`,
+    name: 'research_favorite',
+    actionLabel: '修改跨市场关注',
+    label: '修改跨市场关注',
+    resourceId: 'AAPL.US',
+    idempotency: 'resource_set',
+    previewRequired: true,
+    readbackTool: 'research_status',
+    readbackArgs: { symbol: 'AAPL.US' },
+    receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
+    status,
+    decisionKind: 'approved',
+    decisionMessage: summary,
+  }
+
+  await act(async () => root.render(<MemoryRouter><AssistantDrawer /></MemoryRouter>))
+
+  const receipt = host.querySelector('[aria-label="最近动作回执"]')
+  expect(receipt?.textContent).toContain(statusLabel)
+  expect(receipt?.textContent).toContain(summary)
+  expect(receipt?.textContent).not.toContain('已确认，等待工具执行')
+})

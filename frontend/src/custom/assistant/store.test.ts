@@ -31,6 +31,12 @@ async function createAwaitingAction(store: typeof import('./store')): Promise<st
   const callId = 'action-001'
   replies.push([
     {
+      type: 'tool_call',
+      call_id: callId,
+      name: 'research_favorite',
+      args: { symbol: 'AAPL.US' },
+    },
+    {
       type: 'action_confirm',
       call_id: callId,
       name: 'research_favorite',
@@ -161,7 +167,9 @@ it('stores action receipt metadata from confirmation and tool results', async ()
     readbackTool: 'research_status',
     receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
     status: 'ok',
+    decisionMessage: '已更新关注',
   })
+  expect(receipt?.decisionMessage).not.toContain('等待工具执行')
 })
 
 it('keeps the server action label for an auto-approved result without confirmation', async () => {
@@ -230,7 +238,63 @@ it('turns the latest confirmed receipt to failed without losing preview metadata
     idempotency: 'resource_set',
     readbackTool: 'research_status',
     receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
+    decisionMessage: '失败: 关注写入失败',
   })
+  expect(store.getAssistantSnapshot().lastActionReceipt?.decisionMessage).not.toContain('等待工具执行')
+})
+
+it.each([
+  {
+    expectedStatus: 'ok',
+    actionStatus: 'completed',
+    toolOk: true,
+    summary: '已更新关注',
+  },
+  {
+    expectedStatus: 'failed',
+    actionStatus: 'failed',
+    toolOk: false,
+    summary: '失败: 关注写入失败',
+  },
+] as const)('confirmed $expectedStatus receipt uses terminal tool summary', async ({
+  expectedStatus,
+  actionStatus,
+  toolOk,
+  summary,
+}) => {
+  const store = await import('./store')
+  const callId = await createAwaitingAction(store)
+  decisionResponses.push(new Response(JSON.stringify({
+    ok: true,
+    call_id: callId,
+    decision: 'approved',
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  await store.decideAction(callId, true)
+  expect(store.getAssistantSnapshot().lastActionReceipt?.decisionMessage).toContain('等待工具执行')
+  expect(store.activeSession()?.messages
+    .flatMap(message => message.role === 'footprint' ? message.calls : [])
+    .find(call => call.callId === callId)?.decision?.kind).toBe('approved')
+
+  replies.push([{
+    type: 'tool_result',
+    call_id: callId,
+    name: 'research_favorite',
+    action_id: 'research_favorite',
+    action_status: actionStatus,
+    ok: toolOk,
+    summary,
+    elapsed_ms: 8,
+  }, { type: 'done' }])
+  store.sendMessage('继续')
+  await vi.waitFor(() => expect(store.activeSession()?.messages.some(
+    message => message.role === 'assistant' && message.streaming,
+  )).toBe(false))
+
+  const receipt = store.getAssistantSnapshot().lastActionReceipt
+  expect(receipt?.status).toBe(expectedStatus)
+  expect(receipt?.decisionKind).toBe('approved')
+  expect(receipt?.decisionMessage).toBe(summary)
+  expect(receipt?.decisionMessage).not.toContain('等待工具执行')
 })
 
 it.each([
