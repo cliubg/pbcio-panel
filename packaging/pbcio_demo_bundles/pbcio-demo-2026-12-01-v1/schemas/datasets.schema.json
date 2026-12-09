@@ -1,0 +1,309 @@
+{
+  "$defs": {
+    "assistant_context": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "page_id",
+            "object_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "catalog": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "common": {
+      "properties": {
+        "asset_type": {
+          "type": "string"
+        },
+        "data_mode": {
+          "const": "sample"
+        },
+        "data_origin": {
+          "const": "synthetic"
+        },
+        "dataset": {
+          "type": "string"
+        },
+        "provider_id": {
+          "const": "pbcio.demo.bundle"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "snapshot_id": {
+          "const": "pbcio-demo-2026-12-01-v1"
+        },
+        "source": {
+          "const": "pbcio.demo.bundle"
+        },
+        "symbol": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "data_mode",
+        "data_origin",
+        "provider_id",
+        "source",
+        "dataset",
+        "asset_type",
+        "symbol"
+      ],
+      "type": "object"
+    },
+    "company_profiles": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "record_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "daily_index": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "daily_stock": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "filings": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "record_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "financials": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "table",
+            "period_end",
+            "accession"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "fund_assets": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "period_end",
+            "asset_data_kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "fund_classifications": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "record_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "fund_holdings": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "period_end",
+            "security"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "fund_managers": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "person_id",
+            "start_date"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "fund_nav": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date",
+            "date_role"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "fund_profiles": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "record_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "index_constituents": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date",
+            "constituent_symbol"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "index_valuation": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "series_commodity": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "series_fx": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "yield_curve": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "required": [
+            "symbol",
+            "date",
+            "term_years"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://pbcio.local/schemas/pbcio-demo-2026-12-01-v1/datasets.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PBCIO synthetic demonstration datasets"
+}

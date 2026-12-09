@@ -1,0 +1,12 @@
+{
+  "active_bundle_id": "pbcio-demo-2026-12-01-v1",
+  "bundles": [
+    {
+      "bundle_id": "pbcio-demo-2026-12-01-v1",
+      "bundle_sha256": "44f8a871a7a89b65d3eecdae6874c4b307af7aa82149cf379580cb2afcbcbaf4",
+      "manifest_sha256": "34af7afb86e58d5cea281ef79ab13debc54b1deffc1ce47104742c0a95dd9734",
+      "path": "pbcio-demo-2026-12-01-v1"
+    }
+  ],
+  "schema_version": 1
+}

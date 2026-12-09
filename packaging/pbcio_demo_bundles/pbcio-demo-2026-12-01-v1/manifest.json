@@ -1,0 +1,443 @@
+{
+  "as_of": "2026-12-01",
+  "assets": [
+    {
+      "path": "schemas/datasets.schema.json",
+      "sha256": "486403a03cee778cffb80156f2ad60c58e881c4cdcc323d2fbfe19785441ef4a",
+      "size": 5593
+    },
+    {
+      "path": "licenses/PBCIO-SYNTHETIC.md",
+      "sha256": "cfef3c105079f0a5e1657c5ff3dc3e4f16d229055894d2e7e7ccb002eb395f19",
+      "size": 320
+    }
+  ],
+  "bundle_id": "pbcio-demo-2026-12-01-v1",
+  "credential_required": false,
+  "data_origin": "synthetic",
+  "dataset_schema": "schemas/datasets.schema.json",
+  "datasets": [
+    {
+      "asset_type": "catalog",
+      "dataset": "catalog",
+      "first_date": null,
+      "key": "catalog",
+      "last_date": null,
+      "path": "objects/catalog.jsonl",
+      "primary_key": [
+        "symbol"
+      ],
+      "row_count": 6,
+      "schema_ref": "#/$defs/catalog",
+      "sha256": "df985eda89aed198a68eb450f89a45e1072b187e8af53d52468b864d9e2ddb33",
+      "symbols": []
+    },
+    {
+      "asset_type": "stock",
+      "dataset": "daily",
+      "first_date": "2026-11-02",
+      "key": "daily:stock:600519.SH",
+      "last_date": "2026-12-01",
+      "path": "stock/daily.jsonl",
+      "primary_key": [
+        "symbol",
+        "date"
+      ],
+      "row_count": 22,
+      "schema_ref": "#/$defs/daily_stock",
+      "sha256": "d055b5e0712b171cb7b1a222445b09604b9252d288fc3e31652aaf9a63a5500e",
+      "symbols": [
+        "600519.SH"
+      ]
+    },
+    {
+      "asset_type": "stock",
+      "dataset": "company_profiles",
+      "first_date": null,
+      "key": "company_profiles:stock:600519.SH",
+      "last_date": null,
+      "path": "stock/company_profiles.jsonl",
+      "primary_key": [
+        "symbol",
+        "record_id"
+      ],
+      "row_count": 1,
+      "schema_ref": "#/$defs/company_profiles",
+      "sha256": "25d5cfec47c9f2040977bfc3ef3c2c3ef78c6cac3ac4e372af5e20532fe1a6b5",
+      "symbols": [
+        "600519.SH"
+      ]
+    },
+    {
+      "asset_type": "stock",
+      "dataset": "financials",
+      "first_date": "2025-12-31",
+      "key": "financials:stock:600519.SH",
+      "last_date": "2026-09-30",
+      "path": "stock/financials.jsonl",
+      "primary_key": [
+        "symbol",
+        "table",
+        "period_end",
+        "accession"
+      ],
+      "row_count": 6,
+      "schema_ref": "#/$defs/financials",
+      "sha256": "6733f94553718aa291ab025266b6d68b5d155d94d1f7fbe747dacc3da9cf8d06",
+      "symbols": [
+        "600519.SH"
+      ]
+    },
+    {
+      "asset_type": "stock",
+      "dataset": "filings",
+      "first_date": "2026-11-20",
+      "key": "filings:stock:600519.SH",
+      "last_date": "2026-11-20",
+      "path": "stock/filings.jsonl",
+      "primary_key": [
+        "symbol",
+        "record_id"
+      ],
+      "row_count": 1,
+      "schema_ref": "#/$defs/filings",
+      "sha256": "2962b39df55247b2c71a3cac62ec865895e8ebab0fcbe709bcb25714cab1cd09",
+      "symbols": [
+        "600519.SH"
+      ]
+    },
+    {
+      "asset_type": "bond",
+      "dataset": "yield_curve",
+      "first_date": "2026-11-02",
+      "key": "yield_curve:bond:UST.US",
+      "last_date": "2026-12-01",
+      "path": "bond/yield_curve.jsonl",
+      "primary_key": [
+        "symbol",
+        "date",
+        "term_years"
+      ],
+      "row_count": 60,
+      "schema_ref": "#/$defs/yield_curve",
+      "sha256": "a95c8000910cf8941403b6c6e872caf5a35273a1d02fd4d2f046b2b6f8610ebd",
+      "symbols": [
+        "UST.US"
+      ]
+    },
+    {
+      "asset_type": "index",
+      "dataset": "daily",
+      "first_date": "2026-11-02",
+      "key": "daily:index:000300.SH",
+      "last_date": "2026-12-01",
+      "path": "index/daily.jsonl",
+      "primary_key": [
+        "symbol",
+        "date"
+      ],
+      "row_count": 22,
+      "schema_ref": "#/$defs/daily_index",
+      "sha256": "48ca9afd96081334e50ccfbace483724ef76707454d3110fd8a61074e0889a25",
+      "symbols": [
+        "000300.SH"
+      ]
+    },
+    {
+      "asset_type": "index",
+      "dataset": "index_valuation",
+      "first_date": "2026-11-02",
+      "key": "index_valuation:index:000300.SH",
+      "last_date": "2026-12-01",
+      "path": "index/index_valuation.jsonl",
+      "primary_key": [
+        "symbol",
+        "date"
+      ],
+      "row_count": 22,
+      "schema_ref": "#/$defs/index_valuation",
+      "sha256": "caef89681ed832dee50558270a0450239a7f885a36fdd3e95488ae77523c01fc",
+      "symbols": [
+        "000300.SH"
+      ]
+    },
+    {
+      "asset_type": "index",
+      "dataset": "index_constituents",
+      "first_date": "2026-12-01",
+      "key": "index_constituents:index:000300.SH",
+      "last_date": "2026-12-01",
+      "path": "index/index_constituents.jsonl",
+      "primary_key": [
+        "symbol",
+        "date",
+        "constituent_symbol"
+      ],
+      "row_count": 300,
+      "schema_ref": "#/$defs/index_constituents",
+      "sha256": "d80e05a10dc720e6958f237f8c43fb7f09e5ca35dcf921fd159d9356c29b5942",
+      "symbols": [
+        "000300.SH"
+      ]
+    },
+    {
+      "asset_type": "fund",
+      "dataset": "fund_classifications",
+      "first_date": null,
+      "key": "fund_classifications:fund:110022.OF",
+      "last_date": null,
+      "path": "fund/fund_classifications.jsonl",
+      "primary_key": [
+        "symbol",
+        "record_id"
+      ],
+      "row_count": 1,
+      "schema_ref": "#/$defs/fund_classifications",
+      "sha256": "8248d8b749b433aa62189b6954b5bedd87ef93c590f2e8be9a14afd7bcbd2db1",
+      "symbols": [
+        "110022.OF"
+      ]
+    },
+    {
+      "asset_type": "fund",
+      "dataset": "fund_profiles",
+      "first_date": null,
+      "key": "fund_profiles:fund:110022.OF",
+      "last_date": null,
+      "path": "fund/fund_profiles.jsonl",
+      "primary_key": [
+        "symbol",
+        "record_id"
+      ],
+      "row_count": 1,
+      "schema_ref": "#/$defs/fund_profiles",
+      "sha256": "672dae6fea6d6aa21379359b676618660eefb32c143f2281a673d6a5ded33832",
+      "symbols": [
+        "110022.OF"
+      ]
+    },
+    {
+      "asset_type": "fund",
+      "dataset": "fund_managers",
+      "first_date": null,
+      "key": "fund_managers:fund:110022.OF",
+      "last_date": null,
+      "path": "fund/fund_managers.jsonl",
+      "primary_key": [
+        "symbol",
+        "person_id",
+        "start_date"
+      ],
+      "row_count": 2,
+      "schema_ref": "#/$defs/fund_managers",
+      "sha256": "f5ebf97e663028c5636f79725b8807e9a06543b287a6dce7f0f4ce5ec144f113",
+      "symbols": [
+        "110022.OF"
+      ]
+    },
+    {
+      "asset_type": "fund",
+      "dataset": "fund_nav",
+      "first_date": "2026-11-02",
+      "key": "fund_nav:fund:110022.OF",
+      "last_date": "2026-12-01",
+      "path": "fund/fund_nav.jsonl",
+      "primary_key": [
+        "symbol",
+        "date",
+        "date_role"
+      ],
+      "row_count": 22,
+      "schema_ref": "#/$defs/fund_nav",
+      "sha256": "15f085b1021293316cc6f760710961edb7e62f7aa8595d15d73180ce1efa86b7",
+      "symbols": [
+        "110022.OF"
+      ]
+    },
+    {
+      "asset_type": "fund",
+      "dataset": "fund_holdings",
+      "first_date": "2026-12-01",
+      "key": "fund_holdings:fund:110022.OF",
+      "last_date": "2026-12-01",
+      "path": "fund/fund_holdings.jsonl",
+      "primary_key": [
+        "symbol",
+        "period_end",
+        "security"
+      ],
+      "row_count": 10,
+      "schema_ref": "#/$defs/fund_holdings",
+      "sha256": "4b275bf913a0664e32c5288274063382e6862dcb09e52ca91d2b4aa222f7fba3",
+      "symbols": [
+        "110022.OF"
+      ]
+    },
+    {
+      "asset_type": "fund",
+      "dataset": "fund_assets",
+      "first_date": "2026-12-01",
+      "key": "fund_assets:fund:110022.OF",
+      "last_date": "2026-12-01",
+      "path": "fund/fund_assets.jsonl",
+      "primary_key": [
+        "symbol",
+        "period_end",
+        "asset_data_kind"
+      ],
+      "row_count": 1,
+      "schema_ref": "#/$defs/fund_assets",
+      "sha256": "c56fb091a7f98b36ba68f4bf8012821ed253e615a1d679da046e91ebba4317a3",
+      "symbols": [
+        "110022.OF"
+      ]
+    },
+    {
+      "asset_type": "fx",
+      "dataset": "series",
+      "first_date": "2026-11-02",
+      "key": "series:fx:DEXCHUS",
+      "last_date": "2026-12-01",
+      "path": "series/fx.jsonl",
+      "primary_key": [
+        "symbol",
+        "date"
+      ],
+      "row_count": 22,
+      "schema_ref": "#/$defs/series_fx",
+      "sha256": "b4cb931d3f242077a6e404be6e341788b08db4416c32ade03d659831565f0a9e",
+      "symbols": [
+        "DEXCHUS"
+      ]
+    },
+    {
+      "asset_type": "commodity",
+      "dataset": "series",
+      "first_date": "2026-11-02",
+      "key": "series:commodity:DCOILWTICO",
+      "last_date": "2026-12-01",
+      "path": "series/commodity.jsonl",
+      "primary_key": [
+        "symbol",
+        "date"
+      ],
+      "row_count": 22,
+      "schema_ref": "#/$defs/series_commodity",
+      "sha256": "d6be19bc3c96592630617eb9e4e7bf870d22e976e449f6c7b949dbdb39ed04e3",
+      "symbols": [
+        "DCOILWTICO"
+      ]
+    },
+    {
+      "asset_type": "assistant",
+      "dataset": "assistant_context",
+      "first_date": "2026-12-01",
+      "key": "assistant_context",
+      "last_date": "2026-12-01",
+      "path": "assistant/contexts.jsonl",
+      "primary_key": [
+        "page_id",
+        "object_id"
+      ],
+      "row_count": 6,
+      "schema_ref": "#/$defs/assistant_context",
+      "sha256": "bd395a593269bff22da4ec8d482db89ae19138807181f126ceae635dbf5bc099",
+      "symbols": []
+    }
+  ],
+  "generated_at": "2026-12-09T03:45:00Z",
+  "generator_version": "pbcio-demo-generator-v1",
+  "license": "licenses/PBCIO-SYNTHETIC.md",
+  "network_required": false,
+  "provider_api_version": 1,
+  "provider_id": "pbcio.demo.bundle",
+  "read_only": true,
+  "requested_window": {
+    "end": "2026-12-01",
+    "start": "2026-11-02"
+  },
+  "schema_version": 1,
+  "tasks": [
+    {
+      "datasets": [
+        "catalog",
+        "daily",
+        "company_profiles",
+        "financials",
+        "filings"
+      ],
+      "label": "股票研究",
+      "object": {
+        "id": "600519.SH",
+        "kind": "stock"
+      },
+      "task_id": "stock"
+    },
+    {
+      "datasets": [
+        "catalog",
+        "yield_curve"
+      ],
+      "label": "债券研究",
+      "object": {
+        "id": "UST.US",
+        "kind": "bond"
+      },
+      "task_id": "bond"
+    },
+    {
+      "datasets": [
+        "catalog",
+        "daily",
+        "index_valuation",
+        "index_constituents"
+      ],
+      "label": "指数研究",
+      "object": {
+        "id": "000300.SH",
+        "kind": "index"
+      },
+      "task_id": "index"
+    },
+    {
+      "datasets": [
+        "catalog",
+        "fund_classifications",
+        "fund_profiles",
+        "fund_managers",
+        "fund_nav",
+        "fund_holdings",
+        "fund_assets"
+      ],
+      "label": "公募基金研究",
+      "object": {
+        "id": "110022.OF",
+        "kind": "fund"
+      },
+      "task_id": "fund"
+    },
+    {
+      "datasets": [
+        "catalog",
+        "series"
+      ],
+      "label": "外汇与商品研究",
+      "object": {
+        "id": "DEXCHUS+DCOILWTICO",
+        "kind": "series"
+      },
+      "task_id": "fx_commodity"
+    },
+    {
+      "datasets": [
+        "assistant_context"
+      ],
+      "label": "AI 研究",
+      "object": {
+        "id": "current-page",
+        "kind": "assistant_context"
+      },
+      "task_id": "ai"
+    }
+  ]
+}

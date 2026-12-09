@@ -13,9 +13,24 @@ import time
 from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
 from urllib.request import ProxyHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _tree_fingerprint(root: Path) -> dict[str, str]:
+    if not root.exists():
+        return {}
+    output = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            output[relative] = "symlink:" + os.readlink(path)
+        elif path.is_file():
+            with path.open("rb") as stream:
+                output[relative] = file_digest(stream, "sha256").hexdigest()
+    return output
 
 
 def verify_fresh_launch(executable: Path, scratch: Path, report: dict) -> dict:
@@ -68,6 +83,67 @@ def verify_fresh_launch(executable: Path, scratch: Path, report: dict) -> dict:
             sources = catalog.get("managed", [])
             if not sources or catalog.get("errors"):
                 raise ValueError("签名镜像未能从空目录注册原设置入口的数据源")
+
+            demo_roots = (
+                data_dir / "pbcio",
+                data_dir / "user_data" / "pbcio",
+                data_dir / "pbcio" / "source_health",
+            )
+            before_demo = {str(path): _tree_fingerprint(path) for path in demo_roots}
+            with opener.open(base_url + "/api/custom/pbcio/samples", timeout=5) as response:
+                samples = json.load(response)
+            bundle_id = samples.get("active_bundle_id")
+            tasks = samples.get("tasks")
+            if bundle_id != "pbcio-demo-2026-12-01-v1" or not isinstance(tasks, list) or len(tasks) != 6:
+                raise ValueError("签名镜像未注册六类内置样本任务")
+            with opener.open(
+                base_url + f"/api/custom/pbcio/samples/{bundle_id}/health",
+                timeout=5,
+            ) as response:
+                sample_health = json.load(response)
+            if sample_health.get("status") != "ready" or sample_health.get("bundle_id") != bundle_id:
+                raise ValueError("签名镜像内置样本健康检查未通过")
+            observations = [
+                ("daily", "stock", "600519.SH"),
+                ("yield_curve", "bond", "UST.US"),
+                ("daily", "index", "000300.SH"),
+                ("fund_nav", "fund", "110022.OF"),
+                ("series", "fx", "DEXCHUS"),
+                ("series", "commodity", "DCOILWTICO"),
+            ]
+            observed_rows = {}
+            for dataset, asset_type, symbol in observations:
+                query = urlencode({
+                    "data_mode": "sample",
+                    "bundle_id": bundle_id,
+                    "asset_type": asset_type,
+                    "symbol": symbol,
+                    "start_date": "2026-11-02",
+                    "end_date": "2026-12-01",
+                })
+                with opener.open(
+                    base_url + f"/api/custom/pbcio/observations/{dataset}?{query}",
+                    timeout=5,
+                ) as response:
+                    payload = json.load(response)
+                if payload.get("data_mode") != "sample" or payload.get("snapshot_id") != bundle_id:
+                    raise ValueError(f"签名镜像样本模式不一致：{asset_type}")
+                rows = payload.get("rows")
+                if not isinstance(rows, list) or not rows:
+                    raise ValueError(f"签名镜像样本无数据：{asset_type}")
+                observed_rows[asset_type] = len(rows)
+            after_demo = {str(path): _tree_fingerprint(path) for path in demo_roots}
+            if before_demo != after_demo:
+                raise ValueError("样本读取修改了真实数据根或来源健康目录")
+            sample_smoke = {
+                "ok": True,
+                "bundle_id": bundle_id,
+                "bundle_sha256": sample_health.get("bundle_sha256"),
+                "task_count": len(tasks),
+                "six_tasks": True,
+                "market_observations": observed_rows,
+                "real_data_unchanged": True,
+            }
         finally:
             if backend.poll() is None:
                 backend.terminate()
@@ -80,6 +156,7 @@ def verify_fresh_launch(executable: Path, scratch: Path, report: dict) -> dict:
     return {
         "product_version": runtime["product_version"], "commit": runtime["commit"], "build_id": runtime["build_id"],
         "fresh_data_root": True, "browser_entry": True, "source_catalog_size": len(sources),
+        "sample_smoke": sample_smoke,
     }
 
 
