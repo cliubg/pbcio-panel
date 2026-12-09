@@ -6,6 +6,7 @@ from app.custom.pbcio.index_analysis import (
     analyze,
     cross_market_erp,
     cross_market_index_overview,
+    cross_market_risk_matrix,
     drawdown_analysis,
     equity_risk_premium,
     fear_greed,
@@ -344,6 +345,44 @@ def test_cross_market_erp_preserves_the_missing_valuation_reason():
     by_symbol = {benchmark["symbol"]: benchmark for benchmark in result["benchmarks"]}
     assert by_symbol["SPX.US"]["combinations"]["CN"]["available"] is False
     assert "市盈率" in by_symbol["SPX.US"]["combinations"]["CN"]["reason"]
+
+
+def test_cross_market_risk_matrix_pairs_fear_greed_with_the_same_bond_leg():
+    daily = {
+        "000300.SH": [{**row, "source": "test"} for row in daily_rows(300)],
+        "SPX.US": [{**row, "source": "test"} for row in daily_rows(300)],
+    }
+    bonds = {
+        "CN": [{**row, "source": "test"} for row in bond_rows(level=2.0)],
+        "US": [{**row, "source": "test"} for row in bond_rows(level=4.0)],
+    }
+    result = cross_market_risk_matrix(
+        {"000300.SH": valuation_rows(pe=20.0), "SPX.US": valuation_rows(pe=25.0)},
+        daily,
+        bonds,
+    )
+
+    by_symbol = {benchmark["symbol"]: benchmark for benchmark in result["benchmarks"]}
+    sentiment = by_symbol["000300.SH"]["sentiment"]
+    assert sentiment["CN"]["available"] is True
+    assert sentiment["US"]["available"] is True
+    assert 0 <= sentiment["CN"]["score"] <= 100
+    assert sentiment["CN"]["as_of"] == daily_rows(300)[-1]["date"]
+    assert sentiment["CN"]["daily_sources"] == ["test"]
+    assert sentiment["CN"]["bond_sources"] == ["test"]
+    assert by_symbol["SPX.US"]["sentiment"]["CN"]["available"] is True
+
+
+def test_cross_market_risk_matrix_preserves_sentiment_gap():
+    result = cross_market_risk_matrix(
+        {"000300.SH": valuation_rows(pe=20.0), "SPX.US": valuation_rows(pe=25.0)},
+        {"000300.SH": daily_rows(300), "SPX.US": []},
+        {"CN": bond_rows(level=2.0), "US": bond_rows(level=4.0)},
+    )
+
+    by_symbol = {benchmark["symbol"]: benchmark for benchmark in result["benchmarks"]}
+    assert by_symbol["SPX.US"]["sentiment"]["CN"]["available"] is False
+    assert "130" in by_symbol["SPX.US"]["sentiment"]["CN"]["reason"]
 
 
 def test_cross_market_index_overview_rebases_all_markets_on_common_published_dates():

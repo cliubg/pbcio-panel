@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ErpMatrixCell, IndexRiskMatrix } from '@/lib/pbcioTypes'
 import { Notice, inputClass } from '../ui'
+import { SentimentErpScatter } from './SentimentErpScatter'
 
 const BOND_LABELS = { CN: '中债 10Y', US: '美债 10Y' } as const
 type BondMarket = keyof typeof BOND_LABELS
@@ -33,6 +34,19 @@ function sourceLink(benchmark: Benchmark, cell: ErpMatrixCell): string {
     source_view: 'routing',
     dataset,
     symbol: dataset === 'index_valuation' ? benchmark.symbol : '',
+  })
+}
+
+function sentimentSourceLink(benchmark: Benchmark, bondMarket: BondMarket): string {
+  const sentiment = benchmark.sentiment?.[bondMarket]
+  const dataset = sentiment?.reason?.includes('日线') || sentiment?.reason?.includes('交易日')
+    ? 'daily'
+    : 'yield_curve'
+  return '/settings?' + new URLSearchParams({
+    tab: 'data-sources',
+    source_view: 'routing',
+    dataset,
+    symbol: dataset === 'daily' ? benchmark.symbol : '',
   })
 }
 
@@ -129,6 +143,7 @@ export function RiskMatrix({ matrix, loading, error }: {
   const benchmarks = matrix?.benchmarks ?? []
   const selected = benchmarks.find(item => item.symbol === symbol) || benchmarks[0]
   const missing = benchmarks.filter(item => !item.combinations[bondMarket].available)
+  const sentimentMissing = benchmarks.filter(item => !item.sentiment?.[bondMarket]?.available)
   return (
     <section className="rounded-lg border border-border p-3" aria-label="宽基股债收益差自由组合">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -161,11 +176,19 @@ export function RiskMatrix({ matrix, loading, error }: {
           </div>
           {selected && <CombinationDetail benchmark={selected} bondMarket={bondMarket} cell={selected.combinations[bondMarket]} />}
           <ComparisonLadder benchmarks={benchmarks} bondMarket={bondMarket} />
+          <SentimentErpScatter benchmarks={benchmarks} bondMarket={bondMarket} />
           {missing.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-secondary">
               <span>当前债券基准下缺估值：</span>
               {missing.map(item => <Link key={item.symbol} className="rounded-full border border-warning/30 bg-warning/5 px-2 py-1 text-warning hover:underline"
                 to={sourceLink(item, item.combinations[bondMarket])}>{item.name} · 去补数 ↗</Link>)}
+            </div>
+          )}
+          {sentimentMissing.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-[10px] text-secondary">
+              <span>当前债券腿下缺恐贪：</span>
+              {sentimentMissing.map(item => <Link key={item.symbol} className="rounded-full border border-warning/30 bg-warning/5 px-2 py-1 text-warning hover:underline"
+                to={sentimentSourceLink(item, bondMarket)}>{item.name} · 去补数 ↗</Link>)}
             </div>
           )}
           <p className="text-[10px] leading-4 text-muted">{matrix.note}</p>

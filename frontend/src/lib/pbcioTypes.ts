@@ -255,6 +255,17 @@ export interface ErpMatrixCell {
   bond_sources?: string[]
 }
 
+export interface FearGreedMatrixCell {
+  available: boolean
+  reason?: string
+  score?: number
+  label?: string
+  as_of?: string
+  observations?: number
+  daily_sources?: string[]
+  bond_sources?: string[]
+}
+
 export interface IndexRiskMatrix {
   available: boolean
   benchmarks: {
@@ -262,6 +273,7 @@ export interface IndexRiskMatrix {
     name: string
     market: 'CN' | 'US'
     combinations: Record<'CN' | 'US', ErpMatrixCell>
+    sentiment?: Record<'CN' | 'US', FearGreedMatrixCell>
   }[]
   note: string
   generation: number

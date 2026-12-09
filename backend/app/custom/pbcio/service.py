@@ -1187,7 +1187,11 @@ class ResearchService:
         return result
 
     def index_risk_matrix(self) -> dict:
-        from .index_analysis import BOND_10Y, BROAD_BENCHMARKS, cross_market_erp
+        from .index_analysis import BOND_10Y, BROAD_BENCHMARKS, cross_market_risk_matrix
+        daily = {
+            symbol: self.observations("daily", symbol, limit=100000).get("rows") or []
+            for symbol, _, _ in BROAD_BENCHMARKS
+        }
         valuations = {
             symbol: self.observations("index_valuation", symbol, limit=100000).get("rows") or []
             for symbol, _, _ in BROAD_BENCHMARKS
@@ -1197,7 +1201,7 @@ class ResearchService:
             for market, symbol in BOND_10Y.items()
         }
         return {
-            **cross_market_erp(valuations, bonds),
+            **cross_market_risk_matrix(valuations, daily, bonds),
             "generation": self.store.manifest()["generation"],
         }
 

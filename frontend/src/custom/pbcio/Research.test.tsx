@@ -573,12 +573,20 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
           CN: { available: true, latest: 6.08, latest_date: '2026-12-08', latest_pe: 13.11, latest_bond_yield: 1.55, percentile: 74.5, zscore: 0.68 },
           US: { available: true, latest: 2.62, latest_date: '2026-12-08', latest_pe: 13.11, latest_bond_yield: 5.01, percentile: 9.6, zscore: -1.48 },
         },
+        sentiment: {
+          CN: { available: true, score: 44.8, label: '中性', as_of: '2026-12-08', observations: 249 },
+          US: { available: true, score: 44.8, label: '中性', as_of: '2026-12-08', observations: 249 },
+        },
       },
       {
         symbol: 'SPX.US', name: '标普500', market: 'US',
         combinations: {
           CN: { available: true, latest: 2.17, latest_date: '2026-09-01', latest_pe: 25.9, latest_bond_yield: 1.68, percentile: 94.1, zscore: 1.3 },
           US: { available: true, latest: -0.94, latest_date: '2026-09-01', latest_pe: 25.9, latest_bond_yield: 5.01, percentile: 8.8, zscore: -1.4 },
+        },
+        sentiment: {
+          CN: { available: true, score: 36.5, label: '恐惧', as_of: '2026-12-07', observations: 500 },
+          US: { available: true, score: 36.5, label: '恐惧', as_of: '2026-12-07', observations: 500 },
         },
       },
     ],
@@ -601,6 +609,8 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
   expect(host.textContent).toContain('近 20 日 +7.0')
   expect(host.textContent).toContain('估值截止 2026-09-01，行情截止 2026-12-07')
   expect(host.textContent).toContain('宽基股债收益差组合')
+  expect(host.textContent).toContain('恐贪与股债收益差联合对比')
+  expect(host.querySelector('[aria-label^="恐贪与股债收益差对比散点"]')).not.toBeNull()
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('74.5%')
   expect(host.textContent).toContain('+0.68σ')

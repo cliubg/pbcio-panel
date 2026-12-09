@@ -480,6 +480,44 @@ def cross_market_erp(
     }
 
 
+def _sentiment_matrix_cell(
+    daily_rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    result = fear_greed(daily_rows, bond_rows)
+    if not result.get("available"):
+        return {
+            "available": False,
+            "reason": result.get("reason") or "恐贪指数不可计算",
+        }
+    return {
+        "available": True,
+        "score": result.get("score"),
+        "label": result.get("label"),
+        "as_of": result.get("as_of"),
+        "observations": result.get("observations"),
+        "daily_sources": sorted({str(row.get("source")) for row in daily_rows if row.get("source")}),
+        "bond_sources": sorted({str(row.get("source")) for row in bond_rows if row.get("source")}),
+    }
+
+
+def cross_market_risk_matrix(
+    valuations: dict[str, list[dict[str, Any]]],
+    daily: dict[str, list[dict[str, Any]]],
+    bonds: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Pair broad-index fear/greed with ERP for the same bond leg."""
+    result = cross_market_erp(valuations, bonds)
+    for benchmark in result["benchmarks"]:
+        symbol = benchmark["symbol"]
+        benchmark["sentiment"] = {
+            bond_market: _sentiment_matrix_cell(
+                daily.get(symbol, []), bonds.get(bond_market, []),
+            )
+            for bond_market in ("CN", "US")
+        }
+    return result
+
+
 def cross_market_index_overview(
     rows_by_symbol: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
