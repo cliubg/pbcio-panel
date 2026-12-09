@@ -183,14 +183,16 @@ def suggestions_for_context(context: dict[str, Any] | None = None) -> list[dict[
         f"区间为 {period}" if period else "",
         f"数据集为 {dataset}" if dataset else "",
     ) if part)
-    add(
-        "page-guide",
-        "这个页面能做什么",
-        f"请先解释当前页面能完成什么研究。{scope}。用一句结论说明当前最重要的数据和下一步。",
-    )
+
+    def add_page_guide() -> None:
+        add(
+            "page-guide",
+            "这个页面能做什么",
+            f"请先解释当前页面能完成什么研究。{scope}。用一句结论说明当前最重要的数据和下一步。",
+        )
 
     def asset_suggestions(kind: str) -> None:
-        if kind == "stock":
+        if kind in {"stock", "etf"}:
             add("stock-current", "分析当前股票", f"请基于当前页面和已发布数据分析 {object_text} 的走势、关键价位和主要风险，列出数据日期与来源。")
             add("stock-evidence", "解释财务与行情依据", f"请把 {object_text} 当前的行情、财务和估值证据分开说明，指出哪些结论有数据支撑，哪些缺口不能推断。")
             add("stock-compare", "和同类或基准比较", f"请比较 {object_text} 与当前可用基准或同类对象的区间表现，先核对币种、价基和共同观察日。")
@@ -207,30 +209,44 @@ def suggestions_for_context(context: dict[str, Any] | None = None) -> list[dict[
         elif kind in {"fx", "commodity", "commodities"}:
             add("series-current", "解释当前序列", f"请解释 {object_text} 当前变化，先说明报价方向、单位、频率和观察日期，再做区间比较。")
             add("series-compare", "比较当前序列", "请把当前页面中的序列与已选对象比较，只使用共同有效日期，不填补频率空档。")
+        elif kind in {"future", "futures"}:
+            add("future-current", "解释当前期货基差", f"请解释 {object_text} 当前基差、年化基差和剩余期限，核对期货与现货日期、合约乘数和数据来源。")
+            add("future-compare", "比较合约与现货", "请比较当前合约与对应现货或其他到期合约，先核对行情日、合约到期日和价格口径。")
         elif kind in {"strategy", "strategies", "quant"}:
             add("strategy-current", "解释当前策略状态", "请说明当前策略的输入截止日、运行状态、最新信号和风险状态，区分研究结果与实际成交。")
             add("strategy-history", "检查策略历史", "请读取当前策略的真实历史，说明收益、回撤、HALT 和失败记录，并列出证据日期。")
         else:
             add("page-analysis", "分析当前内容", f"请基于当前页面“{page}”的对象、条件和数据做分析，先给结论，再列来源、日期、缺口和下一步。")
 
+    known_asset = False
     if asset_type:
         asset_suggestions(asset_type)
+        known_asset = True
     elif domain == "数据管理" or dataset in {"sources", "coverage", "jobs"}:
-        pass
+        add_page_guide()
     elif "指数" in page_key:
         asset_suggestions("index")
+        known_asset = True
     elif "债" in page_key or "利差" in page_key:
         asset_suggestions("bond")
+        known_asset = True
     elif "基金" in page_key:
         asset_suggestions("fund")
+        known_asset = True
     elif "股票" in page_key or "个股" in page_key or "财务" in page_key:
         asset_suggestions("stock")
+        known_asset = True
     elif "策略" in page_key or "回测" in page_key or "因子" in page_key or "信号" in page_key:
         asset_suggestions("strategy")
+        known_asset = True
     elif "汇率" in page_key or "外汇" in page_key or "商品" in page_key or "原油" in page_key:
         asset_suggestions("fx")
+        known_asset = True
     else:
+        add_page_guide()
         asset_suggestions("")
+    if known_asset:
+        add_page_guide()
 
     if domain == "数据管理" or dataset in {"sources", "coverage", "jobs"} or "数据" in page_key or "任务" in page_key:
         add("data-health", "检查数据状态", "请检查当前页面对应的来源、覆盖、最新日期和失败任务，给出用户下一步应做的操作。", "数据与来源")

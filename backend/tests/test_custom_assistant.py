@@ -93,7 +93,8 @@ def test_extension_registers_routes_via_loader() -> None:
     })
     assert contextual.status_code == 200
     contextual_items = contextual.json()["suggests"]
-    assert contextual_items[0]["id"] == "page-guide"
+    assert contextual_items[0]["id"] == "stock-current"
+    assert any(item["id"] == "page-guide" for item in contextual_items)
     assert any("AAPL.US" in item["prompt"] for item in contextual_items)
     assert any(item["id"] == "source-check" for item in contextual_items)
 

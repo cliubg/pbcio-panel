@@ -129,6 +129,7 @@ function DrawerPanel({
 }) {
   const { sessions, activeId, pageContext } = useAssistantStore()
   const researchContext = useResearchContext()
+  const activeContext = researchContext ?? (Object.keys(pageContext).length ? pageContext : undefined)
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [suggests, setSuggests] = useState<QuickSuggest[]>([])
   const [preferredWidth, setPreferredWidth] = useState(loadWidth)
@@ -145,12 +146,14 @@ function DrawerPanel({
 
   useEffect(() => {
     let cancelled = false
-    const context = researchContext ?? (Object.keys(pageContext).length ? pageContext : undefined)
-    fetchAssistantSuggests(context).then(list => {
+    setSuggests([])
+    fetchAssistantSuggests(activeContext).then(list => {
       if (!cancelled) setSuggests(list)
-    }).catch(() => {})
+    }).catch(() => {
+      if (!cancelled) setSuggests([])
+    })
     return () => { cancelled = true }
-  }, [pageContext, researchContext])
+  }, [activeContext])
 
   // 窗口缩放后重新夹取宽度, 保证面板不越出视口。
   useEffect(() => {
@@ -190,13 +193,14 @@ function DrawerPanel({
       aria-label="AI 助手"
     >
       <DrawerHeader status={status} sessions={sessions} activeId={activeId} sending={sending} />
-      {researchContext && <div className="border-b border-border px-5 py-2 text-xs text-secondary" aria-label="助手当前研究上下文">
-        <div>{researchContext.page}</div>
+      {activeContext && <div className="border-b border-border px-5 py-2 text-xs text-secondary" aria-label="助手当前读取范围">
+        <div className="text-[10px] font-medium text-muted">读取范围</div>
+        <div className="mt-0.5">{activeContext.page || '当前页面'}</div>
         <div className="mt-1 break-words">
-          {[researchContext.market, researchContext.symbol, researchContext.report_period, researchContext.currency,
-            researchContext.start_date && researchContext.end_date ? researchContext.start_date + ' 至 ' + researchContext.end_date : '',
-            researchContext.symbols?.filter(symbol => symbol !== researchContext.symbol).join('、'),
-            researchContext.engine_research?.snapshot_id ? '快照 ' + researchContext.engine_research.snapshot_id.slice(0, 12) : '',
+          {[activeContext.market, activeContext.symbol, activeContext.report_period, activeContext.currency,
+            activeContext.start_date && activeContext.end_date ? activeContext.start_date + ' 至 ' + activeContext.end_date : '',
+            activeContext.symbols?.filter(symbol => symbol !== activeContext.symbol).join('、'),
+            activeContext.engine_research?.snapshot_id ? '快照 ' + activeContext.engine_research.snapshot_id.slice(0, 12) : '',
           ].filter(Boolean).join(' · ')}
         </div>
       </div>}
@@ -579,9 +583,9 @@ const SUGGEST_GROUP_ICONS: Record<string, typeof TrendingUp> = {
 
 function EmptyState({ status, suggests }: { status: AssistantStatus | null; suggests: QuickSuggest[] }) {
   const navigate = useNavigate()
-
+  let configurationNotice: React.ReactNode = null
   if (status && !status.configured) {
-    return (
+    configurationNotice = (
       <div className="rounded-card border border-warning/30 bg-warning/5 p-4 text-sm">
         <div className="flex items-center gap-1.5 font-medium text-warning">
           <Settings2 className="h-4 w-4" />
@@ -597,10 +601,8 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
         </button>
       </div>
     )
-  }
-
-  if (status && !status.supports_tools) {
-    return (
+  } else if (status && !status.supports_tools) {
+    configurationNotice = (
       <div className="rounded-card border border-warning/30 bg-warning/5 p-4 text-sm">
         <div className="flex items-center gap-1.5 font-medium text-warning">
           <Settings2 className="h-4 w-4" />
@@ -620,14 +622,6 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
     )
   }
 
-  if (!suggests.length) {
-    return (
-      <p className="pt-8 text-center text-xs text-muted">
-        问我任何关于行情、个股、策略、扩展数据或数据能力的问题。
-      </p>
-    )
-  }
-
   // 按后端 group 字段分区, 保持原始顺序; 未分组的建议归入「更多」。
   const groups = new Map<string, QuickSuggest[]>()
   for (const suggest of suggests) {
@@ -637,6 +631,13 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
 
   return (
     <div className="space-y-4 pb-2 pt-2">
+      {configurationNotice}
+      {!suggests.length && (
+        <p className="pt-8 text-center text-xs text-muted">
+          问我任何关于行情、个股、策略、扩展数据或数据能力的问题。
+        </p>
+      )}
+      {suggests.length > 0 && (
       <div className="rounded-card border border-border bg-gradient-to-b from-accent/10 to-transparent px-4 py-4 text-center">
         <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-accent/15 text-accent">
           <Bot className="h-4.5 w-4.5" />
@@ -644,6 +645,7 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
         <p className="mt-2 text-sm font-medium text-foreground">有什么可以帮你？</p>
         <p className="mt-1 text-xs text-muted">基于本地真实数据回答 · 每次取数都可展开核对</p>
       </div>
+      )}
 
       {[...groups.entries()].map(([group, items]) => {
         const GroupIcon = SUGGEST_GROUP_ICONS[group] ?? Sparkles
@@ -669,7 +671,7 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
         )
       })}
 
-      <div className="rounded-card border border-dashed border-border bg-base/40 px-3.5 py-3 text-xs">
+      {suggests.length > 0 && <div className="rounded-card border border-dashed border-border bg-base/40 px-3.5 py-3 text-xs">
         <div className="flex items-center gap-1.5 font-medium text-foreground">
           <Puzzle className="h-3.5 w-3.5 text-accent" />
           扩展内容同样可以问
@@ -678,7 +680,7 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
           扩展数据表、自定义策略与信号等扩展内容都能问答互动, 比如「我的扩展数据表里有什么」「看看最新一张的数据」。
           AI 助手本身也是一个 custom 扩展模块。
         </p>
-      </div>
+      </div>}
     </div>
   )
 }

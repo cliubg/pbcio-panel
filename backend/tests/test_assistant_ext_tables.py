@@ -188,10 +188,20 @@ def test_contextual_suggestions_follow_page_asset_and_object() -> None:
         "end_date": "2026-12-08",
         "dataset": "financials",
     })
-    assert stock[0]["id"] == "page-guide"
-    assert {"stock-current", "stock-evidence", "available-actions"} <= {item["id"] for item in stock}
+    stock_ids = {item["id"] for item in stock}
+    assert stock[0]["id"] == "stock-current"
+    assert {"page-guide", "stock-current", "stock-evidence", "available-actions"} <= stock_ids
     assert any("AAPL.US" in item["prompt"] for item in stock)
     assert len(stock) <= 6
+
+    future = assistant_tools.suggestions_for_context({
+        "page": "资产研究 / 股票 / 指数 / 股指期货基差",
+        "domain": "资产研究",
+        "asset_type": "future",
+        "symbol": "IM2612.CFX",
+    })
+    assert future[0]["id"] == "future-current"
+    assert any("IM2612.CFX" in item["prompt"] for item in future)
 
     data = assistant_tools.suggestions_for_context({
         "page": "数据管理 / 更新任务",
@@ -201,4 +211,6 @@ def test_contextual_suggestions_follow_page_asset_and_object() -> None:
     assert {"data-health", "data-fix", "available-actions"} <= {item["id"] for item in data}
 
     legacy = assistant_tools.suggestions_for_context({"page": "回测"})
-    assert "strategy-current" in {item["id"] for item in legacy}
+    legacy_ids = {item["id"] for item in legacy}
+    assert legacy[0]["id"] == "strategy-current"
+    assert "page-guide" in legacy_ids
