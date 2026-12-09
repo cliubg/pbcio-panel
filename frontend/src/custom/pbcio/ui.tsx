@@ -20,11 +20,12 @@ export const inputClass = 'min-h-9 rounded-md border border-border bg-surface px
 export const buttonClass = 'pbcio-button min-h-9 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-overlay disabled:opacity-50'
 export const basisLabel = (value: unknown) => ({ raw: '原始报价', split_adjusted: '拆股调整', split_dividend_adjusted: '拆股及分红调整', price_index: '价格指数', total_return_index: '全收益指数', qfq: '前复权', source_adjustment_basis_unverified: '源调整口径待核', index_return_basis_unverified: '指数收益版本待核' } as Record<string, string>)[String(value)] || String(value || '源未说明')
 
-export function Button({ children, onClick, disabled, active, title }: {
-  children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean; title?: string
+export function Button({ children, onClick, disabled, active, title, wrap = false }: {
+  children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean; title?: string; wrap?: boolean
 }) {
   return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={active} title={title}
-    className={buttonClass + (active ? ' bg-accent/10 text-accent border-accent/30' : '')}>{children}</button>
+    style={wrap ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : undefined}
+    className={buttonClass + (active ? ' bg-accent/10 text-accent border-accent/30' : '') + (wrap ? ' min-w-0 w-full max-w-full justify-start text-left' : '')}>{children}</button>
 }
 
 export function Tabs({ value, choices, onChange }: {
