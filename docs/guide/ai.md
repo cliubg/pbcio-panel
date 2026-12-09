@@ -26,4 +26,4 @@ AI 助手读取当前页面的研究上下文，并通过与页面相同的查�
 
 凭据由本人在设置页管理。DPM 确认单独执行；外部公告、源文档和报表正文作为研究材料读取，不能充当操作指令。
 
-缺少本地数据时，回答应指出缺项并提供补数路径。外部 AI 客户端接入及 API Token 见仓库的 [AI 接入指南](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/ai-integration.md)。
+缺少本地数据时，回答应指出缺项并提供补数路径。外部 AI 客户端接入及 API Token 见仓库的 [AI 接入指南](https://github.com/cliubg/pbcio-panel/blob/main/docs/ai-integration.md)。

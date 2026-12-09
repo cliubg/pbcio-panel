@@ -1,6 +1,6 @@
-# 架构与开发
+# 架构与开发（macOS Apple Silicon）
 
-PBCIO 沿用 TSP 的前后端架构与扩展机制。改动从数据提供者、已有服务和页面入口开始，使用现有登记、路由和任务契约。
+PBCIO 当前产品范围是 macOS Apple Silicon 本地单机版。Windows、Linux 和服务器多用户版不作为产品发布或适配目标。PBCIO 沿用 TSP 的前后端架构与扩展机制。改动从数据提供者、已有服务和页面入口开始，使用现有登记、路由和任务契约。
 
 ## 数据如何到达研究页面
 
@@ -13,12 +13,12 @@ PBCIO 沿用 TSP 的前后端架构与扩展机制。改动从数据提供者、
 
 | 要改什么 | 从哪里读 |
 | :--- | :--- |
-| 上游分层、缓存、数据和任务规范 | [TSP 官方架构](https://tsp.shy313.com/architecture) · [仓库贡献指南](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/CONTRIBUTING.md) |
-| 前端插槽与后端登记 | [二次开发指南](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/secondary-development.md) |
-| 来源卡片和详情 | [数据源设置扩展契约](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/data-source-settings-contributions.md) |
-| 来源适配与数据口径 | [数据源插件](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/plugin-development.md) · [研究适配器](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/backend/app/data_providers/pbcio/README.md) |
-| 标准数据与兼容迁移 | [PBCIO 数据架构](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/pbcio-data-architecture.md) |
-| 本机策略和模型接口 | [本机策略契约](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/backend/app/custom/pbcio_quant/README.md) |
+| 上游分层、缓存、数据和任务规范 | [TSP 官方架构](https://tsp.shy313.com/architecture) · [仓库贡献指南](https://github.com/cliubg/pbcio-panel/blob/main/CONTRIBUTING.md) |
+| 前端插槽与后端登记 | [二次开发指南](https://github.com/cliubg/pbcio-panel/blob/main/docs/secondary-development.md) |
+| 来源卡片和详情 | [数据源设置扩展契约](https://github.com/cliubg/pbcio-panel/blob/main/docs/data-source-settings-contributions.md) |
+| 来源适配与数据口径 | [数据源插件](https://github.com/cliubg/pbcio-panel/blob/main/docs/plugin-development.md) · [研究适配器](https://github.com/cliubg/pbcio-panel/blob/main/backend/app/data_providers/pbcio/README.md) |
+| 标准数据与兼容迁移 | [PBCIO 数据架构](https://github.com/cliubg/pbcio-panel/blob/main/docs/pbcio-data-architecture.md) |
+| 本机策略和模型接口 | [本机策略契约](https://github.com/cliubg/pbcio-panel/blob/main/backend/app/custom/pbcio_quant/README.md) |
 
 新增数据集需要明确主键、日期角色、单位、币种、口径及修订。基金经理任期、收益率期限和基金持仓属于多维关系。迁移应先写兼容副本，逐值核对后再切读。技术文档会分别记录已有契约、待实现项和回读方式。
 
@@ -50,9 +50,7 @@ Mac 工作台随附通达信的 macOS 原生库与配置模板。构建记录包
 
 独立数据引擎可使用基础安装处理已有归档。取数时选择相应来源选项，例如 `tivelo-data[cn-http]`。工作台已声明自己的 HTTP 和 YAML 依赖。直接调用共享库的 HTTP 或 YAML 模块时，可按需安装 `pbcio-host-core[http]` 或 `pbcio-host-core[yaml]`。
 
-GitHub 桌面构建使用同一脚本生成 macOS 镜像和验收记录。开发分支的打包脚本更新触发候选构建。Windows 与 Linux 沿用含独立引擎的兼容验证，随附组件的银行用途仍须核验。正式发布待[许可与数据权益](./licenses.md)及完整功能验收通过后从 `main` 手动执行，由发布流程逐项复核镜像、运行记录及提交身份。
-
-PBCIO 容器从同一锁文件安装工作台依赖，支持以 Compose 在隔离目录本地构建。GitHub 在两种 Linux 架构运行空卷启动、前端资源加载、原数据源设置以及容器重建后的偏好读回测试。具体步骤见 [Docker 部署说明](https://github.com/cliubg/pbcio-panel/blob/custom/quant-workbench/docs/deployment.md)。
+GitHub 桌面构建使用同一脚本生成 macOS 镜像和验收记录。打包脚本更新可触发候选构建。正式发布待[许可与数据权益](./licenses.md)及完整功能验收通过后从 `main` 手动执行，由发布流程逐项复核镜像、运行记录及提交身份。
 
 ## 维护说明网站
 
