@@ -80,6 +80,23 @@ def test_extension_registers_routes_via_loader() -> None:
     items = suggests.json()["suggests"]
     assert items and {"id", "label", "prompt"} <= set(items[0])
 
+    contextual = client.post("/api/custom/assistant/suggests", json={
+        "context": {
+            "page": "资产研究 / 股票 / AAPL.US",
+            "domain": "资产研究",
+            "asset_type": "stock",
+            "symbol": "AAPL.US",
+            "start_date": "2026-01-01",
+            "end_date": "2026-12-08",
+            "dataset": "daily",
+        },
+    })
+    assert contextual.status_code == 200
+    contextual_items = contextual.json()["suggests"]
+    assert contextual_items[0]["id"] == "page-guide"
+    assert any("AAPL.US" in item["prompt"] for item in contextual_items)
+    assert any(item["id"] == "source-check" for item in contextual_items)
+
 
 async def test_chat_stream_fails_closed_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(chat_service, "ai_configured", lambda: False)

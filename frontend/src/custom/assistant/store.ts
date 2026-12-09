@@ -61,6 +61,7 @@ interface AssistantState {
   activeId: string
   open: boolean
   sending: boolean
+  pageContext: AssistantContext
   /** 悬浮球是否显示 (纯 UI 偏好, 经 uiPrefs 双写持久化, 不随聊天会话同步) */
   fabVisible: boolean
 }
@@ -83,6 +84,7 @@ let state: AssistantState = {
   activeId: '',
   open: false,
   sending: false,
+  pageContext: {},
   fabVisible: loadFabVisible(),
 }
 
@@ -539,6 +541,7 @@ function patchConfirmStatus(callId: string, status: ToolCallStatus) {
 /** 页面上下文由插槽组件上报(仅影响后续轮次), 用户可见于足迹中由后端回显。 */
 export function setPageContext(context: AssistantContext) {
   pageContext = context
+  setState({ pageContext: context }, false)
 }
 
 function findLastIndex<T>(items: T[], predicate: (item: T) => boolean): number {

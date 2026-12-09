@@ -176,3 +176,29 @@ def test_quick_suggests_grouped() -> None:
     groups = {item["group"] for item in assistant_tools.QUICK_SUGGESTS}
     assert len(groups) >= 4  # 行情与大盘 / 我的与个股 / 策略与信号 / 数据与扩展
     assert len(ids) == len(assistant_tools.QUICK_SUGGESTS)  # id 无重复
+
+
+def test_contextual_suggestions_follow_page_asset_and_object() -> None:
+    stock = assistant_tools.suggestions_for_context({
+        "page": "资产研究 / 股票 / AAPL.US",
+        "domain": "资产研究",
+        "asset_type": "stock",
+        "symbol": "AAPL.US",
+        "start_date": "2026-01-01",
+        "end_date": "2026-12-08",
+        "dataset": "financials",
+    })
+    assert stock[0]["id"] == "page-guide"
+    assert {"stock-current", "stock-evidence", "available-actions"} <= {item["id"] for item in stock}
+    assert any("AAPL.US" in item["prompt"] for item in stock)
+    assert len(stock) <= 6
+
+    data = assistant_tools.suggestions_for_context({
+        "page": "数据管理 / 更新任务",
+        "domain": "数据管理",
+        "dataset": "jobs",
+    })
+    assert {"data-health", "data-fix", "available-actions"} <= {item["id"] for item in data}
+
+    legacy = assistant_tools.suggestions_for_context({"page": "回测"})
+    assert "strategy-current" in {item["id"] for item in legacy}

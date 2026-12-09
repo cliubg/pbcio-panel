@@ -94,8 +94,8 @@ export interface AssistantContext {
   engine_research?: EngineResearchSelection
 }
 
-async function requestJson<T>(path: string): Promise<T> {
-  const res = await fetch(path)
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init)
   if (!res.ok) throw new Error(`AI 助手接口请求失败: ${res.status}`)
   return res.json() as Promise<T>
 }
@@ -104,8 +104,12 @@ export function fetchAssistantStatus(): Promise<AssistantStatus> {
   return requestJson<AssistantStatus>('/api/custom/assistant/status')
 }
 
-export function fetchAssistantSuggests(): Promise<QuickSuggest[]> {
-  return requestJson<{ suggests: QuickSuggest[] }>('/api/custom/assistant/suggests')
+export function fetchAssistantSuggests(context?: AssistantContext): Promise<QuickSuggest[]> {
+  return requestJson<{ suggests: QuickSuggest[] }>('/api/custom/assistant/suggests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ context: context ?? null }),
+  })
     .then(body => body.suggests)
 }
 
