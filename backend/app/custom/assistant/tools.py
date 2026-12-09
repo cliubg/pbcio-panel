@@ -1850,11 +1850,7 @@ async def execute_assistant_tool(
     if name in assistant_actions.ACTION_TOOLS:
         resolution = assistant_actions.resolve_action_context(ctx.assistant_context)
         if not resolution.allows(name):
-            return {
-                "ok": False,
-                "error": "当前页面不允许执行该动作，已拒绝。",
-                "action_id": name,
-            }
+            return action_failure_result(name, dict(args or {}), ctx, "当前页面不允许执行该动作，已拒绝。")
 
     handler = get_engine_research if name == GET_ENGINE_RESEARCH else _LOCAL_TOOLS.get(name) or HANDLERS.get(name)
     if handler is not None:
@@ -1868,9 +1864,11 @@ async def execute_assistant_tool(
         except OSError as exc:
             if name == GET_ENGINE_RESEARCH:
                 return {"ok": False, "error": "研究任务的归档文件暂不可读，请在工作台检查。"}
-            return {"ok": False, "error": str(exc) or exc.__class__.__name__}
+            error = str(exc) or exc.__class__.__name__
+            return action_failure_result(name, dict(args or {}), ctx, error) if name in assistant_actions.ACTION_TOOLS else {"ok": False, "error": error}
         except Exception as exc:  # noqa: BLE001 — 工具失败按契约回填给模型, 不打断对话流
-            return {"ok": False, "error": str(exc) or exc.__class__.__name__}
+            error = str(exc) or exc.__class__.__name__
+            return action_failure_result(name, dict(args or {}), ctx, error) if name in assistant_actions.ACTION_TOOLS else {"ok": False, "error": error}
     if name == tool_catalog.RUN_BACKTEST and (ctx.engine_research or {}).get("view") == "snapshot" and pinned is None:
         try:
             pinned = await asyncio.to_thread(prepare_snapshot_backtest, args, ctx)
@@ -1890,6 +1888,12 @@ async def execute_assistant_tool(
         result = {
             **result,
             "result": _mark_action_result(name, args, result["result"], ctx),
+        }
+    elif name in assistant_actions.ACTION_TOOLS:
+        result = {
+            **result,
+            **_action_receipt_fields(name, args or {}, ctx),
+            "action_status": "failed",
         }
     return result
 
@@ -1914,23 +1918,51 @@ def _mark_action_result(
     marked = dict(result)
     marked.setdefault("action", name)
     marked.setdefault("action_ok", True)
+    for key, value in _action_receipt_fields(name, args or {}, ctx, marked).items():
+        marked.setdefault(key, value)
+    marked.setdefault("action_status", "completed")
+    return marked
+
+
+def action_failure_result(
+    name: str,
+    args: dict[str, Any],
+    ctx: ToolContext,
+    error: str,
+) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "error": error,
+        **_action_receipt_fields(name, args, ctx),
+        "action_status": "failed",
+    }
+
+
+def _action_receipt_fields(
+    name: str,
+    args: dict[str, Any],
+    ctx: ToolContext,
+    result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from app.custom.assistant import actions as assistant_actions
+
     spec = assistant_actions.ACTION_SPECS[name]
-    resource_id = _action_resource_id(name, args or {}, marked)
-    context = ctx.assistant_context or {} if ctx is not None else {}
+    resource_id = _action_resource_id(name, args, result or {})
+    context = (ctx.assistant_context or {}) if ctx is not None else {}
     readback_args = {
-        key: _resolve_readback_value(value, args or {}, marked, context, resource_id)
+        key: _resolve_readback_value(value, args, result or {}, context, resource_id)
         for key, value in spec.readback_args.items()
     }
-    marked.setdefault("action_id", spec.action_id)
-    marked.setdefault("resource_id", resource_id)
-    marked.setdefault("readback_tool", spec.readback_tool)
-    marked.setdefault("readback_args", readback_args)
-    marked.setdefault(
-        "receipt_target",
-        assistant_actions.resolve_receipt_target(name, context, args or {}),
-    )
-    marked.setdefault("idempotency", spec.idempotency)
-    return marked
+    return {
+        "action_id": spec.action_id,
+        "action_label": spec.label,
+        "resource_id": resource_id,
+        "preview_required": spec.preview_required,
+        "idempotency": spec.idempotency,
+        "readback_tool": spec.readback_tool,
+        "readback_args": readback_args,
+        "receipt_target": assistant_actions.resolve_receipt_target(name, context, args),
+    }
 
 
 def _action_resource_id(name: str, args: dict[str, Any], result: dict[str, Any]) -> str:

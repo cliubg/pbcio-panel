@@ -251,13 +251,12 @@ function ActionReceiptPanel({
   return (
     <section className="border-t border-border bg-base/50 px-5 py-3" aria-label="最近动作回执">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs font-medium text-foreground">{receipt.label}</div>
+        <div className="text-xs font-medium text-foreground">{receipt.actionLabel || receipt.label}</div>
         <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] text-secondary">
           {receiptStatusLabel(receipt)}
         </span>
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] leading-4">
-        <div><dt className="inline text-muted">动作 ID: </dt><dd className="inline font-mono text-secondary">{receipt.actionId || receipt.name}</dd></div>
         <div><dt className="inline text-muted">资源 ID: </dt><dd className="inline break-all font-mono text-secondary">{receipt.resourceId || '—'}</dd></div>
         <div><dt className="inline text-muted">幂等: </dt><dd className="inline text-secondary">{receipt.idempotency || '—'}</dd></div>
         <div><dt className="inline text-muted">预览: </dt><dd className="inline text-secondary">{receipt.previewRequired ? '需要' : '不需要'}</dd></div>

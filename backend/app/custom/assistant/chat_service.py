@@ -259,7 +259,11 @@ async def chat_stream(
             "args": _compact_args(display_args),
         })
         if preflight_error:
-            result = {"ok": False, "error": preflight_error}
+            result = (
+                assistant_tools.action_failure_result(name, args, tool_ctx, preflight_error)
+                if name in assistant_actions.ACTION_TOOLS
+                else {"ok": False, "error": preflight_error}
+            )
             await queue.put({
                 "type": "tool_result", "call_id": call_id, "name": name, "ok": False,
                 "summary": assistant_tools.summarize_tool_result(name, result),
@@ -288,6 +292,7 @@ async def chat_stream(
                 "call_id": call_id,
                 "name": name,
                 "action_id": name,
+                "action_label": spec.label,
                 "label": spec.label,
                 "risk": spec.risk,
                 "confirmation": spec.confirmation,
@@ -330,10 +335,14 @@ async def chat_stream(
         }
         # 可绘图数据(分时/日K)随事件透传, 前端自动附图
         inner = result.get("result")
-        if isinstance(inner, dict) and name in assistant_actions.ACTION_TOOLS:
-            for key in ("action_id", "resource_id", "readback_tool", "readback_args", "receipt_target", "idempotency"):
-                if key in inner:
-                    event[key] = inner[key]
+        if name in assistant_actions.ACTION_TOOLS:
+            action_result = inner if isinstance(inner, dict) else result
+            for key in (
+                "action_id", "action_label", "action_status", "resource_id",
+                "preview_required", "readback_tool", "readback_args", "receipt_target", "idempotency",
+            ):
+                if key in action_result:
+                    event[key] = action_result[key]
         charts = inner.get("charts") if isinstance(inner, dict) else None
         if charts:
             event["charts"] = charts
