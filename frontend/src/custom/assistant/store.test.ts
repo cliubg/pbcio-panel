@@ -37,6 +37,50 @@ it('retains the question selection and actual data generation after a page switc
   expect(requests[1].context).toMatchObject({ symbol: 'AAPL.US', currency: 'USD', generation: 7 })
 })
 
+it('serializes page_id and action_ids into the frozen question context', async () => {
+  replies.push([{ type: 'done' }])
+  const store = await import('./store')
+  store.setPageContext({
+    page: '资产研究 / 股票 / AAPL.US',
+    symbol: 'AAPL.US',
+    page_id: 'asset.stock.detail',
+    action_ids: ['research_favorite', 'research_reminder'],
+  })
+  store.sendMessage('分析当前对象')
+  await vi.waitFor(() => expect(requests).toHaveLength(1))
+  expect(requests[0].context).toMatchObject({
+    page_id: 'asset.stock.detail',
+    action_ids: ['research_favorite', 'research_reminder'],
+  })
+})
+
+it('uses GET without context and falls back to GET when POST is unavailable', async () => {
+  const calls: Array<{ url: string; method: string }> = []
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    const method = String(init?.method || 'GET')
+    calls.push({ url: String(url), method })
+    if (url === '/api/custom/assistant/suggests' && method === 'POST') {
+      return new Response('{}', { status: 405 })
+    }
+    return new Response(JSON.stringify({ suggests: [{ id: 'legacy', label: '旧版', prompt: '旧版问题' }] }))
+  }))
+  const client = await import('./client')
+  const direct = await client.fetchAssistantSuggests()
+  const fallback = await client.fetchAssistantSuggests({
+    page: '回测',
+    page_id: 'strategy.library',
+    action_ids: ['research_quant_run'],
+  })
+
+  expect(direct[0].id).toBe('legacy')
+  expect(fallback[0].id).toBe('legacy')
+  expect(calls).toEqual([
+    { url: '/api/custom/assistant/suggests', method: 'GET' },
+    { url: '/api/custom/assistant/suggests', method: 'POST' },
+    { url: '/api/custom/assistant/suggests', method: 'GET' },
+  ])
+})
+
 it.each(['模型推理', ''])('preserves reasoning across tools, reload, and the next question (%s)', async reasoning => {
   replies.push([
     { type: 'delta', content: '查询中' },

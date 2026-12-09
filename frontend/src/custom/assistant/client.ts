@@ -22,6 +22,10 @@ export interface QuickSuggest {
   prompt: string
   /** 分组标题 — 空会话页按组分区展示 */
   group?: string
+  action_id?: string
+  intent_kind?: 'guide' | 'analysis' | 'compare' | 'data_health' | 'action'
+  analysis_level?: 'L1' | 'L2' | 'L3' | 'L4' | 'n/a'
+  available?: boolean
 }
 
 /** 工具附带的可绘图数据 — 来自工具真实返回, 非模型生成(结果可核对)。 */
@@ -61,8 +65,8 @@ export type AssistantEvent =
   | { type: 'research_snapshot'; generation: number }
   | { type: 'notice'; message: string }
   | { type: 'tool_call'; call_id: string; name: string; args: Record<string, unknown> }
-  | { type: 'tool_result'; call_id: string; name: string; ok: boolean; summary: string; elapsed_ms: number; charts?: AssistantChart[]; reference?: AssistantReference }
-  | { type: 'action_confirm'; call_id: string; name: string; label: string; risk: string; expires_in: number }
+  | { type: 'tool_result'; call_id: string; name: string; ok: boolean; summary: string; elapsed_ms: number; charts?: AssistantChart[]; reference?: AssistantReference; action_id?: string; resource_id?: string; readback_tool?: string; readback_args?: Record<string, unknown>; receipt_target?: string; idempotency?: string }
+  | { type: 'action_confirm'; call_id: string; name: string; label: string; risk: string; expires_in: number; action_id?: string; confirmation?: 'user_preference' | 'always'; idempotency?: string; preview_required?: boolean; readback_tool?: string; readback_args?: Record<string, unknown>; receipt_target?: string; intent_id?: string }
   | { type: 'rounds_confirm'; call_id: string; reached: number; expires_in: number }
   | { type: 'delta'; content: string }
   | { type: 'assistant_context'; reasoning_content: string; reasoning_context: string }
@@ -92,6 +96,8 @@ export interface AssistantContext {
   filters?: Record<string, string | number | boolean>
   generation?: number
   engine_research?: EngineResearchSelection
+  page_id?: string | null
+  action_ids?: string[] | null
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -104,13 +110,22 @@ export function fetchAssistantStatus(): Promise<AssistantStatus> {
   return requestJson<AssistantStatus>('/api/custom/assistant/status')
 }
 
-export function fetchAssistantSuggests(context?: AssistantContext): Promise<QuickSuggest[]> {
-  return requestJson<{ suggests: QuickSuggest[] }>('/api/custom/assistant/suggests', {
+function legacySuggests(): Promise<QuickSuggest[]> {
+  return requestJson<{ suggests: QuickSuggest[] }>('/api/custom/assistant/suggests')
+    .then(body => body.suggests)
+}
+
+export async function fetchAssistantSuggests(context?: AssistantContext): Promise<QuickSuggest[]> {
+  if (!context) return legacySuggests()
+  const res = await fetch('/api/custom/assistant/suggests', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ context: context ?? null }),
   })
-    .then(body => body.suggests)
+  if (res.status === 404 || res.status === 405) return legacySuggests()
+  if (!res.ok) throw new Error(`AI 助手接口请求失败: ${res.status}`)
+  const body = await res.json() as { suggests: QuickSuggest[] }
+  return body.suggests
 }
 
 /** 动作工具确认卡回调: approve=false 拒绝执行(后端超时同样视为拒绝)。 */

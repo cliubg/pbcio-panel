@@ -61,8 +61,10 @@ def research_status(args: dict, ctx) -> dict:
 
     service = _service(ctx)
     configuration = service.sources()
+    research_config = service.config()
     return {
         "coverage": service.store.coverage(),
+        "favorites": list(research_config.get("favorites", [])),
         "price_reminders": service.reminders(),
         "jobs": service.jobs.list(max(1, min(int(args.get("limit", 10)), 30))),
         "sources": configuration["sources"], "routes": configuration["routes"],

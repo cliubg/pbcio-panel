@@ -70,11 +70,15 @@ it('requests suggestions for the current page context', async () => {
     domain: '资产研究',
     asset_type: 'stock',
     symbol: 'AAPL.US',
+    page_id: 'asset.stock.detail',
+    action_ids: ['research_favorite', 'research_reminder'],
   }
   await act(async () => root.render(<MemoryRouter><AssistantDrawer /></MemoryRouter>))
   expect(assistantState.suggests).toHaveBeenCalledWith(expect.objectContaining({
     page: '资产研究 / 股票 / AAPL.US',
     symbol: 'AAPL.US',
+    page_id: 'asset.stock.detail',
+    action_ids: ['research_favorite', 'research_reminder'],
   }))
 })
 

@@ -14,8 +14,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import re
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -78,13 +82,313 @@ ACTION_META: dict[str, dict[str, str]] = {
     },
 }
 
+ACTION_TOOL_ORDER: tuple[str, ...] = (
+    "research_source_toggle",
+    "research_schedule_update",
+    "research_retry_job",
+    "research_route_apply",
+    "research_route_rollback",
+    "research_quant_acknowledge",
+    "research_reminder",
+    "research_sync",
+    "research_favorite",
+    "research_quant_run",
+    "create_signal_strategy",
+    "create_strategy",
+    "run_backtest",
+    "add_to_watchlist",
+    "sync_data",
+)
+
+
+@dataclass(frozen=True)
+class ActionSpec:
+    action_id: str
+    tool_name: str
+    label: str
+    risk: str
+    confirmation: str
+    idempotency: str
+    preview_required: bool
+    readback_tool: str
+    readback_args: dict[str, str]
+    receipt_target: str
+
+
+def _action_spec(
+    action_id: str,
+    *,
+    confirmation: str = "user_preference",
+    idempotency: str,
+    preview_required: bool = False,
+    readback_tool: str,
+    readback_args: dict[str, str] | None = None,
+    receipt_target: str,
+) -> ActionSpec:
+    meta = ACTION_META[action_id]
+    return ActionSpec(
+        action_id=action_id,
+        tool_name=action_id,
+        label=meta["label"],
+        risk=meta["risk"],
+        confirmation=confirmation,
+        idempotency=idempotency,
+        preview_required=preview_required,
+        readback_tool=readback_tool,
+        readback_args=dict(readback_args or {}),
+        receipt_target=receipt_target,
+    )
+
+
+ACTION_SPECS: dict[str, ActionSpec] = {
+    "research_source_toggle": _action_spec(
+        "research_source_toggle",
+        idempotency="target_state_set",
+        readback_tool="research_status",
+        readback_args={"source": "<current>"},
+        receipt_target="/research/sources",
+    ),
+    "research_schedule_update": _action_spec(
+        "research_schedule_update",
+        idempotency="plan_field_set",
+        readback_tool="research_status",
+        readback_args={"plan_id": "<resource_id>"},
+        receipt_target="/research/tasks",
+    ),
+    "research_retry_job": _action_spec(
+        "research_retry_job",
+        idempotency="natural_job_dedupe",
+        readback_tool="research_status",
+        readback_args={"job_id": "<resource_id>"},
+        receipt_target="/research/tasks",
+    ),
+    "research_route_apply": _action_spec(
+        "research_route_apply",
+        idempotency="preview_token_intent",
+        preview_required=True,
+        readback_tool="research_status",
+        readback_args={"dataset": "<dataset>", "source": "<source>"},
+        receipt_target="/research/sources",
+    ),
+    "research_route_rollback": _action_spec(
+        "research_route_rollback",
+        idempotency="event_id_intent",
+        readback_tool="research_status",
+        readback_args={"event_id": "<resource_id>"},
+        receipt_target="/research/sources",
+    ),
+    "research_quant_acknowledge": _action_spec(
+        "research_quant_acknowledge",
+        confirmation="always",
+        idempotency="run_decision_intent",
+        readback_tool="research_quant_status",
+        readback_args={"run_id": "<resource_id>"},
+        receipt_target="/research/tracking",
+    ),
+    "research_reminder": _action_spec(
+        "research_reminder",
+        idempotency="reminder_resource_set",
+        readback_tool="research_status",
+        readback_args={"symbol": "<symbol>"},
+        receipt_target="/research/stocks",
+    ),
+    "research_sync": _action_spec(
+        "research_sync",
+        idempotency="parameter_fingerprint_singleflight",
+        readback_tool="research_status",
+        readback_args={"job_id": "<resource_id>"},
+        receipt_target="/research/tasks",
+    ),
+    "research_favorite": _action_spec(
+        "research_favorite",
+        idempotency="resource_set",
+        readback_tool="research_status",
+        readback_args={"symbol": "<symbol>"},
+        receipt_target="/research/stocks",
+    ),
+    "research_quant_run": _action_spec(
+        "research_quant_run",
+        idempotency="strategy_mode_date_intent",
+        readback_tool="research_quant_status",
+        readback_args={"strategy_id": "<strategy_id>"},
+        receipt_target="/research/tracking",
+    ),
+    "create_signal_strategy": _action_spec(
+        "create_signal_strategy",
+        idempotency="intent",
+        readback_tool="list_signals",
+        readback_args={"signal_id": "<resource_id>"},
+        receipt_target="/signals",
+    ),
+    "create_strategy": _action_spec(
+        "create_strategy",
+        idempotency="intent_code_hash",
+        readback_tool="list_strategies",
+        readback_args={"strategy_id": "<resource_id>"},
+        receipt_target="/strategies",
+    ),
+    "run_backtest": _action_spec(
+        "run_backtest",
+        idempotency="parameter_fingerprint_intent",
+        readback_tool="run_backtest",
+        readback_args={"run_id": "<resource_id>"},
+        receipt_target="/backtest",
+    ),
+    "add_to_watchlist": _action_spec(
+        "add_to_watchlist",
+        idempotency="membership_set",
+        readback_tool="get_watchlist",
+        readback_args={"symbol": "<symbol>"},
+        receipt_target="/watchlist",
+    ),
+    "sync_data": _action_spec(
+        "sync_data",
+        idempotency="kind_scope_table_singleflight",
+        readback_tool="get_sync_status",
+        readback_args={"kind": "<kind>"},
+        receipt_target="/data",
+    ),
+}
+
+# The registry above is the runtime authority. Keep ACTION_TOOLS as the
+# compatibility export consumed by the existing execution and UI paths.
+ACTION_TOOLS = frozenset(ACTION_SPECS)
+
+PAGE_ACTION_ALLOWLIST: dict[str, frozenset[str]] = {
+    "asset.stock.detail": frozenset({
+        "research_favorite",
+        "research_reminder",
+        "research_sync",
+    }),
+    "asset.index.detail": frozenset({
+        "research_favorite",
+        "research_reminder",
+        "research_sync",
+    }),
+    "data.sources": frozenset({
+        "research_source_toggle",
+        "research_schedule_update",
+        "research_route_apply",
+        "research_route_rollback",
+        "research_sync",
+    }),
+    "data.tasks": frozenset({
+        "research_retry_job",
+        "research_schedule_update",
+    }),
+    "strategy.library": frozenset({
+        "research_quant_run",
+    }),
+    "strategy.tracking": frozenset({
+        "research_quant_run",
+        "research_quant_acknowledge",
+    }),
+}
+
+_PAGE_ID_RE = re.compile(r"^[a-z0-9]+(?:\.[a-z0-9_]+)+$")
+
+
+@dataclass(frozen=True)
+class ActionResolution:
+    effective_action_ids: tuple[str, ...]
+    rejected_action_ids: tuple[dict[str, str], ...]
+    mode: str
+    page_id: str | None = None
+    error: str | None = None
+
+    def allows(self, action_id: str) -> bool:
+        return self.mode == "legacy" or action_id in self.effective_action_ids
+
+
+def resolve_action_context(context: Mapping[str, Any] | None) -> ActionResolution:
+    """Resolve page-declared actions against the server allowlist and registry."""
+    if context is None:
+        return ActionResolution(ACTION_TOOL_ORDER, (), "legacy")
+
+    raw_page_id = context.get("page_id")
+    page_id = str(raw_page_id).strip() if raw_page_id not in (None, "") else None
+    raw_action_ids = context.get("action_ids")
+    action_ids = None if raw_action_ids is None else list(raw_action_ids)
+    if page_id is None and action_ids is None:
+        return ActionResolution(ACTION_TOOL_ORDER, (), "legacy")
+    if page_id is None:
+        rejected = tuple({
+            "action_id": str(action_id),
+            "reason": "missing_page_id",
+        } for action_id in dict.fromkeys(str(item) for item in action_ids or []))
+        return ActionResolution((), rejected, "allowlist")
+    if not _PAGE_ID_RE.fullmatch(page_id):
+        rejected = tuple({
+            "action_id": str(action_id),
+            "reason": "unknown_page",
+        } for action_id in dict.fromkeys(str(item) for item in action_ids or []))
+        return ActionResolution((), rejected, "allowlist", page_id, "unknown_page")
+
+    allowed = PAGE_ACTION_ALLOWLIST.get(page_id)
+    if allowed is None:
+        rejected = tuple({
+            "action_id": str(action_id),
+            "reason": "unknown_page",
+        } for action_id in dict.fromkeys(str(item) for item in action_ids or []))
+        return ActionResolution((), rejected, "allowlist", page_id, "unknown_page")
+    if action_ids is None:
+        return ActionResolution((), (), "allowlist", page_id)
+
+    effective: list[str] = []
+    rejected: list[dict[str, str]] = []
+    for action_id in dict.fromkeys(str(item).strip() for item in action_ids):
+        if action_id not in ACTION_SPECS:
+            rejected.append({"action_id": action_id, "reason": "unknown_action"})
+        elif action_id not in allowed:
+            rejected.append({"action_id": action_id, "reason": "page_not_allowed"})
+        elif not action_available_for_context(action_id, context):
+            rejected.append({"action_id": action_id, "reason": "action_unavailable"})
+        else:
+            effective.append(action_id)
+    return ActionResolution(tuple(effective), tuple(rejected), "allowlist", page_id)
+
+
+def action_available_for_context(action_id: str, context: Mapping[str, Any]) -> bool:
+    """Hook for current user/state availability; registered actions are currently available."""
+    return action_id in ACTION_SPECS and bool(context is not None)
+
+
+def action_metadata(action_id: str) -> dict[str, Any] | None:
+    spec = ACTION_SPECS.get(action_id)
+    if spec is None:
+        return None
+    return {
+        "action_id": spec.action_id,
+        "tool_name": spec.tool_name,
+        "label": spec.label,
+        "risk": spec.risk,
+        "confirmation": spec.confirmation,
+        "idempotency": spec.idempotency,
+        "preview_required": spec.preview_required,
+        "readback_tool": spec.readback_tool,
+        "readback_args": dict(spec.readback_args),
+        "receipt_target": spec.receipt_target,
+    }
+
+
+def context_digest(context: Mapping[str, Any] | None) -> str:
+    payload = json.dumps(context or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 _DECISION_TIMEOUT_S = 120.0
 _MAX_PENDING = 100
+_MAX_RESOLVED = 200
+
+
+class DecisionConflictError(ValueError):
+    """A confirmation request already resolved with the opposite decision."""
 
 
 @dataclass
 class PendingAction:
     call_id: str
+    intent_id: str
     name: str
     args: dict[str, Any]
     created: float = field(default_factory=time.monotonic)
@@ -98,9 +402,17 @@ class PendingRegistry:
     def __init__(self, timeout_s: float = _DECISION_TIMEOUT_S) -> None:
         self.timeout_s = timeout_s
         self._pending: dict[str, PendingAction] = {}
+        self._resolved: dict[str, PendingAction] = {}
 
-    async def register(self, call_id: str, name: str, args: dict[str, Any]) -> PendingAction:
-        action = PendingAction(call_id=call_id, name=name, args=dict(args or {}))
+    async def register(
+        self, call_id: str, name: str, args: dict[str, Any], *, intent_id: str | None = None,
+    ) -> PendingAction:
+        action = PendingAction(
+            call_id=call_id,
+            intent_id=intent_id or uuid.uuid4().hex,
+            name=name,
+            args=dict(args or {}),
+        )
         self._sweep_expired()
         self._pending[call_id] = action
         # 挂起的确认卡超过上限时按最旧丢弃(视为拒绝), 防注册表无界增长
@@ -113,12 +425,26 @@ class PendingRegistry:
 
     async def resolve(self, call_id: str, approve: bool) -> PendingAction | None:
         """决策端点调用; 条目不存在/已过期返回 None。"""
+        action, _ = await self.resolve_decision(call_id, approve)
+        return action
+
+    async def resolve_decision(self, call_id: str, approve: bool) -> tuple[PendingAction | None, str]:
+        resolved = self._resolved.get(call_id)
+        if resolved is not None:
+            expected = "approved" if approve else "denied"
+            if resolved.decision != expected:
+                raise DecisionConflictError("该确认请求已作出相反决定")
+            return resolved, "duplicate"
         action = self._pending.pop(call_id, None)
         if action is None:
-            return None
+            return None, "not_found"
         action.decision = "approved" if approve else "denied"
         action.event.set()
-        return action
+        self._resolved[call_id] = action
+        overflow = len(self._resolved) - _MAX_RESOLVED
+        for stale_id in list(self._resolved)[:max(overflow, 0)]:
+            del self._resolved[stale_id]
+        return action, "resolved"
 
     async def await_decision(self, action: PendingAction) -> str:
         """返回 'approved' | 'denied'(用户拒绝) | 'expired'(超时未作答); 后两者均不执行。

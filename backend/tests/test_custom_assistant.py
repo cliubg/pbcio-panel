@@ -89,14 +89,24 @@ def test_extension_registers_routes_via_loader() -> None:
             "start_date": "2026-01-01",
             "end_date": "2026-12-08",
             "dataset": "daily",
+            "page_id": "asset.stock.detail",
+            "action_ids": ["research_favorite", "research_reminder", "research_route_apply"],
         },
     })
     assert contextual.status_code == 200
-    contextual_items = contextual.json()["suggests"]
+    contextual_body = contextual.json()
+    contextual_items = contextual_body["suggests"]
     assert contextual_items[0]["id"] == "stock-current"
     assert any(item["id"] == "page-guide" for item in contextual_items)
     assert any("AAPL.US" in item["prompt"] for item in contextual_items)
     assert any(item["id"] == "source-check" for item in contextual_items)
+    assert contextual_body["effective_action_ids"] == ["research_favorite", "research_reminder"]
+    assert contextual_body["rejected_action_ids"] == [
+        {"action_id": "research_route_apply", "reason": "page_not_allowed"},
+    ]
+    action_suggest = next(item for item in contextual_items if item.get("intent_kind") == "action")
+    assert action_suggest["action_id"] == "research_favorite"
+    assert action_suggest["group"] == "下一步"
 
 
 async def test_chat_stream_fails_closed_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -241,6 +251,35 @@ async def test_chat_stream_emits_tool_events_in_order(monkeypatch: pytest.Monkey
     assert second_round[-2]["tool_calls"][0]["function"]["name"] == "list_strategies"
     assert second_round[-1]["role"] == "tool"
     assert json.loads(second_round[-1]["content"])["ok"] is True
+
+
+async def test_chat_stream_filters_action_schemas_from_page_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+    script = [{"text_pieces": ["完成"]}]
+    monkeypatch.setattr(chat_service, "ai_configured", lambda: True)
+    monkeypatch.setattr(chat_service, "is_codex_cli_provider", lambda provider=None: False)
+    monkeypatch.setattr(chat_service, "stream_openai_round", _stream_script(script, captured))
+
+    await _collect(await _drain(chat_service.chat_stream(
+        history=[{"role": "user", "content": "运行当前策略"}],
+        context={
+            "page": "策略研究 / 策略库",
+            "page_id": "strategy.library",
+            "action_ids": ["research_quant_run", "research_favorite"],
+        },
+    )))
+
+    schema_batches = captured["schemas"]
+    names = {
+        schema["function"]["name"]
+        for batch in schema_batches
+        for schema in (batch if isinstance(batch, list) else [batch])
+        if isinstance(schema, dict)
+    }
+    assert "research_quant_run" in names
+    assert "research_favorite" not in names
+    assert "research_status" in names
+    assert "当前页面有效写动作仅限：research_quant_run" in captured["messages"][0][0]["content"]
 
 
 async def test_chat_stream_rounds_checkpoint_prompts_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
