@@ -9,6 +9,7 @@ from typing import Any
 from .index_analysis import (
     BOND_10Y,
     BROAD_BENCHMARKS,
+    _bond_series,
     equity_risk_premium,
     fear_greed,
     observation_input_status,
@@ -131,7 +132,13 @@ def _erp_payload(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     valuation_rows = _rows(valuations)
     bond_rows = _rows(bonds)
-    result = equity_risk_premium(valuation_rows, bond_rows)
+    if _bond_series(bond_rows):
+        result = equity_risk_premium(valuation_rows, bond_rows)
+    else:
+        result = {
+            "available": False,
+            "reason": "缺少 10 年期国债收益率；请先同步中债或美国财政部曲线",
+        }
     available = bool(result.get("available"))
     percentile = result.get("percentile")
     if not available:

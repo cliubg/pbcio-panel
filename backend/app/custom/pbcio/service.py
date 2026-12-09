@@ -1199,11 +1199,10 @@ class ResearchService:
             symbol: market
             for symbol, _, market in BROAD_BENCHMARKS
         }
-        requested_benchmarks = list(dict.fromkeys(
-            value
-            for value in (benchmarks or [symbol for symbol, _, _ in BROAD_BENCHMARKS])
-            if value
-        ))
+        raw_benchmarks = benchmarks if benchmarks else [symbol for symbol, _, _ in BROAD_BENCHMARKS]
+        if any(not value for value in raw_benchmarks):
+            raise ValueError("宽基指数不能为空")
+        requested_benchmarks = list(dict.fromkeys(raw_benchmarks))
         if len(requested_benchmarks) > len(BROAD_BENCHMARKS):
             raise ValueError("宽基指数去重后不能超过 7 个")
         unknown = [
@@ -1214,11 +1213,10 @@ class ResearchService:
         if unknown:
             raise ValueError(f"未知或非宽基指数：{', '.join(unknown)}")
 
-        requested_markets = list(dict.fromkeys(
-            value
-            for value in (bond_markets or list(BOND_10Y))
-            if value
-        ))
+        raw_markets = bond_markets if bond_markets else list(BOND_10Y)
+        if any(not value for value in raw_markets):
+            raise ValueError("债券市场不能为空")
+        requested_markets = list(dict.fromkeys(raw_markets))
         if len(requested_markets) > len(BOND_10Y):
             raise ValueError("债券市场去重后不能超过 2 个")
         unknown_markets = [market for market in requested_markets if market not in BOND_10Y]
