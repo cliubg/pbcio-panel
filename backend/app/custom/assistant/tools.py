@@ -1925,7 +1925,10 @@ def _mark_action_result(
     marked.setdefault("resource_id", resource_id)
     marked.setdefault("readback_tool", spec.readback_tool)
     marked.setdefault("readback_args", readback_args)
-    marked.setdefault("receipt_target", spec.receipt_target)
+    marked.setdefault(
+        "receipt_target",
+        assistant_actions.resolve_receipt_target(name, context, args or {}),
+    )
     marked.setdefault("idempotency", spec.idempotency)
     return marked
 

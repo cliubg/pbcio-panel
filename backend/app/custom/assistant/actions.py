@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlencode
 
 # 须确认才能执行的工具名(工具实现在 tools.py / tool_catalog)。
 ACTION_TOOLS: frozenset[str] = frozenset({
@@ -225,7 +226,7 @@ ACTION_SPECS: dict[str, ActionSpec] = {
         idempotency="intent_code_hash",
         readback_tool="list_strategies",
         readback_args={"strategy_id": "<resource_id>"},
-        receipt_target="/strategies",
+        receipt_target="/screener",
     ),
     "run_backtest": _action_spec(
         "run_backtest",
@@ -301,6 +302,7 @@ PAGE_ACTION_ALLOWLIST: dict[str, frozenset[str]] = {
         "research_quant_run",
         "research_quant_acknowledge",
     }),
+    "asset.stock.catalog": frozenset(),
 }
 
 _PAGE_ID_RE = re.compile(r"^[a-z0-9]+(?:\.[a-z0-9_]+)+$")
@@ -398,7 +400,11 @@ def _context_has_value(context: Mapping[str, Any], key: str) -> bool:
     return any(value not in (None, "") and str(value).strip() for value in candidates)
 
 
-def action_metadata(action_id: str) -> dict[str, Any] | None:
+def action_metadata(
+    action_id: str,
+    context: Mapping[str, Any] | None = None,
+    args: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
     spec = ACTION_SPECS.get(action_id)
     if spec is None:
         return None
@@ -412,8 +418,53 @@ def action_metadata(action_id: str) -> dict[str, Any] | None:
         "preview_required": spec.preview_required,
         "readback_tool": spec.readback_tool,
         "readback_args": dict(spec.readback_args),
-        "receipt_target": spec.receipt_target,
+        "receipt_target": resolve_receipt_target(action_id, context, args),
     }
+
+
+def resolve_receipt_target(
+    action_id: str,
+    context: Mapping[str, Any] | None = None,
+    args: Mapping[str, Any] | None = None,
+) -> str:
+    """Resolve page-specific receipt targets without exposing allowlist rules."""
+    spec = ACTION_SPECS.get(action_id)
+    if spec is None:
+        return ""
+    ctx = context or {}
+    action_args = args or {}
+    symbol = _first_value(ctx, action_args, "symbol")
+    if action_id == "research_reminder":
+        return "/research/tracking?tab=monitor"
+    if action_id == "create_strategy":
+        return "/screener"
+    if action_id == "research_favorite":
+        page_id = str(ctx.get("page_id") or "")
+        asset_type = str(ctx.get("asset_type") or "").casefold()
+        if page_id == "asset.index.detail" or asset_type in {"index", "indices"}:
+            query = {}
+            market = _first_value(ctx, action_args, "market")
+            if market:
+                query["market"] = market
+            if symbol:
+                query["symbol"] = symbol
+            return "/research/indices" + (f"?{urlencode(query)}" if query else "")
+        query = {"tab": "stock"}
+        if symbol:
+            query["symbol"] = symbol
+        return "/research/stocks?" + urlencode(query)
+    return spec.receipt_target
+
+
+def _first_value(
+    context: Mapping[str, Any],
+    args: Mapping[str, Any],
+    key: str,
+) -> str:
+    for container in (args, context.get("filters"), context):
+        if isinstance(container, Mapping) and container.get(key) not in (None, ""):
+            return str(container[key])
+    return ""
 
 
 def context_digest(context: Mapping[str, Any] | None) -> str:

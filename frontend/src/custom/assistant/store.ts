@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from 'react'
 import {
   assistantChatStream,
+  AssistantDecisionError,
   decideAssistantAction,
   type AssistantChart,
   type AssistantContext,
@@ -24,13 +25,30 @@ import { hydrateUiPrefs, setUiPref } from '@/lib/uiPrefs'
  * 确认/拒绝(短暂中间态, 后端 tool_result 随后到达并覆盖为 ok/error)。
  */
 export type ToolCallStatus = 'running' | 'awaiting' | 'approved' | 'denied' | 'ok' | 'error'
+  | 'duplicate' | 'expired' | 'conflict' | 'failed'
 
-export interface ToolCallConfirm {
+export interface ToolActionMetadata {
+  actionId?: string
+  resourceId?: string
+  idempotency?: string
+  previewRequired?: boolean
+  readbackTool?: string
+  readbackArgs?: Record<string, unknown>
+  receiptTarget?: string
+  intentId?: string
+}
+
+export interface ToolCallConfirm extends ToolActionMetadata {
   label: string
   risk: string
 }
 
-export interface ToolCallRecord {
+export interface ToolCallDecision {
+  kind: 'duplicate' | 'expired' | 'conflict' | 'failed' | 'approved' | 'denied'
+  message: string
+}
+
+export interface ToolCallRecord extends ToolActionMetadata {
   callId: string
   name: string
   args: Record<string, unknown>
@@ -40,6 +58,16 @@ export interface ToolCallRecord {
   charts?: AssistantChart[]
   reference?: AssistantReference
   confirm?: ToolCallConfirm
+  decision?: ToolCallDecision
+}
+
+export interface ActionReceipt extends ToolActionMetadata {
+  callId: string
+  name: string
+  label: string
+  status: ToolCallStatus
+  decisionKind?: ToolCallDecision['kind']
+  decisionMessage?: string
 }
 
 export type ChatMessage =
@@ -56,12 +84,13 @@ export interface AssistantSession {
   messages: ChatMessage[]
 }
 
-interface AssistantState {
+export interface AssistantState {
   sessions: AssistantSession[]
   activeId: string
   open: boolean
   sending: boolean
   pageContext: AssistantContext
+  lastActionReceipt: ActionReceipt | null
   /** 悬浮球是否显示 (纯 UI 偏好, 经 uiPrefs 双写持久化, 不随聊天会话同步) */
   fabVisible: boolean
 }
@@ -85,6 +114,7 @@ let state: AssistantState = {
   open: false,
   sending: false,
   pageContext: {},
+  lastActionReceipt: null,
   fabVisible: loadFabVisible(),
 }
 
@@ -325,6 +355,21 @@ function rotateTurn(cursor: TurnCursor) {
   cursor.assistantId = assistantId
 }
 
+function eventActionMetadata(
+  event: Extract<AssistantEvent, { type: 'tool_result' } | { type: 'action_confirm' }>,
+): ToolActionMetadata {
+  return {
+    actionId: event.action_id,
+    resourceId: 'resource_id' in event ? event.resource_id : undefined,
+    idempotency: event.idempotency,
+    previewRequired: 'preview_required' in event ? event.preview_required : undefined,
+    readbackTool: event.readback_tool,
+    readbackArgs: event.readback_args,
+    receiptTarget: event.receipt_target,
+    intentId: 'intent_id' in event ? event.intent_id : undefined,
+  }
+}
+
 function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
   switch (event.type) {
     case 'research_snapshot':
@@ -359,42 +404,76 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
       }))
       break
     case 'tool_result':
-      patchActiveSession(session => ({
-        ...session,
-        messages: session.messages.map(m => m.id === cursor.footprintId && m.role === 'footprint'
-          ? {
-              ...m,
-              calls: m.calls.map(c => c.callId === event.call_id
-                ? {
-                    ...c,
-                    status: event.ok ? 'ok' as ToolCallStatus : 'error' as ToolCallStatus,
-                    summary: event.summary,
-                    elapsedMs: event.elapsed_ms,
-                    charts: event.charts,
-                    reference: event.reference,
-                  }
-                : c),
-            }
-          : m),
-      }))
+      {
+        const previousCall = state.sessions
+          .flatMap(session => session.messages)
+          .flatMap(message => message.role === 'footprint' ? message.calls : [])
+          .find(call => call.callId === event.call_id)
+        patchActiveSession(session => ({
+          ...session,
+          messages: session.messages.map(m => m.id === cursor.footprintId && m.role === 'footprint'
+            ? {
+                ...m,
+                calls: m.calls.map(c => c.callId === event.call_id
+                  ? {
+                      ...c,
+                      status: event.ok ? 'ok' as ToolCallStatus : 'error' as ToolCallStatus,
+                      summary: event.summary,
+                      elapsedMs: event.elapsed_ms,
+                      charts: event.charts,
+                      reference: event.reference,
+                      ...eventActionMetadata(event),
+                    }
+                  : c),
+              }
+            : m),
+        }))
+        if (event.action_id) {
+          setState({
+            lastActionReceipt: {
+              callId: event.call_id,
+              name: event.name,
+              label: previousCall?.confirm?.label
+                || (state.lastActionReceipt?.callId === event.call_id ? state.lastActionReceipt.label : event.action_id),
+              status: event.ok ? 'ok' : 'error',
+              decisionKind: previousCall?.decision?.kind,
+              decisionMessage: previousCall?.decision?.message || event.summary,
+              ...eventActionMetadata(event),
+            },
+          }, false)
+        }
       break
+      }
     case 'action_confirm':
-      patchActiveSession(session => ({
-        ...session,
-        messages: session.messages.map(m => m.id === cursor.footprintId && m.role === 'footprint'
-          ? {
-              ...m,
-              calls: m.calls.map(c => c.callId === event.call_id
-                ? {
-                    ...c,
-                    status: 'awaiting' as ToolCallStatus,
-                    confirm: { label: event.label, risk: event.risk },
-                  }
-                : c),
-            }
-          : m),
-      }))
-      break
+      {
+        const metadata = eventActionMetadata(event)
+        patchActiveSession(session => ({
+          ...session,
+          messages: session.messages.map(m => m.id === cursor.footprintId && m.role === 'footprint'
+            ? {
+                ...m,
+                calls: m.calls.map(c => c.callId === event.call_id
+                  ? {
+                      ...c,
+                      status: 'awaiting' as ToolCallStatus,
+                      confirm: { label: event.label, risk: event.risk, ...metadata },
+                      ...metadata,
+                    }
+                  : c),
+              }
+            : m),
+        }))
+        setState({
+          lastActionReceipt: {
+            callId: event.call_id,
+            name: event.name,
+            label: event.label,
+            status: 'awaiting',
+            ...metadata,
+          },
+        }, false)
+        break
+      }
     case 'rounds_confirm':
       // 轮次检查点: 以合成足迹记录承载「继续/停止」卡, 决策走同一端点。
       patchActiveSession(session => ({
@@ -520,22 +599,56 @@ export function deleteSession(id: string) {
 
 /** 确认卡按钮: POST 决策并立刻反馈; 后端随后以 tool_result 终态覆盖该记录。 */
 export async function decideAction(callId: string, approve: boolean) {
-  patchConfirmStatus(callId, approve ? 'approved' : 'denied')
+  patchActionDecision(callId, {
+    kind: approve ? 'approved' : 'denied',
+    message: approve ? '已确认，等待工具执行。' : '已取消，工具不会执行。',
+  })
   try {
-    await decideAssistantAction(callId, approve)
-  } catch {
-    // 会话已断/确认过期: 本地收敛为拒绝态, 由 tool_result(或界面)呈现结果
-    patchConfirmStatus(callId, 'denied')
+    const result = await decideAssistantAction(callId, approve)
+    if (result.duplicate) {
+      patchActionDecision(callId, {
+        kind: 'duplicate',
+        message: '该决定已提交过，本次未重复执行。',
+      })
+    }
+  } catch (error) {
+    if (error instanceof AssistantDecisionError) {
+      const message = error.kind === 'expired'
+        ? '确认已过期或不存在，工具未执行。'
+        : error.kind === 'conflict'
+          ? '该动作已产生相反决定，未覆盖原决定。'
+          : error.message || '确认请求失败。'
+      patchActionDecision(callId, { kind: error.kind, message })
+      return
+    }
+    patchActionDecision(callId, {
+      kind: 'failed',
+      message: error instanceof Error ? error.message : '确认请求失败。',
+    })
   }
 }
 
-function patchConfirmStatus(callId: string, status: ToolCallStatus) {
+function patchActionDecision(callId: string, decision: ToolCallDecision) {
   patchActiveSession(session => ({
     ...session,
     messages: session.messages.map(m => m.role === 'footprint'
-      ? { ...m, calls: m.calls.map(c => (c.callId === callId ? { ...c, status } : c)) }
+      ? { ...m, calls: m.calls.map(c => (c.callId === callId ? { ...c, status: decision.kind as ToolCallStatus, decision } : c)) }
       : m),
   }))
+  if (state.lastActionReceipt?.callId === callId) {
+    setState({
+      lastActionReceipt: {
+        ...state.lastActionReceipt,
+        status: decision.kind as ToolCallStatus,
+        decisionKind: decision.kind,
+        decisionMessage: decision.message,
+      },
+    }, false)
+  }
+}
+
+export function getAssistantSnapshot(): AssistantState {
+  return state
 }
 
 /** 页面上下文由插槽组件上报(仅影响后续轮次), 用户可见于足迹中由后端回显。 */

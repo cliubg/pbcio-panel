@@ -9,6 +9,7 @@ const assistantState = vi.hoisted(() => ({
   suggests: vi.fn(async (): Promise<Array<{ id: string; label: string; prompt: string; group?: string }>> => []),
   status: { configured: true, supports_tools: true, provider: 'test', model: 'test' },
   sendMessage: vi.fn(),
+  receipt: null as null | Record<string, unknown>,
   researchContext: null as null | Record<string, unknown>,
   pageContext: {} as Record<string, unknown>,
 }))
@@ -22,7 +23,10 @@ vi.mock('../client', () => ({
 vi.mock('../store', () => ({
   closeAssistant: vi.fn(), deleteSession: vi.fn(), newSession: vi.fn(), retryLast: vi.fn(),
   selectSession: vi.fn(), sendMessage: assistantState.sendMessage, stopSending: vi.fn(),
-  useAssistantStore: () => ({ open: true, sending: false, sessions: [], activeId: '', pageContext: assistantState.pageContext }),
+  useAssistantStore: () => ({
+    open: true, sending: false, sessions: [], activeId: '', pageContext: assistantState.pageContext,
+    lastActionReceipt: assistantState.receipt,
+  }),
 }))
 
 const widthKey = 'assistant.width.v1'
@@ -40,6 +44,7 @@ beforeEach(() => {
   assistantState.suggests.mockResolvedValue([])
   assistantState.status = { configured: true, supports_tools: true, provider: 'test', model: 'test' }
   assistantState.sendMessage.mockClear()
+  assistantState.receipt = null
   assistantState.researchContext = null
   assistantState.pageContext = {}
   host = document.createElement('div')
@@ -149,4 +154,32 @@ it('does not retain previous suggestions when the next request fails', async () 
   await act(async () => Promise.resolve())
 
   expect(host.textContent).not.toContain('旧页建议')
+})
+
+it('renders action receipt metadata and the business readback target', async () => {
+  assistantState.receipt = {
+    callId: 'action-001',
+    name: 'research_favorite',
+    actionId: 'research_favorite',
+    label: '修改跨市场关注',
+    resourceId: '000300.SH',
+    idempotency: 'resource_set',
+    previewRequired: false,
+    readbackTool: 'research_status',
+    readbackArgs: { symbol: '000300.SH' },
+    receiptTarget: '/research/indices?market=CN&symbol=000300.SH',
+    status: 'ok',
+    decisionKind: 'duplicate',
+    decisionMessage: '该决定已提交过，本次未重复执行。',
+  }
+  await act(async () => root.render(<MemoryRouter><AssistantDrawer /></MemoryRouter>))
+
+  const receipt = host.querySelector('[aria-label="最近动作回执"]')
+  expect(receipt?.textContent).toContain('修改跨市场关注')
+  expect(receipt?.textContent).toContain('research_favorite')
+  expect(receipt?.textContent).toContain('000300.SH')
+  expect(receipt?.textContent).toContain('resource_set')
+  expect(receipt?.textContent).toContain('research_status')
+  expect(receipt?.textContent).toContain('重复确认')
+  expect(receipt?.querySelector('a')?.getAttribute('href')).toBe('/research/indices?market=CN&symbol=000300.SH')
 })

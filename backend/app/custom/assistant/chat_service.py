@@ -295,7 +295,7 @@ async def chat_stream(
                 "preview_required": spec.preview_required,
                 "readback_tool": spec.readback_tool,
                 "readback_args": _compact_args(spec.readback_args),
-                "receipt_target": spec.receipt_target,
+                "receipt_target": assistant_actions.resolve_receipt_target(name, context, display_args),
                 "intent_id": intent_id,
                 "expires_in": int(assistant_actions.registry.timeout_s),
             })

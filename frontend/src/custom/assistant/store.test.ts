@@ -5,6 +5,7 @@ vi.mock('@/lib/uiPrefs', () => ({ hydrateUiPrefs: () => Promise.resolve(), setUi
 
 let requests: Array<{ messages: Array<Record<string, unknown>>; context?: Record<string, unknown> }>
 let replies: Array<Array<Record<string, unknown>>>
+let decisionResponses: Response[]
 
 beforeEach(() => {
   vi.resetModules()
@@ -12,7 +13,11 @@ beforeEach(() => {
   localStorage.clear()
   requests = []
   replies = []
+  decisionResponses = []
   vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    if (String(url).includes('/actions/')) {
+      return decisionResponses.shift() ?? new Response('{}', { status: 500 })
+    }
     if (url === '/api/custom/assistant/chat') {
       requests.push(JSON.parse(init.body))
       return new Response((replies.shift() ?? []).map(e => JSON.stringify(e)).join('\n'))
@@ -21,6 +26,32 @@ beforeEach(() => {
   }))
 })
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+async function createAwaitingAction(store: typeof import('./store')): Promise<string> {
+  const callId = 'action-001'
+  replies.push([
+    {
+      type: 'action_confirm',
+      call_id: callId,
+      name: 'research_favorite',
+      action_id: 'research_favorite',
+      label: '修改跨市场关注',
+      risk: '将更新关注列表',
+      confirmation: 'user_preference',
+      idempotency: 'resource_set',
+      preview_required: false,
+      readback_tool: 'research_status',
+      readback_args: { symbol: 'AAPL.US' },
+      receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
+      intent_id: 'intent-001',
+      expires_in: 120,
+    },
+    { type: 'done' },
+  ])
+  store.sendMessage('加入关注')
+  await vi.waitFor(() => expect(store.activeSession()?.messages.some(message => message.role === 'assistant' && message.streaming)).toBe(false))
+  return callId
+}
 
 it('retains the question selection and actual data generation after a page switch', async () => {
   replies.push([{ type: 'research_snapshot', generation: 7 }, { type: 'delta', content: '完成' }, { type: 'done' }])
@@ -79,6 +110,73 @@ it('uses GET without context and falls back to GET when POST is unavailable', as
     { url: '/api/custom/assistant/suggests', method: 'POST' },
     { url: '/api/custom/assistant/suggests', method: 'GET' },
   ])
+})
+
+it('stores action receipt metadata from confirmation and tool results', async () => {
+  replies.push([
+    {
+      type: 'action_confirm',
+      call_id: 'action-meta',
+      name: 'research_favorite',
+      action_id: 'research_favorite',
+      label: '修改跨市场关注',
+      risk: '将更新关注列表',
+      confirmation: 'user_preference',
+      idempotency: 'resource_set',
+      preview_required: false,
+      readback_tool: 'research_status',
+      readback_args: { symbol: 'AAPL.US' },
+      receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
+      intent_id: 'intent-meta',
+      expires_in: 120,
+    },
+    {
+      type: 'tool_result',
+      call_id: 'action-meta',
+      name: 'research_favorite',
+      action_id: 'research_favorite',
+      resource_id: 'AAPL.US',
+      idempotency: 'resource_set',
+      readback_tool: 'research_status',
+      readback_args: { symbol: 'AAPL.US' },
+      receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
+      ok: true,
+      summary: '已更新关注',
+      elapsed_ms: 12,
+    },
+    { type: 'done' },
+  ])
+  const store = await import('./store')
+  store.sendMessage('加入关注')
+  await vi.waitFor(() => expect(store.activeSession()?.messages.some(message => message.role === 'assistant' && message.streaming)).toBe(false))
+
+  const receipt = store.getAssistantSnapshot().lastActionReceipt
+  expect(receipt).toMatchObject({
+    actionId: 'research_favorite',
+    label: '修改跨市场关注',
+    resourceId: 'AAPL.US',
+    idempotency: 'resource_set',
+    readbackTool: 'research_status',
+    receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
+    status: 'ok',
+  })
+})
+
+it.each([
+  ['duplicate', 200, { ok: true, call_id: 'action-001', decision: 'approved', duplicate: true }, 'duplicate'],
+  ['expired', 404, { detail: '确认请求不存在或已过期' }, 'expired'],
+  ['conflict', 409, { detail: '该确认请求已作出相反决定' }, 'conflict'],
+  ['failed', 500, { detail: '服务失败' }, 'failed'],
+] as const)('keeps %s decisions distinct', async (_name, status, body, expected) => {
+  const store = await import('./store')
+  const callId = await createAwaitingAction(store)
+  decisionResponses.push(new Response(JSON.stringify(body), { status }))
+
+  await store.decideAction(callId, true)
+
+  const receipt = store.getAssistantSnapshot().lastActionReceipt
+  expect(receipt?.decisionKind).toBe(expected)
+  expect(receipt?.decisionMessage).toBeTruthy()
 })
 
 it.each(['模型推理', ''])('preserves reasoning across tools, reload, and the next question (%s)', async reasoning => {

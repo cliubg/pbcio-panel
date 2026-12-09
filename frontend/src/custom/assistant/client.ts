@@ -28,6 +28,24 @@ export interface QuickSuggest {
   available?: boolean
 }
 
+export interface AssistantDecisionResult {
+  ok: boolean
+  call_id: string
+  decision: 'approved' | 'denied'
+  duplicate: boolean
+}
+
+export class AssistantDecisionError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly kind: 'expired' | 'conflict' | 'failed',
+  ) {
+    super(message)
+    this.name = 'AssistantDecisionError'
+  }
+}
+
 /** 工具附带的可绘图数据 — 来自工具真实返回, 非模型生成(结果可核对)。 */
 export type AssistantChart =
   | {
@@ -129,13 +147,30 @@ export async function fetchAssistantSuggests(context?: AssistantContext): Promis
 }
 
 /** 动作工具确认卡回调: approve=false 拒绝执行(后端超时同样视为拒绝)。 */
-export async function decideAssistantAction(callId: string, approve: boolean): Promise<void> {
+export async function decideAssistantAction(callId: string, approve: boolean): Promise<AssistantDecisionResult> {
   const res = await fetch(`/api/custom/assistant/actions/${callId}/decision`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ approve }),
   })
-  if (!res.ok) throw new Error(`确认请求失败: ${res.status}`)
+  let body: Partial<AssistantDecisionResult> & { detail?: string; message?: string } = {}
+  try {
+    body = await res.json() as Partial<AssistantDecisionResult> & { detail?: string; message?: string }
+  } catch { /* 非 JSON 错误响应使用状态码文案 */ }
+  if (!res.ok) {
+    const kind = res.status === 404 ? 'expired' : res.status === 409 ? 'conflict' : 'failed'
+    throw new AssistantDecisionError(
+      body.detail || body.message || `确认请求失败: ${res.status}`,
+      res.status,
+      kind,
+    )
+  }
+  return {
+    ok: Boolean(body.ok),
+    call_id: String(body.call_id || callId),
+    decision: body.decision === 'denied' ? 'denied' : 'approved',
+    duplicate: Boolean(body.duplicate),
+  }
 }
 
 /** 对话主入口: POST NDJSON, 逐行 yield 事件; signal 支持中断。 */
