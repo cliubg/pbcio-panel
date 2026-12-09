@@ -3,8 +3,8 @@
   "bundles": [
     {
       "bundle_id": "pbcio-demo-2026-12-01-v1",
-      "bundle_sha256": "7e97e29ac7b0ab06e8f4c371446c4a0d9fa07c30196d0e92a362a15fd0de970d",
-      "manifest_sha256": "b976aecf7456583f2f317e917df697a75ceca4bf4c11426c1f70a74eaec507ab",
+      "bundle_sha256": "d7fabb9da2a55da703a3873212869eb9a1e3406b5597e5912ce6fa28a47569b1",
+      "manifest_sha256": "3c45a7df182e9093103a6e000c477733cef61a1cdd36a19ffda53557d0e559d7",
       "path": "pbcio-demo-2026-12-01-v1"
     }
   ],

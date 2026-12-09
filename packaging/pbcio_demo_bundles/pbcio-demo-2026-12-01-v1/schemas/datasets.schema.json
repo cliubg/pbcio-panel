@@ -1016,6 +1016,7 @@
           "const": "fund_managers"
         },
         "end_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": [
             "string",
             "null"
@@ -1246,6 +1247,7 @@
           "type": "string"
         },
         "constituent_symbol": {
+          "pattern": "^DEMO\\d{4}\\.SH$",
           "type": "string"
         },
         "data_mode": {
@@ -1262,6 +1264,7 @@
           "type": "string"
         },
         "effective_date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": [
             "string",
             "null"
@@ -1343,6 +1346,7 @@
           "type": "string"
         },
         "pe": {
+          "exclusiveMinimum": 0,
           "type": "number"
         },
         "provider_id": {

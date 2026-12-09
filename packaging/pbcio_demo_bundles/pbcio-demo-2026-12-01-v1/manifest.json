@@ -3,8 +3,8 @@
   "assets": [
     {
       "path": "schemas/datasets.schema.json",
-      "sha256": "129b9d0d9b224620c4a1b234ce7358147362fe3e3f1935d71a9349459ca59510",
-      "size": 35995
+      "sha256": "7ae3089cae3c342c795731b1722a543e985767c1745431876104965ed821d0fd",
+      "size": 36164
     },
     {
       "path": "licenses/PBCIO-SYNTHETIC.md",
