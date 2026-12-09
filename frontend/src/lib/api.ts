@@ -56,6 +56,20 @@ export function friendlyStreamError(message: string | undefined | null): string 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 /** 同步计算型接口 (回测/筛选等) 的放宽超时: 合法耗时可能远超轮询类接口。 */
 const COMPUTE_REQUEST_TIMEOUT_MS = 300_000
+const FINANCIAL_DATA_PATHS = new Set([
+  '/api/financials/metrics',
+  '/api/financials/income',
+  '/api/financials/balance-sheet',
+  '/api/financials/cash-flow',
+  '/api/financials/shares',
+])
+
+function suppressesFinancialCapabilityToast(path: string, status: number, detail: string): boolean {
+  return status === 403
+    && FINANCIAL_DATA_PATHS.has(path.split('?')[0])
+    && detail.startsWith('capability not available: financial')
+}
+
 /** 扩展数据拉取类长请求: 跟随后端配置的单次超时 (timeoutSeconds, 默认 30s) + 10s 解析/写盘缓冲。
  *  浏览器端 fetch 默认 30s abort 会先于后端超时触发, 大响应接口 (如全量集合竞价
  *  /day, 后端超时 120s) 必须把这层同步放宽。 */
@@ -106,7 +120,7 @@ async function request<T>(path: string, init?: RequestOptions): Promise<T> {
     } catch { /* ignore */ }
     const msg = detail || `${res.status} ${res.statusText}`
     // 401 (未登录/会话过期) 不弹 toast — 由全局认证拦截器统一跳登录页, 避免刷屏
-    if (res.status !== 401 && !quiet) toast(msg, 'error')
+    if (res.status !== 401 && !quiet && !suppressesFinancialCapabilityToast(path, res.status, detail)) toast(msg, 'error')
     const retryAfter = Number(res.headers.get('Retry-After'))
     throw new ApiError(msg, res.status, retryAfter > 0 && Number.isFinite(retryAfter) ? retryAfter * 1000 : undefined)
   }
