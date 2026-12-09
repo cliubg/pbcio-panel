@@ -61,9 +61,9 @@ PBCIO 产品版本写在仓库根目录的 `PBCIO_VERSION` 中，可在「设置
 
 ## 如何下载和核对
 
-从 [PBCIO 仓库 Releases](https://github.com/cliubg/pbcio-panel/releases)选择已发布的 PBCIO 版本，核对操作系统、架构、版本、摘要及兼容说明。可下载的正式版本以 Releases 页面为准；未发布时使用[源码运行步骤](./quick-start.md)。
+当前交付主线是源码启动本地 Web 服务并用浏览器访问。Releases 中如有已验证制品，仅供对应平台和历史版本核对；macOS DMG、签名、公证、Gatekeeper 和 PyInstaller 属于后续低优先级桌面包装 backlog。没有适用制品时使用[源码运行步骤](./quick-start.md)。
 
-正式发布记录包含交付范围、数据覆盖与已知限制、升级与恢复入口、制品文件名及校验值。换版本前先核对实际数据根并备份，详见[升级、备份与恢复](./maintenance.md)。
+如存在正式发布记录，记录包含交付范围、数据覆盖与已知限制、升级与恢复入口、制品文件名及校验值。当前 Web-first 主线以源码和 Web 运行说明为入口；换版本前先核对实际数据根并备份，详见[升级、备份与恢复](./maintenance.md)。
 
 ## 变化记录
 
