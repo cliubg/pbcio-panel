@@ -311,7 +311,7 @@ def test_committed_bundle_hash_matches_the_regenerated_bundle():
     from app.data_providers.pbcio_demo.schema import bundle_sha256
 
     bundle = ROOT / "packaging" / "pbcio_demo_bundles" / "pbcio-demo-2026-12-01-v1"
-    assert bundle_sha256(bundle) == "7e97e29ac7b0ab06e8f4c371446c4a0d9fa07c30196d0e92a362a15fd0de970d"
+    assert bundle_sha256(bundle) == "d7fabb9da2a55da703a3873212869eb9a1e3406b5597e5912ce6fa28a47569b1"
 
 
 @pytest.mark.parametrize(
@@ -365,6 +365,106 @@ def test_provider_health_exposes_a_redacted_failed_receipt_for_schema_errors(tmp
         }
     ]
     assert str(tmp_path) not in json.dumps(health, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "field"),
+    [
+        pytest.param("fund/fund_managers.jsonl", "end_date", id="manager-end-date"),
+        pytest.param("index/index_constituents.jsonl", "effective_date", id="constituent-effective-date"),
+    ],
+)
+def test_provider_rejects_invalid_nullable_dates_after_hashes_are_repaired(
+    tmp_path,
+    relative_path,
+    field,
+):
+    from app.data_providers.pbcio_demo.provider import BundledSampleProvider
+    from app.data_providers.pbcio_demo.schema import DemoSampleError
+
+    output = _build_bundle(tmp_path)
+    path = output / relative_path
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    rows[0][field] = "not-a-date"
+    path.write_bytes(b"".join(_json_bytes(row) for row in rows))
+    _refresh_bundle_hashes(output)
+
+    provider = BundledSampleProvider(output.parent)
+    with pytest.raises(DemoSampleError) as error:
+        provider.manifest()
+    assert error.value.code == "sample_data_integrity_failed"
+    assert error.value.details["relative_path"] == relative_path
+    assert error.value.details["rule"] == "schema.pattern"
+    assert error.value.details["field"] == field
+
+
+def test_provider_rejects_non_positive_index_pe_after_hashes_are_repaired(tmp_path):
+    from app.data_providers.pbcio_demo.provider import BundledSampleProvider
+    from app.data_providers.pbcio_demo.schema import DemoSampleError
+
+    output = _build_bundle(tmp_path)
+    path = output / "index" / "index_valuation.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    rows[0]["pe"] = -1
+    path.write_bytes(b"".join(_json_bytes(row) for row in rows))
+    _refresh_bundle_hashes(output)
+
+    provider = BundledSampleProvider(output.parent)
+    with pytest.raises(DemoSampleError) as error:
+        provider.manifest()
+    assert error.value.code == "sample_data_integrity_failed"
+    assert error.value.details["relative_path"] == "index/index_valuation.jsonl"
+    assert error.value.details["rule"] == "schema.exclusive_minimum"
+    assert error.value.details["field"] == "pe"
+
+
+def test_provider_rejects_non_demo_constituent_symbol_after_hashes_are_repaired(tmp_path):
+    from app.data_providers.pbcio_demo.provider import BundledSampleProvider
+    from app.data_providers.pbcio_demo.schema import DemoSampleError
+
+    output = _build_bundle(tmp_path)
+    path = output / "index" / "index_constituents.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    rows[0]["constituent_symbol"] = "600519.SH"
+    path.write_bytes(b"".join(_json_bytes(row) for row in rows))
+    _refresh_bundle_hashes(output)
+
+    provider = BundledSampleProvider(output.parent)
+    with pytest.raises(DemoSampleError) as error:
+        provider.manifest()
+    assert error.value.code == "sample_data_integrity_failed"
+    assert error.value.details["relative_path"] == "index/index_constituents.jsonl"
+    assert error.value.details["rule"] == "schema.pattern"
+    assert error.value.details["field"] == "constituent_symbol"
+
+
+def test_provider_rejects_schema_and_data_tampering_after_all_hashes_are_repaired(tmp_path):
+    from app.data_providers.pbcio_demo.provider import BundledSampleProvider
+    from app.data_providers.pbcio_demo.schema import DemoSampleError
+
+    output = _build_bundle(tmp_path)
+    schema_path = output / "schemas" / "datasets.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    daily_schema = schema["$defs"]["daily_stock"]
+    daily_schema["properties"]["close"] = {"type": "string"}
+    daily_schema["properties"]["unexpected_field"] = {"type": "boolean"}
+    schema_path.write_bytes(_json_bytes(schema, pretty=True))
+
+    data_path = output / "stock" / "daily.jsonl"
+    rows = [json.loads(line) for line in data_path.read_text(encoding="utf-8").splitlines()]
+    rows[0]["close"] = "not-a-number"
+    rows[0]["unexpected_field"] = True
+    data_path.write_bytes(b"".join(_json_bytes(row) for row in rows))
+    _refresh_bundle_hashes(output)
+
+    provider = BundledSampleProvider(output.parent)
+    with pytest.raises(DemoSampleError) as error:
+        provider.manifest()
+    assert error.value.code == "sample_data_integrity_failed"
+    assert error.value.details == {
+        "relative_path": "schemas/datasets.schema.json",
+        "rule": "schema.frozen",
+    }
 
 
 def test_provider_rejects_dataset_file_size_mismatch_after_other_hashes_are_repaired(tmp_path):

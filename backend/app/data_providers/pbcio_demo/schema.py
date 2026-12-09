@@ -25,10 +25,14 @@ WINDOW_END = "2026-12-01"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
+_DATE = {"type": "string", "pattern": _DATE_RE.pattern}
+_NULLABLE_DATE = {"type": ["string", "null"], "pattern": _DATE_RE.pattern}
 _STRING = {"type": "string"}
 _NULLABLE_STRING = {"type": ["string", "null"]}
 _NUMBER = {"type": "number"}
+_POSITIVE_NUMBER = {"type": "number", "exclusiveMinimum": 0}
 _NULLABLE_NUMBER = {"type": ["number", "null"]}
+_DEMO_CONSTITUENT_SYMBOL = {"type": "string", "pattern": r"^DEMO\d{4}\.SH$"}
 
 _COMMON_PROPERTIES: dict[str, dict[str, Any]] = {
     "schema_version": {"const": SCHEMA_VERSION},
@@ -45,7 +49,7 @@ _SPECIFIC_PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
         "record_id": _STRING,
     },
     "daily:stock:600519.SH": {
-        "native_symbol": _STRING, "date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "native_symbol": _STRING, "date": _DATE,
         "open": _NUMBER, "high": _NUMBER, "low": _NUMBER, "close": _NUMBER,
         "volume": {"type": ["integer", "null"]}, "amount": _NULLABLE_NUMBER,
         "market": _STRING, "currency": _STRING, "price_basis": _STRING,
@@ -53,13 +57,13 @@ _SPECIFIC_PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
     },
     "company_profiles:stock:600519.SH": {
         "name": _STRING, "industry": _STRING, "market": _STRING, "currency": _STRING,
-        "profile_as_of": {"type": "string", "pattern": _DATE_RE.pattern},
+        "profile_as_of": _DATE,
         "website": _NULLABLE_STRING, "record_id": _STRING,
     },
     "financials:stock:600519.SH": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "period_end": {"type": "string", "pattern": _DATE_RE.pattern},
-        "filing_date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "date": _DATE,
+        "period_end": _DATE,
+        "filing_date": _DATE,
         "currency": _STRING, "accounting_standard": _STRING, "accession": _STRING,
         "table": {"type": "string", "enum": ["income", "balance_sheet", "cash_flow"]},
         "revenue": _NUMBER, "operating_profit": _NUMBER, "net_profit": _NUMBER,
@@ -68,14 +72,14 @@ _SPECIFIC_PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
         "net_financing_cash_flow": _NUMBER, "record_id": _STRING,
     },
     "filings:stock:600519.SH": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "announcement_date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "report_period": {"type": "string", "pattern": _DATE_RE.pattern},
+        "date": _DATE,
+        "announcement_date": _DATE,
+        "report_period": _DATE,
         "form": _STRING, "title": _STRING, "source_url": _NULLABLE_STRING,
         "record_id": _STRING, "synthetic": {"const": True},
     },
     "yield_curve:bond:UST.US": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "date": _DATE,
         "term_years": {"type": "number", "enum": [2, 10, 30]},
         "tenor": {"type": "string", "enum": ["2Y", "10Y", "30Y"]},
         "value": _NUMBER, "raw_value_percent": _NUMBER, "unit": {"const": "ratio"},
@@ -83,23 +87,23 @@ _SPECIFIC_PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
         "yield_type": _STRING, "curve_provider": _STRING, "record_id": _STRING,
     },
     "daily:index:000300.SH": {
-        "native_symbol": _STRING, "date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "native_symbol": _STRING, "date": _DATE,
         "open": _NUMBER, "high": _NUMBER, "low": _NUMBER, "close": _NUMBER,
         "volume": _NULLABLE_NUMBER, "amount": _NULLABLE_NUMBER, "market": _STRING,
         "currency": _STRING, "price_basis": _STRING, "frequency": _STRING,
         "record_id": _STRING,
     },
     "index_valuation:index:000300.SH": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern}, "pe": _NUMBER,
+        "date": _DATE, "pe": _POSITIVE_NUMBER,
         "unit": _STRING, "frequency": _STRING, "valuation_field": _STRING,
         "record_id": _STRING,
     },
     "index_constituents:index:000300.SH": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "snapshot_date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "constituent_symbol": _STRING, "constituent_name": _STRING,
+        "date": _DATE,
+        "snapshot_date": _DATE,
+        "constituent_symbol": _DEMO_CONSTITUENT_SYMBOL, "constituent_name": _STRING,
         "constituent_exchange": _STRING, "weight": _NUMBER,
-        "effective_date": _NULLABLE_STRING, "record_id": _STRING,
+        "effective_date": _NULLABLE_DATE, "record_id": _STRING,
     },
     "fund_classifications:fund:110022.OF": {
         "fund_code": _STRING, "name": _STRING, "category": _STRING,
@@ -109,50 +113,50 @@ _SPECIFIC_PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
     "fund_profiles:fund:110022.OF": {
         "native_symbol": _STRING, "name": _STRING, "share_class": _STRING,
         "market": _STRING, "currency": _STRING,
-        "profile_as_of": {"type": "string", "pattern": _DATE_RE.pattern},
+        "profile_as_of": _DATE,
         "record_id": _STRING,
     },
     "fund_managers:fund:110022.OF": {
         "person_id": _STRING, "name": _STRING,
-        "start_date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "end_date": _NULLABLE_STRING,
-        "announcement_date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "start_date": _DATE,
+        "end_date": _NULLABLE_DATE,
+        "announcement_date": _DATE,
         "record_id": _STRING,
     },
     "fund_nav:fund:110022.OF": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "date": _DATE,
         "date_role": {"const": "fund_nav_date"}, "unit_nav": _NUMBER,
         "accum_nav": _NUMBER, "currency": _STRING, "unit": _STRING,
         "record_id": _STRING,
     },
     "fund_holdings:fund:110022.OF": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "period_end": {"type": "string", "pattern": _DATE_RE.pattern},
+        "date": _DATE,
+        "period_end": _DATE,
         "security": _STRING, "weight_nav_ratio": _NUMBER,
         "holding_scope": _STRING, "record_id": _STRING,
     },
     "fund_assets:fund:110022.OF": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
-        "period_end": {"type": "string", "pattern": _DATE_RE.pattern},
+        "date": _DATE,
+        "period_end": _DATE,
         "value": _NUMBER, "net_asset": _NUMBER, "asset_data_kind": _STRING,
         "unit": _STRING, "currency": _STRING, "record_id": _STRING,
     },
     "series:fx:DEXCHUS": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern}, "value": _NUMBER,
+        "date": _DATE, "value": _NUMBER,
         "unit": _STRING, "frequency": _STRING, "currency": _STRING,
         "quote_direction": _STRING,
-        "source_release_date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "source_release_date": _DATE,
         "record_id": _STRING,
     },
     "series:commodity:DCOILWTICO": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern}, "value": _NUMBER,
+        "date": _DATE, "value": _NUMBER,
         "unit": _STRING, "frequency": _STRING, "currency": _STRING,
         "quote_direction": _STRING,
-        "source_release_date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "source_release_date": _DATE,
         "record_id": _STRING,
     },
     "assistant_context": {
-        "date": {"type": "string", "pattern": _DATE_RE.pattern},
+        "date": _DATE,
         "page_id": _STRING, "route": _STRING, "task_id": _STRING,
         "object_id": _STRING,
         "filters": {
@@ -160,8 +164,8 @@ _SPECIFIC_PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
             "additionalProperties": False,
             "required": ["start_date", "end_date", "data_mode"],
             "properties": {
-                "start_date": {"type": "string", "pattern": _DATE_RE.pattern},
-                "end_date": {"type": "string", "pattern": _DATE_RE.pattern},
+                "start_date": _DATE,
+                "end_date": _DATE,
                 "data_mode": {"const": "sample"},
             },
         },
@@ -177,7 +181,7 @@ _SPECIFIC_PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
                 ],
                 "properties": {
                     "dataset": _STRING, "source": {"const": PROVIDER_ID},
-                    "as_of": {"type": "string", "pattern": _DATE_RE.pattern},
+                    "as_of": _DATE,
                     "data_mode": {"const": "sample"},
                     "provider_id": {"const": PROVIDER_ID},
                     "snapshot_id": {"const": BUNDLE_ID},
@@ -575,6 +579,8 @@ def _validate_json_schema(
         expected_types = [expected_type] if isinstance(expected_type, str) else list(expected_type)
         if not any(_matches_type(value, item) for item in expected_types):
             raise _schema_error(relative_path, "schema.type", field, dataset=dataset)
+    if "exclusiveMinimum" in schema and _matches_type(value, "number") and value <= schema["exclusiveMinimum"]:
+        raise _schema_error(relative_path, "schema.exclusive_minimum", field, dataset=dataset)
     if isinstance(value, str) and schema.get("pattern") and not re.fullmatch(str(schema["pattern"]), value):
         raise _schema_error(relative_path, "schema.pattern", field, dataset=dataset)
     if isinstance(value, dict):
@@ -862,6 +868,13 @@ def validate_sample_bundle(bundle_root: Path, *, index_root: Path | None = None)
             "schema.object",
             "样本 Dataset schema 不是对象",
         )
+    expected_schema_document = dataset_schema_document()
+    if schema_document != expected_schema_document:
+        raise _bundle_integrity_error(
+            "schemas/datasets.schema.json",
+            "schema.frozen",
+            "样本 Dataset schema 与代码冻结契约不一致",
+        )
     if manifest.get("as_of") != AS_OF:
         raise _bundle_integrity_error(
             "manifest.json",
@@ -962,7 +975,7 @@ def validate_sample_bundle(bundle_root: Path, *, index_root: Path | None = None)
             _validate_json_schema(
                 row,
                 {"$ref": entry["schema_ref"]},
-                schema_document,
+                expected_schema_document,
                 relative_path=relative,
                 field="",
                 dataset=spec.dataset,
