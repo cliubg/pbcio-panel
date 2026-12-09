@@ -156,6 +156,92 @@ QUICK_SUGGESTS: list[dict[str, str]] = [
 ]
 
 
+def suggestions_for_context(context: dict[str, Any] | None = None) -> list[dict[str, str]]:
+    """Return short, grounded prompts for the page and object currently shown."""
+    if not context:
+        return list(QUICK_SUGGESTS)
+
+    page = str(context.get("page") or "当前页面")
+    domain = str(context.get("domain") or "")
+    asset_type = str(context.get("asset_type") or "").casefold()
+    dataset = str(context.get("dataset") or "").casefold()
+    symbol = str(context.get("symbol") or "")
+    start_date = str(context.get("start_date") or "")
+    end_date = str(context.get("end_date") or "")
+    period = f"{start_date} 至 {end_date}" if start_date and end_date else ""
+    object_text = symbol or "当前页面选中的对象"
+    page_key = page.casefold()
+    items: list[dict[str, str]] = []
+
+    def add(item_id: str, label: str, prompt: str, group: str = "当前页面") -> None:
+        if not any(item["id"] == item_id for item in items):
+            items.append({"id": item_id, "label": label, "prompt": prompt, "group": group})
+
+    scope = "，".join(part for part in (
+        f"页面为“{page}”",
+        f"对象为 {symbol}" if symbol else "",
+        f"区间为 {period}" if period else "",
+        f"数据集为 {dataset}" if dataset else "",
+    ) if part)
+    add(
+        "page-guide",
+        "这个页面能做什么",
+        f"请先解释当前页面能完成什么研究。{scope}。用一句结论说明当前最重要的数据和下一步。",
+    )
+
+    def asset_suggestions(kind: str) -> None:
+        if kind == "stock":
+            add("stock-current", "分析当前股票", f"请基于当前页面和已发布数据分析 {object_text} 的走势、关键价位和主要风险，列出数据日期与来源。")
+            add("stock-evidence", "解释财务与行情依据", f"请把 {object_text} 当前的行情、财务和估值证据分开说明，指出哪些结论有数据支撑，哪些缺口不能推断。")
+            add("stock-compare", "和同类或基准比较", f"请比较 {object_text} 与当前可用基准或同类对象的区间表现，先核对币种、价基和共同观察日。")
+        elif kind in {"index", "indices"}:
+            add("index-current", "解释当前指数", f"请解释 {object_text} 当前的表现、波动和回撤，分别给出观察区间、收益口径和数据来源。")
+            add("index-compare", "比较当前指数", "请比较当前页面的指数与候选基准或同类指数，先检查共同日期、币种和价格或全收益口径。")
+            add("index-coverage", "检查指数数据覆盖", f"请检查 {object_text} 的行情、估值和成分覆盖，指出缺口及对应的数据来源入口。")
+        elif kind in {"bond", "bonds"}:
+            add("bond-current", "解释当前曲线或利差", f"请解释 {object_text} 当前期限的收益率或利差变化，核对编制方、期限、日期和单位。")
+            add("bond-compare", "比较期限与基准", "请比较当前债券对象的期限或基准差异，说明匹配条件和缺失数据，不混用不同编制方口径。")
+        elif kind in {"fund", "funds"}:
+            add("fund-current", "解释当前基金", f"请说明 {object_text} 当前档案、经理、净值和披露持仓的关键变化，分别列明报告期和净值日期。")
+            add("fund-compare", "和基准比较", f"请按共同净值区间比较 {object_text} 与可用基准，核对份额、复权口径和缺失日期。")
+        elif kind in {"fx", "commodity", "commodities"}:
+            add("series-current", "解释当前序列", f"请解释 {object_text} 当前变化，先说明报价方向、单位、频率和观察日期，再做区间比较。")
+            add("series-compare", "比较当前序列", "请把当前页面中的序列与已选对象比较，只使用共同有效日期，不填补频率空档。")
+        elif kind in {"strategy", "strategies", "quant"}:
+            add("strategy-current", "解释当前策略状态", "请说明当前策略的输入截止日、运行状态、最新信号和风险状态，区分研究结果与实际成交。")
+            add("strategy-history", "检查策略历史", "请读取当前策略的真实历史，说明收益、回撤、HALT 和失败记录，并列出证据日期。")
+        else:
+            add("page-analysis", "分析当前内容", f"请基于当前页面“{page}”的对象、条件和数据做分析，先给结论，再列来源、日期、缺口和下一步。")
+
+    if asset_type:
+        asset_suggestions(asset_type)
+    elif domain == "数据管理" or dataset in {"sources", "coverage", "jobs"}:
+        pass
+    elif "指数" in page_key:
+        asset_suggestions("index")
+    elif "债" in page_key or "利差" in page_key:
+        asset_suggestions("bond")
+    elif "基金" in page_key:
+        asset_suggestions("fund")
+    elif "股票" in page_key or "个股" in page_key or "财务" in page_key:
+        asset_suggestions("stock")
+    elif "策略" in page_key or "回测" in page_key or "因子" in page_key or "信号" in page_key:
+        asset_suggestions("strategy")
+    elif "汇率" in page_key or "外汇" in page_key or "商品" in page_key or "原油" in page_key:
+        asset_suggestions("fx")
+    else:
+        asset_suggestions("")
+
+    if domain == "数据管理" or dataset in {"sources", "coverage", "jobs"} or "数据" in page_key or "任务" in page_key:
+        add("data-health", "检查数据状态", "请检查当前页面对应的来源、覆盖、最新日期和失败任务，给出用户下一步应做的操作。", "数据与来源")
+        add("data-fix", "告诉我怎么补数", "请按缺数原因给出补数或重试步骤，涉及写入时先说明影响并等待确认。", "数据与来源")
+    else:
+        add("source-check", "数据来源是否最新", f"请核对 {object_text} 当前结果的来源和截止日，并说明是否落后或存在缺数。", "数据与来源")
+    add("available-actions", "有哪些可执行下一步", "请只列出当前页面已经支持的下一步动作，区分只读查询和需要确认的写入操作。", "下一步")
+
+    return items[:6]
+
+
 # ----------------------------------------------------------------
 # 执行上下文 — 由路由从 app.state 注入, 测试可替换为桩对象。
 # ----------------------------------------------------------------

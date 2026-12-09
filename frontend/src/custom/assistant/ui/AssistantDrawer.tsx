@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowDown,
+  ArrowRight,
   Bot,
   Database,
   FlaskConical,
@@ -126,7 +127,7 @@ function DrawerPanel({
   sending: boolean
   messages: DrawerMessages
 }) {
-  const { sessions, activeId } = useAssistantStore()
+  const { sessions, activeId, pageContext } = useAssistantStore()
   const researchContext = useResearchContext()
   const [status, setStatus] = useState<AssistantStatus | null>(null)
   const [suggests, setSuggests] = useState<QuickSuggest[]>([])
@@ -139,9 +140,17 @@ function DrawerPanel({
   useEffect(() => {
     let cancelled = false
     fetchAssistantStatus().then(s => { if (!cancelled) setStatus(s) }).catch(() => {})
-    fetchAssistantSuggests().then(list => { if (!cancelled) setSuggests(list) }).catch(() => {})
     return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const context = researchContext ?? (Object.keys(pageContext).length ? pageContext : undefined)
+    fetchAssistantSuggests(context).then(list => {
+      if (!cancelled) setSuggests(list)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [pageContext, researchContext])
 
   // 窗口缩放后重新夹取宽度, 保证面板不越出视口。
   useEffect(() => {
@@ -559,10 +568,13 @@ function MessageList({
 
 /** 空会话建议分组的图标 (后端 suggests 的 group 字段驱动, 未匹配时兜底)。 */
 const SUGGEST_GROUP_ICONS: Record<string, typeof TrendingUp> = {
+  当前页面: Sparkles,
   行情与大盘: TrendingUp,
   我的与个股: Star,
   策略与信号: FlaskConical,
   数据与扩展: Database,
+  数据与来源: Database,
+  下一步: ArrowRight,
 }
 
 function EmptyState({ status, suggests }: { status: AssistantStatus | null; suggests: QuickSuggest[] }) {

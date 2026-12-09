@@ -2,7 +2,8 @@
 
 POST /api/custom/assistant/chat      NDJSON 事件流(协议见模块 __init__)
 GET  /api/custom/assistant/status     供应商配置状态(前端门控展示)
-GET  /api/custom/assistant/suggests   空会话快捷指令
+GET  /api/custom/assistant/suggests   旧版全局快捷指令
+POST /api/custom/assistant/suggests   按当前页面上下文生成快捷指令
 GET  /api/custom/assistant/sessions   会话历史(服务端, 跨设备)
 PUT  /api/custom/assistant/sessions   会话历史整体保存(前端防抖写入)
 POST /api/custom/assistant/actions/{call_id}/decision
@@ -56,6 +57,10 @@ class AssistantContext(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[HistoryMessage] = Field(min_length=1, max_length=200)
+    context: AssistantContext | None = None
+
+
+class SuggestRequest(BaseModel):
     context: AssistantContext | None = None
 
 
@@ -124,6 +129,11 @@ def build_router() -> APIRouter:
     @router.get("/suggests")
     def suggests() -> dict:
         return {"suggests": assistant_tools.QUICK_SUGGESTS}
+
+    @router.post("/suggests")
+    def suggests_for_page(req: SuggestRequest) -> dict:
+        context = req.context.model_dump() if req.context else None
+        return {"suggests": assistant_tools.suggestions_for_context(context)}
 
     @router.get("/sessions")
     def sessions(request: Request) -> dict:
