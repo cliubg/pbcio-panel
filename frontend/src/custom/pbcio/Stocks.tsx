@@ -555,11 +555,11 @@ function CnStockResearch({
       </div>
       {history.isLoading ? <Notice loading /> : <Metrics items={[
         { label: '最近有效收盘', value: <>{formatNumber(latestClose, latestClose !== null && latestClose < 10 ? 4 : 2)} <span className="text-sm font-normal">{currency}</span></>, note: `${String(latest?.date || latestPublishedDate || '—')} · ${basisLabel(priceBasis)}` },
-        { label: '所选区间变化', value: percent(periodReturn === undefined ? null : numeric(periodReturn)! * 100), note: `${start} 至 ${end}` },
+        { label: '所选区间变化', value: periodReturn === null ? '—' : percent(periodReturn * 100), note: rows.length ? `${start} 至 ${end}` : '无有效观察' },
         { label: '年化波动', value: volatility === null ? '—' : `${volatility.toFixed(2)}%`, note: '按实际相邻收盘收益计算，年化因子 252' },
         { label: '最大回撤', value: maxDrawdown === null ? '—' : percent(maxDrawdown * 100), note: '所选区间峰值至谷值' },
       ]} />}
-      {history.error && <Notice error={history.error} />}
+      {history.error && <div className="space-y-2"><Notice error={history.error} /><Button onClick={() => { void history.refetch() }}>重试日线</Button></div>}
       {!history.isLoading && !history.error && !rows.length && (
         <Notice empty={latestDate
           ? `${start} 至 ${end} 与已发布日期没有交集。最近有效日为 ${latestDate}，可查看最近一年。`
@@ -591,6 +591,7 @@ function CnStockResearch({
             : '—',
         }))} columns={[['date', '交易日'], ['close', '收盘价'], ['close_change_pct', '较前一交易日（%）'], ['volume', '成交量'], ['source', '来源'], ['price_basis', '价格口径']]} /></div>
       </details>}
+      {technical.error && <div className="space-y-2"><Notice error={technical.error} /><Button onClick={() => { void technical.refetch() }}>重试技术</Button></div>}
     </section>
 
     <section aria-label="财务摘要与基准比较" className="space-y-4">
@@ -633,7 +634,7 @@ function CnStockResearch({
             </div>)}
           </div>}
           {!!commonSeries.length && <div className="mt-3"><ComparisonChart series={commonSeries} scope={`${symbol}-${benchmarkSymbol}-common`} /></div>}
-          {compare.error && <Notice error={compare.error} />}
+          {compare.error && <div className="space-y-2"><Notice error={compare.error} /><Button onClick={() => { void compare.refetch() }}>重试比较</Button></div>}
         </>}
         {compare.data?.warnings?.map(warning => <p key={warning} className="mt-2 text-xs text-secondary">{warning}</p>)}
         <p className="mt-2 text-xs text-secondary">共同日期才纳入归一走势。股票与基准保留各自原币和价基，未做汇率转换，不把收益版本差异直接解释为超额收益。</p>
@@ -651,8 +652,14 @@ function CnStockResearch({
         <div><dt className="inline text-muted">覆盖 </dt><dd className="inline">{coverageRow ? `${coverageRow.rows} 行 · ${coverageRow.first_date || '—'} 至 ${coverageRow.last_date || '—'}` : rows.length ? `${rows.length} 行 · ${String(history.data?.summary.start_date || rows[0]?.date)} 至 ${String(history.data?.summary.end_date || latest?.date)}` : '尚无可用覆盖'}</dd></div>
       </dl>
       {source?.issues?.map((issue, index) => <p key={index} className="text-xs text-amber-600 dark:text-amber-400">{String(issue.message || issue.status || '来源问题待核')}</p>)}
-      {(sources.error || coverage.error) && <Notice error={sources.error || coverage.error} />}
-      {uiState === 'partial' && <p className="text-xs text-amber-600 dark:text-amber-400">部分模块失败，已成功的历史与技术结果继续保留。可分别重试来源、覆盖或基准比较。</p>}
+      {(sources.error || coverage.error) && <div className="space-y-2">
+        <Notice error={sources.error || coverage.error} />
+        <div className="flex flex-wrap gap-2">
+          {sources.error && <Button onClick={() => { void sources.refetch() }}>重试来源</Button>}
+          {coverage.error && <Button onClick={() => { void coverage.refetch() }}>重试覆盖</Button>}
+        </div>
+      </div>}
+      {uiState === 'partial' && <p className="text-xs text-amber-600 dark:text-amber-400">部分模块失败，已成功的历史与技术结果继续保留。使用对应模块的重试入口，不重置整页。</p>}
     </section>
 
     <section aria-label="页面 AI" className="space-y-3 rounded-card border border-border bg-surface p-4">
@@ -660,8 +667,9 @@ function CnStockResearch({
         <span className="text-xs text-secondary">{symbol} · {start} 至 {end} · {basisLabel(priceBasis)} · daily · generation {generation ?? '—'}</span>
       </div>
       {!assistantReady && <p className="text-xs text-secondary">{assistant.isLoading ? '正在读取模型状态…' : '配置模型后可直接运行下方快捷问题。'}<Link to="/settings?tab=ai" className="ml-2 text-accent underline">去配置模型</Link></p>}
-      <div className="flex flex-wrap gap-2">
+      <div aria-label="页面 AI 问题" className="grid min-w-0 max-w-full grid-cols-1 gap-2">
         {pageQuestions.map(question => <Button key={question.id} disabled={!assistantReady} title={assistantReady ? undefined : '配置模型后方可发送'}
+          wrap
           onClick={() => { if (assistantReady) openPageAssistant(question.prompt) }}>
           {question.action ? '动作 · ' : '只读 · '}{question.label}
         </Button>)}

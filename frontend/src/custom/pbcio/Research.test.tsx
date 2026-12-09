@@ -297,6 +297,83 @@ it('keeps the page object, source, manual favorite and question previews visible
   expect(api.pbcioFavorite).not.toHaveBeenCalled()
 })
 
+it('uses a full-width wrapping question card layout for the 390px page AI group', async () => {
+  const { symbol } = installCnStockFixture({ configured: false })
+  const originalWidth = window.innerWidth
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+
+  const questions = host.querySelector('[aria-label="页面 AI 问题"]')!
+  expect(questions.className).toContain('grid-cols-1')
+  expect(questions.className).toContain('max-w-full')
+  const buttons = [...questions.querySelectorAll<HTMLButtonElement>('button')]
+  expect(buttons.length).toBeGreaterThanOrEqual(4)
+  expect(buttons.every(button => button.style.whiteSpace === 'normal')).toBe(true)
+  expect(buttons.every(button => button.textContent?.includes('当前') || button.textContent?.includes('比较') || button.textContent?.includes('把当前股票'))).toBe(true)
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+})
+
+it('renders no interval return when the selected range has no valid observation', async () => {
+  const { symbol } = installCnStockFixture()
+  const original = vi.mocked(api.pbcioObservations).getMockImplementation()!
+  vi.mocked(api.pbcioObservations).mockImplementation(async (dataset, params = {}) => {
+    if (dataset === 'daily' && params.start_date) {
+      return { symbol, dataset, rows: [], summary: {}, generation: 87, source: 'tushare' }
+    }
+    return original(dataset, params)
+  })
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  expect(conclusion.textContent).toContain('所选区间变化')
+  expect(conclusion.textContent).toContain('—')
+  expect(conclusion.textContent).toContain('没有交集')
+  expect(conclusion.textContent).not.toContain('0.00%')
+})
+
+it('retries a failed daily query without removing the stock object, source or error context', async () => {
+  const { symbol } = installCnStockFixture()
+  const original = vi.mocked(api.pbcioObservations).getMockImplementation()!
+  let historyCalls = 0
+  vi.mocked(api.pbcioObservations).mockImplementation(async (dataset, params = {}) => {
+    if (dataset === 'daily' && params.start_date) {
+      historyCalls += 1
+      if (historyCalls === 1) throw new Error('日线暂不可用')
+    }
+    return original(dataset, params)
+  })
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+  expect(host.textContent).toContain('日线暂不可用')
+  expect(host.querySelector('[aria-label="研究对象与条件"]')?.textContent).toContain('贵州茅台')
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('Tushare')
+
+  const retry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试日线')!
+  await act(async () => retry.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(historyCalls).toBe(2)
+  expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('区间')
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('Tushare')
+})
+
+it('retries a failed comparison module while preserving successful daily and source modules', async () => {
+  const { symbol } = installCnStockFixture()
+  vi.mocked(api.pbcioCompare).mockRejectedValue(new Error('比较服务暂不可用'))
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+  expect(api.pbcioCompare).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('115.00')
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('Tushare')
+  expect(host.textContent).toContain('比较服务暂不可用')
+  expect(host.textContent).toContain('部分模块失败')
+
+  const retry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试比较')!
+  await act(async () => retry.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(api.pbcioCompare).toHaveBeenCalledTimes(2)
+  expect(host.textContent).toContain('比较服务暂不可用')
+  expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('115.00')
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('Tushare')
+})
+
 it('cancels favorite preview without writing and clears it when page conditions change', async () => {
   const { symbol } = installCnStockFixture()
   await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
