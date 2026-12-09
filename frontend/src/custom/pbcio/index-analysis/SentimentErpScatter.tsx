@@ -92,7 +92,7 @@ export function SentimentErpScatter({ benchmarks, bondMarket }: {
           const label = pair.benchmark.name
           return <g key={pair.benchmark.symbol}>
             <circle cx={x(score)} cy={y(percentile)} r={7} fill={color} opacity={0.86}>
-              <title>{label} · 恐贪 {score.toFixed(1)}（{pair.sentiment.label || '未标注'}） · ERP 分位 {percentile.toFixed(1)}%</title>
+              <title>{label} · 恐贪 {score.toFixed(1)}（{pair.sentiment.label || '未标注'}），恐贪截止 {pair.sentiment.as_of || '未提供'} · ERP 分位 {percentile.toFixed(1)}%，ERP 截止 {pair.erp.latest_date || '未提供'}</title>
             </circle>
             <text x={x(score)} y={y(percentile) - 11} textAnchor="middle" className="fill-current text-[9px] text-secondary">{label}</text>
           </g>
@@ -100,6 +100,27 @@ export function SentimentErpScatter({ benchmarks, bondMarket }: {
         <text x={left} y={height - 24} className="fill-current text-[9px] text-muted">恐贪低位</text>
         <text x={width - right} y={top + 10} textAnchor="end" className="fill-current text-[9px] text-muted">恐贪高位</text>
       </svg>
+      <ul className="mt-2 divide-y divide-border rounded-lg border border-border" aria-label="散点数据点与截止日期">
+        {pairs.map(pair => {
+          const score = Number(pair.sentiment.score)
+          const percentile = Number(pair.erp.percentile)
+          const dateMismatch = Boolean(
+            pair.sentiment.as_of
+            && pair.erp.latest_date
+            && pair.sentiment.as_of !== pair.erp.latest_date,
+          )
+          return (
+            <li key={pair.benchmark.symbol} className="grid gap-1 px-2 py-1.5 text-[10px] leading-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)] md:gap-3">
+              <span className="font-medium text-foreground">{pair.benchmark.name}</span>
+              <span className="text-secondary">恐贪 {score.toFixed(1)}（{pair.sentiment.label || '未标注'}） · 恐贪截止 {pair.sentiment.as_of || '未提供'}</span>
+              <span className="text-secondary">
+                ERP 分位 {percentile.toFixed(1)}% · ERP 截止 {pair.erp.latest_date || '未提供'}
+                {dateMismatch && <span className="ml-2 text-warning">日期不一致，未合并或外推</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
       <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-muted">
         <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full" style={{ backgroundColor: MARKET_COLORS.CN }} />A股宽基</span>
         <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full" style={{ backgroundColor: MARKET_COLORS.US }} />美股宽基</span>

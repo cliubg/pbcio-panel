@@ -483,11 +483,17 @@ def cross_market_erp(
 def _sentiment_matrix_cell(
     daily_rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    missing_datasets = []
+    if not daily_rows:
+        missing_datasets.append("daily")
+    if not bond_rows:
+        missing_datasets.append("yield_curve")
     result = fear_greed(daily_rows, bond_rows)
     if not result.get("available"):
         return {
             "available": False,
             "reason": result.get("reason") or "恐贪指数不可计算",
+            "missing_datasets": missing_datasets,
         }
     return {
         "available": True,
@@ -497,6 +503,7 @@ def _sentiment_matrix_cell(
         "observations": result.get("observations"),
         "daily_sources": sorted({str(row.get("source")) for row in daily_rows if row.get("source")}),
         "bond_sources": sorted({str(row.get("source")) for row in bond_rows if row.get("source")}),
+        "missing_datasets": missing_datasets,
     }
 
 

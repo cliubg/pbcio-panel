@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { ErpMatrixCell, IndexRiskMatrix } from '@/lib/pbcioTypes'
+import type { ErpMatrixCell, FearGreedMatrixCell, IndexRiskMatrix } from '@/lib/pbcioTypes'
 import { Notice, inputClass } from '../ui'
 import { SentimentErpScatter } from './SentimentErpScatter'
 
@@ -37,17 +37,32 @@ function sourceLink(benchmark: Benchmark, cell: ErpMatrixCell): string {
   })
 }
 
-function sentimentSourceLink(benchmark: Benchmark, bondMarket: BondMarket): string {
-  const sentiment = benchmark.sentiment?.[bondMarket]
-  const dataset = sentiment?.reason?.includes('日线') || sentiment?.reason?.includes('交易日')
-    ? 'daily'
-    : 'yield_curve'
-  return '/settings?' + new URLSearchParams({
+type MissingDataset = NonNullable<FearGreedMatrixCell['missing_datasets']>[number]
+
+const DATASET_LABELS: Record<MissingDataset, string> = {
+  daily: '指数日线',
+  yield_curve: '收益率曲线',
+}
+
+function routingSourceLink(dataset?: MissingDataset, symbol?: string): string {
+  const params = new URLSearchParams({
     tab: 'data-sources',
     source_view: 'routing',
-    dataset,
-    symbol: dataset === 'daily' ? benchmark.symbol : '',
   })
+  if (dataset) params.set('dataset', dataset)
+  if (symbol) params.set('symbol', symbol)
+  return '/settings?' + params
+}
+
+function sentimentSourceLinks(benchmark: Benchmark, sentiment?: FearGreedMatrixCell) {
+  if (!sentiment || sentiment.missing_datasets === undefined) {
+    return [{ key: 'general', label: '通用数据源', to: routingSourceLink() }]
+  }
+  return sentiment.missing_datasets.map(dataset => ({
+    key: dataset,
+    label: DATASET_LABELS[dataset],
+    to: routingSourceLink(dataset, dataset === 'daily' ? benchmark.symbol : undefined),
+  }))
 }
 
 function CombinationDetail({ benchmark, bondMarket, cell }: {
@@ -143,7 +158,15 @@ export function RiskMatrix({ matrix, loading, error }: {
   const benchmarks = matrix?.benchmarks ?? []
   const selected = benchmarks.find(item => item.symbol === symbol) || benchmarks[0]
   const missing = benchmarks.filter(item => !item.combinations[bondMarket].available)
-  const sentimentMissing = benchmarks.filter(item => !item.sentiment?.[bondMarket]?.available)
+  const sentimentIssues = benchmarks.flatMap(benchmark => {
+    const sentiment = benchmark.sentiment?.[bondMarket]
+    if (sentiment?.available && !sentiment.missing_datasets?.length) return []
+    return [{
+      benchmark,
+      sentiment,
+      links: sentimentSourceLinks(benchmark, sentiment),
+    }]
+  })
   return (
     <section className="rounded-lg border border-border p-3" aria-label="宽基股债收益差自由组合">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -184,11 +207,27 @@ export function RiskMatrix({ matrix, loading, error }: {
                 to={sourceLink(item, item.combinations[bondMarket])}>{item.name} · 去补数 ↗</Link>)}
             </div>
           )}
-          {sentimentMissing.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-[10px] text-secondary">
-              <span>当前债券腿下缺恐贪：</span>
-              {sentimentMissing.map(item => <Link key={item.symbol} className="rounded-full border border-warning/30 bg-warning/5 px-2 py-1 text-warning hover:underline"
-                to={sentimentSourceLink(item, bondMarket)}>{item.name} · 去补数 ↗</Link>)}
+          {sentimentIssues.length > 0 && (
+            <div className="space-y-1 text-[10px] text-secondary">
+              <div>恐贪输入待补：</div>
+              <div className="flex flex-wrap items-center gap-2">
+                {sentimentIssues.map(({ benchmark: item, sentiment, links }) => (
+                  <div key={item.symbol} className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/5 px-2 py-1 text-warning">
+                    <span>{item.name}</span>
+                    {sentiment?.reason && <span className="max-w-72 text-secondary">{sentiment.reason}</span>}
+                    {links.map(link => (
+                      <Link
+                        key={link.key}
+                        to={link.to}
+                        aria-label={`${item.name} · ${link.key === 'general' ? link.label : `补${link.label}`}`}
+                        className="underline hover:no-underline"
+                      >
+                        {link.key === 'general' ? link.label : `补${link.label}`} ↗
+                      </Link>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
           <p className="text-[10px] leading-4 text-muted">{matrix.note}</p>

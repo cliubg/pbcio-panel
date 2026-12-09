@@ -264,6 +264,7 @@ export interface FearGreedMatrixCell {
   observations?: number
   daily_sources?: string[]
   bond_sources?: string[]
+  missing_datasets?: Array<'daily' | 'yield_curve'>
 }
 
 export interface IndexRiskMatrix {

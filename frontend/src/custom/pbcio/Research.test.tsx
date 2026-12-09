@@ -614,6 +614,7 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('74.5%')
   expect(host.textContent).toContain('+0.68σ')
+  expect(vi.mocked(api.pbcioIndexRiskMatrix)).toHaveBeenCalledTimes(1)
   const benchmarkSelect = host.querySelector<HTMLSelectElement>('[aria-label="ERP宽基指数"]')!
   const bondSelect = host.querySelector<HTMLSelectElement>('[aria-label="ERP国债基准"]')!
   await act(async () => {
@@ -624,6 +625,53 @@ it('renders ERP decomposition, valuation lag and the four-combination broad inde
   })
   expect(host.textContent).toContain('标普500 × 美债 10Y')
   expect(host.textContent).toContain('-0.94%')
+})
+
+it('routes missing fear-greed inputs by stable dataset fields and falls back for legacy responses', async () => {
+  vi.mocked(api.pbcioIndexRiskMatrix).mockResolvedValue({
+    available: false,
+    generation: 68,
+    note: '缺失输入保持显式。',
+    benchmarks: [
+      {
+        symbol: 'MULTI.SH', name: '双缺指数', market: 'CN',
+        combinations: { CN: { available: true, latest: 3.2, latest_date: '2026-12-08', percentile: 50 }, US: { available: false } },
+        sentiment: {
+          CN: { available: false, reason: '中文原因不参与来源路由', missing_datasets: ['daily', 'yield_curve'] },
+          US: { available: false },
+        },
+      },
+      {
+        symbol: 'LEGACY.SH', name: '旧响应指数', market: 'CN',
+        combinations: { CN: { available: true, latest: 2.1, latest_date: '2026-12-08', percentile: 40 }, US: { available: false } },
+        sentiment: {
+          CN: { available: false, reason: '日线为空，但旧响应没有稳定字段' },
+          US: { available: false },
+        },
+      },
+      {
+        symbol: 'SHORT.SH', name: '样本不足指数', market: 'CN',
+        combinations: { CN: { available: true, latest: 1.5, latest_date: '2026-12-08', percentile: 30 }, US: { available: false } },
+        sentiment: {
+          CN: { available: false, reason: '至少需要 130 个交易日', missing_datasets: [] },
+          US: { available: false },
+        },
+      },
+    ],
+  })
+
+  await mount(<IndexAnalysisPanel symbol="MULTI.SH" name="双缺指数" />, '/research/indices?market=CN&symbol=MULTI.SH')
+
+  const daily = host.querySelector<HTMLAnchorElement>('a[aria-label="双缺指数 · 补指数日线"]')
+  const curve = host.querySelector<HTMLAnchorElement>('a[aria-label="双缺指数 · 补收益率曲线"]')
+  const legacy = host.querySelector<HTMLAnchorElement>('a[aria-label="旧响应指数 · 通用数据源"]')
+  expect(daily?.getAttribute('href')).toContain('dataset=daily')
+  expect(daily?.getAttribute('href')).toContain('symbol=MULTI.SH')
+  expect(curve?.getAttribute('href')).toContain('dataset=yield_curve')
+  expect(legacy?.getAttribute('href')).toContain('/settings?tab=data-sources&source_view=routing')
+  expect(legacy?.getAttribute('href')).not.toContain('dataset=')
+  expect(host.querySelector('a[aria-label="样本不足指数 · 补指数日线"]')).toBeNull()
+  expect(host.textContent).toContain('至少需要 130 个交易日')
 })
 
 it('opens an index detail from the full directory and returns without losing its filters', async () => {

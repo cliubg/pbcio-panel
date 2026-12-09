@@ -370,6 +370,7 @@ def test_cross_market_risk_matrix_pairs_fear_greed_with_the_same_bond_leg():
     assert sentiment["CN"]["as_of"] == daily_rows(300)[-1]["date"]
     assert sentiment["CN"]["daily_sources"] == ["test"]
     assert sentiment["CN"]["bond_sources"] == ["test"]
+    assert sentiment["CN"]["missing_datasets"] == []
     assert by_symbol["SPX.US"]["sentiment"]["CN"]["available"] is True
 
 
@@ -382,7 +383,33 @@ def test_cross_market_risk_matrix_preserves_sentiment_gap():
 
     by_symbol = {benchmark["symbol"]: benchmark for benchmark in result["benchmarks"]}
     assert by_symbol["SPX.US"]["sentiment"]["CN"]["available"] is False
+    assert by_symbol["SPX.US"]["sentiment"]["CN"]["missing_datasets"] == ["daily"]
     assert "130" in by_symbol["SPX.US"]["sentiment"]["CN"]["reason"]
+
+
+def test_cross_market_risk_matrix_uses_only_empty_datasets_for_source_routing():
+    daily = {
+        "000300.SH": daily_rows(300),
+        "000905.SH": daily_rows(100),
+        "SPX.US": [],
+    }
+    result = cross_market_risk_matrix(
+        {
+            "000300.SH": valuation_rows(pe=20.0),
+            "000905.SH": valuation_rows(pe=18.0),
+            "SPX.US": valuation_rows(pe=25.0),
+        },
+        daily,
+        {"CN": bond_rows(level=2.0), "US": []},
+    )
+
+    by_symbol = {benchmark["symbol"]: benchmark for benchmark in result["benchmarks"]}
+    assert by_symbol["SPX.US"]["sentiment"]["CN"]["missing_datasets"] == ["daily"]
+    assert by_symbol["SPX.US"]["sentiment"]["US"]["missing_datasets"] == ["daily", "yield_curve"]
+    assert by_symbol["000300.SH"]["sentiment"]["US"]["missing_datasets"] == ["yield_curve"]
+    assert by_symbol["000905.SH"]["sentiment"]["CN"]["available"] is False
+    assert by_symbol["000905.SH"]["sentiment"]["CN"]["missing_datasets"] == []
+    assert "130" in by_symbol["000905.SH"]["sentiment"]["CN"]["reason"]
 
 
 def test_cross_market_index_overview_rebases_all_markets_on_common_published_dates():
