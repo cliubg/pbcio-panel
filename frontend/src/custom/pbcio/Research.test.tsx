@@ -8,6 +8,7 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import * as aiReportStore from '@/lib/aiReportStore'
+import { toast } from '@/components/Toast'
 import { Funds } from './Funds'
 import { IndexResearch, Stocks } from './Stocks'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
@@ -64,6 +65,7 @@ beforeEach(() => {
   assistantStore.setPageContext.mockClear()
   assistantStore.openAssistant.mockClear()
   assistantStore.sendMessage.mockClear()
+  vi.mocked(toast).mockClear()
   vi.spyOn(api, 'pbcioCatalog').mockResolvedValue({ items: [], total: 0, categories: ['债券型-中短债'] })
   vi.spyOn(api, 'pbcioObservations').mockResolvedValue({ symbol: '', dataset: '', rows: [], summary: {}, generation: 1 })
   vi.spyOn(api, 'pbcioSources').mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
@@ -73,6 +75,7 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioFavorites').mockResolvedValue({ symbols: [] })
   vi.spyOn(api, 'pbcioFavorite').mockResolvedValue({})
   vi.spyOn(api, 'financialMetrics').mockResolvedValue({ data: [] })
+  vi.spyOn(api, 'financialStatus').mockResolvedValue({ available: true, tables: {}, last_sync: {} })
   vi.spyOn(api, 'financialIncome').mockResolvedValue({ data: [] })
   vi.spyOn(api, 'financialBalanceSheet').mockResolvedValue({ data: [] })
   vi.spyOn(api, 'financialCashFlow').mockResolvedValue({ data: [] })
@@ -136,6 +139,15 @@ afterEach(async () => {
 async function mount(component: React.ReactNode, path: string) {
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><QueryClientProvider client={client}>{component}</QueryClientProvider></MemoryRouter>))
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+}
+
+function visibleText(element: Element): string {
+  const clone = element.cloneNode(true) as Element
+  for (const details of clone.querySelectorAll('details:not([open])')) {
+    const summary = details.querySelector(':scope > summary')
+    details.replaceChildren(...(summary ? [summary.cloneNode(true)] : []))
+  }
+  return clone.textContent ?? ''
 }
 
 function installCnStockFixture({ configured = true }: { configured?: boolean } = {}) {
@@ -278,6 +290,8 @@ it('keeps the A-share C3 modules in order and puts the current stock question fi
   const pageAi = host.querySelector('[aria-label="页面 AI"]')!
   const firstQuestion = pageAi.querySelector('button')
   expect(firstQuestion?.textContent).toContain('当前股票最近走势')
+  expect(host.textContent).toContain('可以继续')
+  expect(host.textContent).not.toContain('下一步与动作')
 })
 
 it('keeps the page object, source, manual favorite and question previews visible without a configured model', async () => {
@@ -344,6 +358,10 @@ it('retries a failed daily query without removing the stock object, source or er
     return original(dataset, params)
   })
   await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+  const visible = visibleText(host)
+  expect(visible).toContain('历史行情暂时无法读取')
+  expect(visible).toContain('请重试，或前往“来源与更新”检查数据源配置')
+  expect(visible).not.toContain('日线暂不可用')
   expect(host.textContent).toContain('日线暂不可用')
   expect(host.querySelector('[aria-label="研究对象与条件"]')?.textContent).toContain('贵州茅台')
   expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('Tushare')
@@ -363,6 +381,10 @@ it('retries a failed comparison module while preserving successful daily and sou
   expect(api.pbcioCompare).toHaveBeenCalledTimes(1)
   expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('115.00')
   expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('Tushare')
+  const visible = visibleText(host)
+  expect(visible).toContain('股票与基准比较暂时无法读取')
+  expect(visible).toContain('已成功的行情和来源结果仍保留')
+  expect(visible).not.toContain('比较服务暂不可用')
   expect(host.textContent).toContain('比较服务暂不可用')
   expect(host.textContent).toContain('部分模块失败')
 
@@ -412,7 +434,7 @@ it('previews a manual favorite before POST and only reports success after GET re
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
   expect(api.pbcioFavorite).toHaveBeenCalledExactlyOnceWith(symbol, true)
   expect(api.pbcioFavorites).toHaveBeenCalledTimes(2)
-  expect(host.textContent).toContain('已关注 · Tushare GET 已回读')
+  expect(host.textContent).toContain('已确认关注成功，来源为 Tushare')
   expect(getResearchContext()?.action_ids).toEqual([])
 })
 
@@ -425,14 +447,15 @@ it('does not claim favorite success when the post-write GET readback omits the s
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入关注')!.click())
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '确认加入关注')!.click())
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
-  expect(host.querySelector('[aria-label="关注动作预览"]')?.textContent).toContain('GET 回读未包含当前股票')
-  expect(host.textContent).not.toContain('已关注 · Tushare GET 已回读')
+  expect(host.querySelector('[aria-label="关注动作预览"]')?.textContent).toContain('关注结果未能确认')
+  expect(host.querySelector('[aria-label="关注结果技术详情"]')?.textContent).toContain('GET 回读未包含当前股票')
+  expect(host.textContent).not.toContain('已确认关注成功，来源为 Tushare')
   expect(getResearchContext()?.action_ids).toEqual(['research_favorite'])
 })
 
 it.each([
-  ['already followed', () => Promise.resolve({ symbols: ['600519.SH'] }), '已关注 · Tushare GET 已回读'],
-  ['read failed', () => Promise.reject(new Error('关注状态不可用')), '关注状态 GET 读取失败'],
+  ['already followed', () => Promise.resolve({ symbols: ['600519.SH'] }), '已确认关注成功，来源为 Tushare'],
+  ['read failed', () => Promise.reject(new Error('关注状态不可用')), '无法确认关注状态，本次操作未保存，请重试'],
 ] as const)('keeps favorite actions fail closed when state is %s', async (_name, readback, expectedText) => {
   const { symbol } = installCnStockFixture()
   vi.mocked(api.pbcioFavorites).mockImplementation(readback)
@@ -514,6 +537,81 @@ it('uses shared accent semantic tokens for the financial AI entry and historical
   expect(reanalyze.className).toContain('accent')
   expect(reanalyze.className).not.toMatch(/purple|fuchsia/)
   expect(host.querySelector('.bg-purple-400\\/12')).toBeNull()
+})
+
+it('disables the financial analysis entry and shows the configuration link without a model', async () => {
+  const { symbol } = installCnStockFixture({ configured: false })
+  const findReport = vi.spyOn(aiReportStore, 'findLatestHistoryReport')
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&view=financial&statement=metrics`)
+
+  const aiButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('AI 财务分析'))!
+  expect(aiButton.disabled).toBe(true)
+  expect(host.textContent).toContain('配置模型后使用财务分析')
+  expect(host.querySelector('a[href="/settings?tab=ai"]')).not.toBeNull()
+  await act(async () => aiButton.click())
+  expect(findReport).not.toHaveBeenCalled()
+})
+
+it('turns a financial 403 into an actionable business error and keeps the raw exception in details', async () => {
+  const { symbol } = installCnStockFixture()
+  vi.mocked(api.financialMetrics).mockRejectedValue(new Error('403 Forbidden: provider capability missing'))
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&view=financial&statement=metrics`)
+
+  const visible = visibleText(host)
+  expect(visible).toContain('当前数据源暂不支持财务报表')
+  expect(visible).toContain('可查看配置或切换来源')
+  expect(visible).not.toContain('403 Forbidden')
+  const details = host.querySelector('[aria-label="财务错误技术详情"]')
+  expect(details?.textContent).toContain('403 Forbidden: provider capability missing')
+})
+
+it('does not request financial rows or emit a raw capability toast when financial status is unavailable', async () => {
+  const { symbol } = installCnStockFixture()
+  vi.mocked(api.financialStatus).mockResolvedValue({ available: false, tables: {}, last_sync: {} })
+  vi.mocked(api.financialMetrics).mockRejectedValue(new Error('capability not available: financial; configure a source'))
+  vi.mocked(api.financialIncome).mockRejectedValue(new Error('capability not available: financial; configure a source'))
+  vi.mocked(api.financialBalanceSheet).mockRejectedValue(new Error('capability not available: financial; configure a source'))
+  vi.mocked(api.financialCashFlow).mockRejectedValue(new Error('capability not available: financial; configure a source'))
+  vi.mocked(api.financialShares).mockRejectedValue(new Error('capability not available: financial; configure a source'))
+
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&view=financial&statement=metrics`)
+
+  expect(api.financialMetrics).not.toHaveBeenCalled()
+  expect(api.financialIncome).not.toHaveBeenCalled()
+  expect(api.financialBalanceSheet).not.toHaveBeenCalled()
+  expect(api.financialCashFlow).not.toHaveBeenCalled()
+  expect(api.financialShares).not.toHaveBeenCalled()
+  expect(toast).not.toHaveBeenCalledWith(expect.stringMatching(/capability not available/i), 'error')
+  const visible = visibleText(host)
+  expect(visible).toContain('当前数据源暂不支持财务报表')
+  expect(visible).toContain('可查看配置或切换来源')
+  expect(visible).not.toContain('capability not available')
+  expect(host.querySelector('a[href="/settings?tab=data-sources"]')).not.toBeNull()
+})
+
+it('keeps user-visible stock copy free of implementation identifiers and prompt internals', async () => {
+  const { symbol } = installCnStockFixture()
+  const originalObservations = vi.mocked(api.pbcioObservations).getMockImplementation()!
+  vi.mocked(api.pbcioObservations).mockImplementation(async (dataset, params = {}) => {
+    const result = await originalObservations(dataset, params)
+    return { ...result, source: result.source === 'tushare' ? 'tsp' : result.source, rows: result.rows.map(row => ({ ...row, source: row.source === 'tushare' ? 'tsp' : row.source })) }
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'tsp', display_name: 'Tushare', datasets: ['daily'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: { daily: 'tsp' }, schedules: [], generation: 87,
+  })
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+
+  const visible = visibleText(host)
+  expect(visible).not.toMatch(/只读|动作 ·|daily|generation|SnapshotRef|revision|GET|fail closed|action[_ ]?id|research_favorite|Q-\d+|(^|\W)tsp(\W|$)/i)
+  expect(visible).toContain('Tushare')
+  expect(host.textContent).not.toMatch(/(^|\W)tsp(\W|$)/i)
+
+  const prompts = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')]
+  for (const button of prompts) await act(async () => button.click())
+  for (const [prompt] of assistantStore.sendMessage.mock.calls) {
+    expect(prompt).not.toMatch(/generation|dataset|SnapshotRef|revision/i)
+  }
 })
 
 it('uses business copy in the stock header and page AI while retaining technical context internally', async () => {

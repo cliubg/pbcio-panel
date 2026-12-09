@@ -105,6 +105,34 @@ export function Notice({ error, loading, empty }: { error?: unknown; loading?: b
   return null
 }
 
+export function ActionableError({ title, action, error, technicalLabel = '错误技术详情', actionLink }: {
+  title: string
+  action: string
+  error: unknown
+  technicalLabel?: string
+  actionLink?: { label: string; to: string }
+}) {
+  const technicalDetail = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : (() => {
+          try {
+            return JSON.stringify(error)
+          } catch {
+            return String(error)
+          }
+        })()
+  return <div role="alert" className="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm">
+    <div className="font-medium text-danger">{title}</div>
+    <div className="mt-1 text-secondary">{action}{actionLink && <> <Link to={actionLink.to} className="text-accent underline">{actionLink.label}</Link></>}</div>
+    {technicalDetail && <details aria-label={technicalLabel} className="mt-2 text-xs text-secondary">
+      <summary className="cursor-pointer text-accent">查看技术详情</summary>
+      <code className="mt-1 block whitespace-pre-wrap break-words">{technicalDetail}</code>
+    </details>}
+  </div>
+}
+
 export function displayValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '—'
   if (typeof value === 'number') return Number.isFinite(value) ? value.toLocaleString('zh-CN', { maximumFractionDigits: 6 }) : '—'

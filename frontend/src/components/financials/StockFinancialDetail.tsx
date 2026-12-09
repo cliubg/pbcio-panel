@@ -1,24 +1,23 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { usePageContext } from '@/lib/researchContext'
 import type { AssistantContext } from '@/custom/assistant/client'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CalendarDays, TrendingUp, FileText, Wallet, Activity, Sparkles, AlertTriangle, Loader2, ChartPie } from 'lucide-react'
-import {
-  useFinancialMetrics,
-  useFinancialIncome,
-  useFinancialBalanceSheet,
-  useFinancialCashFlow,
-  useFinancialShares,
-} from '@/lib/useFinancials'
+import { api } from '@/lib/api'
+import { FINANCIAL_QK, financialMetricsQueryOptions, useFinancialStatus } from '@/lib/useFinancials'
 import { fmtPrice, fmtBigNum, fmtDate } from '@/lib/format'
 import { Skeleton } from '@/components/data/Skeleton'
 import { startAnalysis, findLatestHistoryReport, openHistoryReport } from '@/lib/aiReportStore'
 import { toast } from '@/components/Toast'
+import { ActionableError } from '@/custom/pbcio/ui'
 
 interface Props {
   symbol: string
   name: string
   parentContext?: AssistantContext
+  assistantReady?: boolean
+  assistantLoading?: boolean
 }
 
 type TabKey = 'metrics' | 'income' | 'balance_sheet' | 'cash_flow' | 'shares'
@@ -122,14 +121,19 @@ function formatValue(v: number | null | undefined, fmt: FmtType): string {
   }
 }
 
-export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
+function isCapabilityError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error || '')
+  return /403|forbidden|permission|capabilit|权限|能力/i.test(message)
+}
+
+export function StockFinancialDetail({ symbol, name, parentContext, assistantReady, assistantLoading = false }: Props) {
   const [tab, setTab] = useState<TabKey>('metrics')
   // AI 分析:点击时检查历史,若已有同标的报告则二次确认
   const [checking, setChecking] = useState(false)
   const [confirmReport, setConfirmReport] = useState<{ id: string; created_at: string; focus: string } | null>(null)
 
   const handleAiClick = async () => {
-    if (checking) return
+    if (checking || assistantLoading || assistantReady === false) return
     setChecking(true)
     try {
       const latest = await findLatestHistoryReport(symbol)
@@ -153,11 +157,33 @@ export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
     if (r.error) toast(r.error, 'error')
   }
 
-  const metrics = useFinancialMetrics(symbol)
-  const income = useFinancialIncome(symbol)
-  const balance = useFinancialBalanceSheet(symbol)
-  const cashFlow = useFinancialCashFlow(symbol)
-  const shares = useFinancialShares(symbol)
+  const financialStatus = useFinancialStatus()
+  const financialEnabled = !!symbol && financialStatus.data?.available === true
+  const metrics = useQuery({ ...financialMetricsQueryOptions(symbol), enabled: financialEnabled })
+  const income = useQuery({
+    queryKey: FINANCIAL_QK.income(symbol),
+    queryFn: () => api.financialIncome(symbol),
+    enabled: financialEnabled,
+    staleTime: 300_000,
+  })
+  const balance = useQuery({
+    queryKey: FINANCIAL_QK.balanceSheet(symbol),
+    queryFn: () => api.financialBalanceSheet(symbol),
+    enabled: financialEnabled,
+    staleTime: 300_000,
+  })
+  const cashFlow = useQuery({
+    queryKey: FINANCIAL_QK.cashFlow(symbol),
+    queryFn: () => api.financialCashFlow(symbol),
+    enabled: financialEnabled,
+    staleTime: 300_000,
+  })
+  const shares = useQuery({
+    queryKey: FINANCIAL_QK.shares(symbol),
+    queryFn: () => api.financialShares(symbol),
+    enabled: financialEnabled,
+    staleTime: 300_000,
+  })
 
   const queryMap = {
     metrics: metrics,
@@ -177,7 +203,13 @@ export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
   // 头部报告期信息取最新一期(优先用当前 tab,兜底用 metrics)
   const latestPeriod = rows[0]?.period_end ?? metrics.data?.data?.[0]?.period_end ?? null
   const periodStart = String(rows[0]?.period_start || '')
-  const financialUiState = current.isLoading ? 'loading' : current.error ? 'error' : rows.length ? 'ready' : 'empty'
+  const financialUiState = financialStatus.isLoading
+    ? 'loading'
+    : financialStatus.error || financialStatus.data?.available === false || current.error
+      ? 'error'
+      : current.isLoading
+        ? 'loading'
+        : rows.length ? 'ready' : 'empty'
   usePageContext({
     ...parentContext,
     page: (parentContext?.page || '资产研究 / 股票') + ' / 财务报表',
@@ -201,6 +233,14 @@ export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
     },
   }, true, 2)
   const latestAnnounce = rows[0]?.announce_date ?? metrics.data?.data?.[0]?.announce_date ?? null
+  const loadingDetails = <div className="space-y-2">
+    {Array.from({ length: 6 }).map((_, i) => (
+      <div key={i} className="flex justify-between">
+        <Skeleton w="w-32" h="h-4" />
+        <Skeleton w="w-20" h="h-4" />
+      </div>
+    ))}
+  </div>
 
   return (
     <div className="rounded-card border border-border bg-surface overflow-hidden">
@@ -213,7 +253,7 @@ export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
         <div className="flex items-center gap-2 ml-auto">
           <button
             onClick={handleAiClick}
-            disabled={checking}
+            disabled={checking || assistantLoading || assistantReady === false}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-btn text-[11px] font-medium border border-accent/30 bg-accent/10 text-accent hover:bg-accent/20 hover:border-accent/40 transition-all shrink-0 disabled:opacity-50"
             title="AI 财务分析"
           >
@@ -231,6 +271,11 @@ export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
           )}
         </div>
       </div>
+      {assistantReady === false && !assistantLoading && (
+        <div className="border-b border-border/60 px-5 py-2 text-xs text-secondary">
+          配置模型后使用财务分析。<a href="/settings?tab=ai" className="ml-1 text-accent underline">去配置模型</a>
+        </div>
+      )}
 
       {/* 标签页 */}
       <div className="flex items-center gap-1 px-3 pt-2 border-b border-border/60 overflow-x-auto">
@@ -256,15 +301,42 @@ export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
 
       {/* 表格内容 */}
       <div className="p-4">
-        {current.isLoading ? (
-          <div className="space-y-2">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="flex justify-between">
-                <Skeleton w="w-32" h="h-4" />
-                <Skeleton w="w-20" h="h-4" />
-              </div>
-            ))}
-          </div>
+        {financialStatus.isLoading ? loadingDetails : financialStatus.error ? (
+          <div className="space-y-2"><ActionableError
+            title="财务来源状态暂时无法读取"
+            action="请重试，或前往数据源配置检查连接。"
+            actionLink={{ label: '前往数据源配置', to: '/settings?tab=data-sources' }}
+            error={financialStatus.error}
+            technicalLabel="财务来源状态技术详情"
+          /><button
+            type="button"
+            onClick={() => { void financialStatus.refetch() }}
+            className="min-h-9 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-overlay"
+          >重试财务状态</button></div>
+        ) : financialStatus.data?.available === false ? (
+          <ActionableError
+            title="当前数据源暂不支持财务报表"
+            action="可查看配置或切换来源。"
+            actionLink={{ label: '前往数据源配置', to: '/settings?tab=data-sources' }}
+            error={null}
+            technicalLabel="财务来源技术详情"
+          />
+        ) : current.isLoading ? loadingDetails : current.error ? (
+          isCapabilityError(current.error)
+            ? <ActionableError
+                title="当前数据源暂不支持财务报表"
+                action="可查看配置或切换来源。"
+                actionLink={{ label: '前往数据源配置', to: '/settings?tab=data-sources' }}
+                error={current.error}
+                technicalLabel="财务错误技术详情"
+              />
+            : <ActionableError
+                title="财务数据暂时无法读取"
+                action="请稍后重试，或前往数据源配置检查连接和权限。"
+                actionLink={{ label: '前往数据源配置', to: '/settings?tab=data-sources' }}
+                error={current.error}
+                technicalLabel="财务错误技术详情"
+              />
         ) : rows.length === 0 ? (
           <div className="py-10 text-center text-xs text-muted">
             暂无{TABS.find(t => t.key === tab)?.label}数据 — 可点击顶部「全部同步」拉取
