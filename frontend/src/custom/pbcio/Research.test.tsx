@@ -310,7 +310,7 @@ it('uses a full-width wrapping question card layout for the 390px page AI group'
   const buttons = [...questions.querySelectorAll<HTMLButtonElement>('button')]
   expect(buttons.length).toBeGreaterThanOrEqual(4)
   expect(buttons.every(button => button.style.whiteSpace === 'normal')).toBe(true)
-  expect(buttons.every(button => button.textContent?.includes('当前') || button.textContent?.includes('比较') || button.textContent?.includes('把当前股票'))).toBe(true)
+  expect(buttons.every(button => button.textContent?.includes('当前') || button.textContent?.includes('比较') || button.textContent?.includes('关注'))).toBe(true)
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
 })
 
@@ -514,6 +514,44 @@ it('uses shared accent semantic tokens for the financial AI entry and historical
   expect(reanalyze.className).toContain('accent')
   expect(reanalyze.className).not.toMatch(/purple|fuchsia/)
   expect(host.querySelector('.bg-purple-400\\/12')).toBeNull()
+})
+
+it('uses business copy in the stock header and page AI while retaining technical context internally', async () => {
+  const { symbol } = installCnStockFixture()
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+
+  const object = host.querySelector('[aria-label="研究对象与条件"]')!
+  const pageAi = host.querySelector('[aria-label="页面 AI"]')!
+  expect(object.textContent).not.toContain('数据集 daily')
+  expect(object.textContent).not.toContain('generation')
+  expect(pageAi.textContent).not.toContain('只读')
+  expect(pageAi.textContent).not.toContain('动作 ·')
+  expect(pageAi.textContent).not.toContain('daily')
+  expect(pageAi.textContent).not.toContain('generation')
+  expect(pageAi.textContent).not.toContain('research_favorite')
+  expect([...pageAi.querySelectorAll('button')].some(button => button.textContent === '关注贵州茅台')).toBe(true)
+
+  const evidence = host.querySelector('details[aria-label="来源与证据详情"]')!
+  expect(evidence.querySelector('summary')?.textContent).toBe('来源与证据')
+  expect(evidence.textContent).toContain('dataset')
+  expect(evidence.textContent).toContain('daily')
+  expect(evidence.textContent).toContain('generation')
+  expect(getResearchContext()).toMatchObject({ dataset: 'daily', generation: 87, action_ids: ['research_favorite'] })
+})
+
+it('explains favorite confirmation with consequences and readback in user language', async () => {
+  const { symbol } = installCnStockFixture()
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入关注')!.click())
+
+  const preview = host.querySelector('[aria-label="关注动作预览"]')!
+  expect(preview.textContent).toContain('不会重复关注')
+  expect(preview.textContent).toContain('完成后会回读确认')
+  expect(preview.textContent).toContain('确认前不会写入')
+  expect(preview.textContent).toContain('只影响当前股票的关注列表')
+  for (const internal of ['action_label', 'resource_id', 'idempotency', 'preview_required', 'readback', 'receipt_target', 'research_favorite']) {
+    expect(preview.textContent).not.toContain(internal)
+  }
 })
 
 it('displays readable labels for an unconfigured strategy and paused trading', async () => {
