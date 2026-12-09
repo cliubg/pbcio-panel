@@ -123,6 +123,36 @@ def test_required_objects_restore_availability() -> None:
     assert strategy.effective_action_ids == ("research_quant_run",)
 
 
+def test_receipt_targets_are_resolved_from_page_and_action() -> None:
+    stock = assistant_actions.resolve_receipt_target(
+        "research_favorite",
+        {"page_id": "asset.stock.detail", "symbol": "600519.SH"},
+    )
+    index = assistant_actions.resolve_receipt_target(
+        "research_favorite",
+        {"page_id": "asset.index.detail", "symbol": "000300.SH", "market": "CN"},
+    )
+    reminder = assistant_actions.resolve_receipt_target(
+        "research_reminder",
+        {"page_id": "asset.index.detail", "symbol": "000300.SH"},
+    )
+
+    assert stock == "/research/stocks?tab=stock&symbol=600519.SH"
+    assert index == "/research/indices?market=CN&symbol=000300.SH"
+    assert reminder == "/research/tracking?tab=monitor"
+    assert assistant_actions.resolve_receipt_target("create_strategy", {}) == "/screener"
+
+
+def test_stock_catalog_is_registered_as_a_read_only_page() -> None:
+    resolution = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.catalog",
+        "action_ids": [],
+    })
+    assert resolution.effective_action_ids == ()
+    assert resolution.rejected_action_ids == ()
+    assert resolution.error is None
+
+
 def test_unavailable_current_state_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(assistant_actions, "action_available_for_context", lambda action_id, context: False)
     resolution = assistant_actions.resolve_action_context({
@@ -386,6 +416,24 @@ async def test_research_favorite_result_metadata_and_status_readback(tmp_path: P
 
     status = await assistant_tools.execute_assistant_tool("research_status", {}, ctx)
     assert "AAPL.US" in status["result"]["favorites"]
+
+
+async def test_index_favorite_receipt_uses_index_detail_target(tmp_path: Path) -> None:
+    ctx = assistant_tools.ToolContext.build(
+        data_dir=tmp_path,
+        assistant_context={
+            "page_id": "asset.index.detail",
+            "action_ids": ["research_favorite"],
+            "symbol": "000300.SH",
+            "market": "CN",
+        },
+    )
+    payload = await assistant_tools.execute_assistant_tool(
+        "research_favorite",
+        {"symbol": "000300.SH", "enabled": True},
+        ctx,
+    )
+    assert payload["result"]["receipt_target"] == "/research/indices?market=CN&symbol=000300.SH"
 
 
 async def test_core_run_backtest_result_uses_unified_action_receipt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

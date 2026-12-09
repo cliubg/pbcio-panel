@@ -9,7 +9,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowDown,
   ArrowRight,
@@ -127,7 +127,7 @@ function DrawerPanel({
   sending: boolean
   messages: DrawerMessages
 }) {
-  const { sessions, activeId, pageContext } = useAssistantStore()
+  const { sessions, activeId, pageContext, lastActionReceipt } = useAssistantStore()
   const researchContext = useResearchContext()
   const activeContext = researchContext ?? (Object.keys(pageContext).length ? pageContext : undefined)
   const [status, setStatus] = useState<AssistantStatus | null>(null)
@@ -205,6 +205,7 @@ function DrawerPanel({
         </div>
       </div>}
       <MessageList messages={messages} sending={sending} status={status} suggests={suggests} />
+      <ActionReceiptPanel receipt={lastActionReceipt} />
       <InputArea sending={sending} blocked={status ? !status.supports_tools : false} />
 
       {/* 左缘拖拽调宽 */}
@@ -222,6 +223,53 @@ function DrawerPanel({
         <span className="absolute left-1/2 top-1/2 h-10 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/50 opacity-0 transition-opacity duration-150 ease-smooth group-hover/handle:opacity-100" />
       </div>
     </aside>
+  )
+}
+
+function receiptStatusLabel(receipt: NonNullable<ReturnType<typeof useAssistantStore>['lastActionReceipt']>): string {
+  if (receipt.decisionKind === 'duplicate') return receipt.status === 'ok' ? '动作完成 · 重复确认未重放' : '重复确认'
+  if (receipt.decisionKind === 'expired' || receipt.status === 'expired') return '确认已过期'
+  if (receipt.decisionKind === 'conflict' || receipt.status === 'conflict') return '决定冲突'
+  if (receipt.decisionKind === 'failed' || receipt.status === 'failed') return '处理失败'
+  if (receipt.status === 'awaiting') return '等待确认'
+  if (receipt.status === 'approved') return '已确认，等待执行'
+  if (receipt.status === 'denied') return '已取消'
+  if (receipt.status === 'ok') return '动作完成'
+  if (receipt.status === 'error') return '动作失败'
+  return '动作状态'
+}
+
+function ActionReceiptPanel({
+  receipt,
+}: {
+  receipt: ReturnType<typeof useAssistantStore>['lastActionReceipt']
+}) {
+  if (!receipt) return null
+  const readbackArgs = receipt.readbackArgs && Object.keys(receipt.readbackArgs).length
+    ? JSON.stringify(receipt.readbackArgs)
+    : '—'
+  return (
+    <section className="border-t border-border bg-base/50 px-5 py-3" aria-label="最近动作回执">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-medium text-foreground">{receipt.label}</div>
+        <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] text-secondary">
+          {receiptStatusLabel(receipt)}
+        </span>
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] leading-4">
+        <div><dt className="inline text-muted">动作 ID: </dt><dd className="inline font-mono text-secondary">{receipt.actionId || receipt.name}</dd></div>
+        <div><dt className="inline text-muted">资源 ID: </dt><dd className="inline break-all font-mono text-secondary">{receipt.resourceId || '—'}</dd></div>
+        <div><dt className="inline text-muted">幂等: </dt><dd className="inline text-secondary">{receipt.idempotency || '—'}</dd></div>
+        <div><dt className="inline text-muted">预览: </dt><dd className="inline text-secondary">{receipt.previewRequired ? '需要' : '不需要'}</dd></div>
+        <div className="col-span-2"><dt className="inline text-muted">回读: </dt><dd className="inline break-all font-mono text-secondary">{receipt.readbackTool || '—'} {readbackArgs}</dd></div>
+      </dl>
+      {receipt.decisionMessage && <p className="mt-1 text-[10px] leading-4 text-secondary">{receipt.decisionMessage}</p>}
+      {receipt.receiptTarget?.startsWith('/') && (
+        <Link to={receipt.receiptTarget} className="mt-1 inline-flex break-all text-[10px] text-accent underline">
+          查看业务回执 · {receipt.receiptTarget}
+        </Link>
+      )}
+    </section>
   )
 }
 
