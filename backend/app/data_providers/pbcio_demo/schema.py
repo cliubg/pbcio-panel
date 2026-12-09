@@ -9,6 +9,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from datetime import date as calendar_date
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -25,8 +26,8 @@ WINDOW_END = "2026-12-01"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
-_DATE = {"type": "string", "pattern": _DATE_RE.pattern}
-_NULLABLE_DATE = {"type": ["string", "null"], "pattern": _DATE_RE.pattern}
+_DATE = {"type": "string", "pattern": _DATE_RE.pattern, "format": "date"}
+_NULLABLE_DATE = {"type": ["string", "null"], "pattern": _DATE_RE.pattern, "format": "date"}
 _STRING = {"type": "string"}
 _NULLABLE_STRING = {"type": ["string", "null"]}
 _NUMBER = {"type": "number"}
@@ -583,6 +584,13 @@ def _validate_json_schema(
         raise _schema_error(relative_path, "schema.exclusive_minimum", field, dataset=dataset)
     if isinstance(value, str) and schema.get("pattern") and not re.fullmatch(str(schema["pattern"]), value):
         raise _schema_error(relative_path, "schema.pattern", field, dataset=dataset)
+    if isinstance(value, str) and schema.get("format") == "date":
+        try:
+            parsed_date = calendar_date.fromisoformat(value)
+        except ValueError:
+            raise _schema_error(relative_path, "schema.format", field, dataset=dataset) from None
+        if parsed_date.isoformat() != value:
+            raise _schema_error(relative_path, "schema.format", field, dataset=dataset)
     if isinstance(value, dict):
         required = schema.get("required") or []
         missing = [name for name in required if name not in value]
