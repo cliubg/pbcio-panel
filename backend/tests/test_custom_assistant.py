@@ -266,6 +266,7 @@ async def test_chat_stream_filters_action_schemas_from_page_context(monkeypatch:
             "page": "策略研究 / 策略库",
             "page_id": "strategy.library",
             "action_ids": ["research_quant_run", "research_favorite"],
+            "filters": {"strategy_id": "dpm"},
         },
     )))
 
