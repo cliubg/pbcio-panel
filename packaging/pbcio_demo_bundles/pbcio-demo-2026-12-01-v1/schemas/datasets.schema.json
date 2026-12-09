@@ -17,6 +17,7 @@
             "additionalProperties": false,
             "properties": {
               "as_of": {
+                "format": "date",
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                 "type": "string"
               },
@@ -57,6 +58,7 @@
           "const": "assistant_context"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -67,10 +69,12 @@
               "const": "sample"
             },
             "end_date": {
+              "format": "date",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
               "type": "string"
             },
             "start_date": {
+              "format": "date",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
               "type": "string"
             }
@@ -281,6 +285,7 @@
           "type": "string"
         },
         "profile_as_of": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -363,6 +368,7 @@
           "const": "daily"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -472,6 +478,7 @@
           "const": "daily"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -557,6 +564,7 @@
       "additionalProperties": false,
       "properties": {
         "announcement_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -573,6 +581,7 @@
           "const": "filings"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -586,6 +595,7 @@
           "type": "string"
         },
         "report_period": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -666,10 +676,12 @@
           "const": "financials"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
         "filing_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -689,6 +701,7 @@
           "type": "number"
         },
         "period_end": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -780,6 +793,7 @@
           "const": "fund_assets"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -787,6 +801,7 @@
           "type": "number"
         },
         "period_end": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -936,6 +951,7 @@
           "const": "fund_holdings"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -943,6 +959,7 @@
           "type": "string"
         },
         "period_end": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1000,6 +1017,7 @@
       "additionalProperties": false,
       "properties": {
         "announcement_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1016,6 +1034,7 @@
           "const": "fund_managers"
         },
         "end_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": [
             "string",
@@ -1044,6 +1063,7 @@
           "const": "pbcio.demo.bundle"
         },
         "start_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1098,6 +1118,7 @@
           "const": "fund_nav"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1183,6 +1204,7 @@
           "type": "string"
         },
         "profile_as_of": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1260,10 +1282,12 @@
           "const": "index_constituents"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
         "effective_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": [
             "string",
@@ -1280,6 +1304,7 @@
           "const": 1
         },
         "snapshot_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1339,6 +1364,7 @@
           "const": "index_valuation"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1418,6 +1444,7 @@
           "const": "series"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1443,6 +1470,7 @@
           "const": "pbcio.demo.bundle"
         },
         "source_release_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1502,6 +1530,7 @@
           "const": "series"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1527,6 +1556,7 @@
           "const": "pbcio.demo.bundle"
         },
         "source_release_date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },
@@ -1589,6 +1619,7 @@
           "const": "yield_curve"
         },
         "date": {
+          "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string"
         },

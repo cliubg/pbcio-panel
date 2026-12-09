@@ -311,7 +311,7 @@ def test_committed_bundle_hash_matches_the_regenerated_bundle():
     from app.data_providers.pbcio_demo.schema import bundle_sha256
 
     bundle = ROOT / "packaging" / "pbcio_demo_bundles" / "pbcio-demo-2026-12-01-v1"
-    assert bundle_sha256(bundle) == "d7fabb9da2a55da703a3873212869eb9a1e3406b5597e5912ce6fa28a47569b1"
+    assert bundle_sha256(bundle) == "d7db7cd7891412834c4a366ef3b9666acd90688faafd100b2050378c78c0a2c7"
 
 
 @pytest.mark.parametrize(
@@ -396,6 +396,36 @@ def test_provider_rejects_invalid_nullable_dates_after_hashes_are_repaired(
     assert error.value.details["relative_path"] == relative_path
     assert error.value.details["rule"] == "schema.pattern"
     assert error.value.details["field"] == field
+
+
+@pytest.mark.parametrize(
+    "invalid_date",
+    [
+        pytest.param("2026-02-30", id="invalid-day"),
+        pytest.param("2026-13-99", id="invalid-month-day"),
+    ],
+)
+def test_provider_rejects_nonexistent_calendar_dates_after_hashes_are_repaired(
+    tmp_path,
+    invalid_date,
+):
+    from app.data_providers.pbcio_demo.provider import BundledSampleProvider
+    from app.data_providers.pbcio_demo.schema import DemoSampleError
+
+    output = _build_bundle(tmp_path)
+    path = output / "fund" / "fund_managers.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    rows[0]["announcement_date"] = invalid_date
+    path.write_bytes(b"".join(_json_bytes(row) for row in rows))
+    _refresh_bundle_hashes(output)
+
+    provider = BundledSampleProvider(output.parent)
+    with pytest.raises(DemoSampleError) as error:
+        provider.manifest()
+    assert error.value.code == "sample_data_integrity_failed"
+    assert error.value.details["relative_path"] == "fund/fund_managers.jsonl"
+    assert error.value.details["rule"] == "schema.format"
+    assert error.value.details["field"] == "announcement_date"
 
 
 def test_provider_rejects_non_positive_index_pe_after_hashes_are_repaired(tmp_path):
