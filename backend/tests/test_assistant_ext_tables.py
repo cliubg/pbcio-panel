@@ -190,7 +190,8 @@ def test_contextual_suggestions_follow_page_asset_and_object() -> None:
     })
     stock_ids = {item["id"] for item in stock}
     assert stock[0]["id"] == "stock-current"
-    assert {"page-guide", "stock-current", "stock-evidence", "available-actions"} <= stock_ids
+    assert {"page-guide", "stock-current", "stock-evidence"} <= stock_ids
+    assert "available-actions" not in stock_ids
     assert any("AAPL.US" in item["prompt"] for item in stock)
     assert len(stock) <= 6
 
@@ -208,7 +209,9 @@ def test_contextual_suggestions_follow_page_asset_and_object() -> None:
         "domain": "数据管理",
         "dataset": "jobs",
     })
-    assert {"data-health", "data-fix", "available-actions"} <= {item["id"] for item in data}
+    data_ids = {item["id"] for item in data}
+    assert {"data-health", "data-fix"} <= data_ids
+    assert "available-actions" not in data_ids
 
     legacy = assistant_tools.suggestions_for_context({"page": "回测"})
     legacy_ids = {item["id"] for item in legacy}

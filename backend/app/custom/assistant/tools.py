@@ -253,7 +253,6 @@ def suggestions_for_context(context: dict[str, Any] | None = None) -> list[dict[
         add("data-fix", "告诉我怎么补数", "请按缺数原因给出补数或重试步骤，涉及写入时先说明影响并等待确认。", "数据与来源")
     else:
         add("source-check", "数据来源是否最新", f"请核对 {object_text} 当前结果的来源和截止日，并说明是否落后或存在缺数。", "数据与来源")
-    add("available-actions", "有哪些可执行下一步", "请只列出当前页面已经支持的下一步动作，区分只读查询和需要确认的写入操作。", "下一步")
 
     return items[:6]
 
