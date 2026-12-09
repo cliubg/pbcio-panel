@@ -29,6 +29,7 @@ export type ToolCallStatus = 'running' | 'awaiting' | 'approved' | 'denied' | 'o
 
 export interface ToolActionMetadata {
   actionId?: string
+  actionLabel?: string
   resourceId?: string
   idempotency?: string
   previewRequired?: boolean
@@ -360,6 +361,7 @@ function eventActionMetadata(
 ): ToolActionMetadata {
   return {
     actionId: event.action_id,
+    actionLabel: event.action_label,
     resourceId: 'resource_id' in event ? event.resource_id : undefined,
     idempotency: event.idempotency,
     previewRequired: 'preview_required' in event ? event.preview_required : undefined,
@@ -367,6 +369,23 @@ function eventActionMetadata(
     readbackArgs: event.readback_args,
     receiptTarget: event.receipt_target,
     intentId: 'intent_id' in event ? event.intent_id : undefined,
+  }
+}
+
+function mergeActionMetadata(
+  previous: ToolActionMetadata | undefined,
+  incoming: ToolActionMetadata,
+): ToolActionMetadata {
+  return {
+    actionId: incoming.actionId ?? previous?.actionId,
+    actionLabel: incoming.actionLabel ?? previous?.actionLabel,
+    resourceId: incoming.resourceId ?? previous?.resourceId,
+    idempotency: incoming.idempotency ?? previous?.idempotency,
+    previewRequired: incoming.previewRequired ?? previous?.previewRequired,
+    readbackTool: incoming.readbackTool ?? previous?.readbackTool,
+    readbackArgs: incoming.readbackArgs ?? previous?.readbackArgs,
+    receiptTarget: incoming.receiptTarget ?? previous?.receiptTarget,
+    intentId: incoming.intentId ?? previous?.intentId,
   }
 }
 
@@ -409,6 +428,10 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
           .flatMap(session => session.messages)
           .flatMap(message => message.role === 'footprint' ? message.calls : [])
           .find(call => call.callId === event.call_id)
+        const previousReceipt = state.lastActionReceipt?.callId === event.call_id
+          ? state.lastActionReceipt
+          : undefined
+        const metadata = mergeActionMetadata(previousCall || previousReceipt, eventActionMetadata(event))
         patchActiveSession(session => ({
           ...session,
           messages: session.messages.map(m => m.id === cursor.footprintId && m.role === 'footprint'
@@ -422,23 +445,25 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
                       elapsedMs: event.elapsed_ms,
                       charts: event.charts,
                       reference: event.reference,
-                      ...eventActionMetadata(event),
+                      ...metadata,
                     }
                   : c),
               }
             : m),
         }))
-        if (event.action_id) {
+        if (event.action_id || event.action_status === 'failed') {
           setState({
             lastActionReceipt: {
               callId: event.call_id,
               name: event.name,
               label: previousCall?.confirm?.label
-                || (state.lastActionReceipt?.callId === event.call_id ? state.lastActionReceipt.label : event.action_id),
-              status: event.ok ? 'ok' : 'error',
+                || metadata.actionLabel
+                || previousReceipt?.label
+                || event.name,
+              status: event.ok ? 'ok' : event.action_status === 'failed' ? 'failed' : 'error',
               decisionKind: previousCall?.decision?.kind,
               decisionMessage: previousCall?.decision?.message || event.summary,
-              ...eventActionMetadata(event),
+              ...metadata,
             },
           }, false)
         }

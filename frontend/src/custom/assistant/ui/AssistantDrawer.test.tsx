@@ -56,6 +56,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
   localStorage.removeItem(widthKey)
+  document.documentElement.classList.remove('dark')
 })
 
 it('fits a phone viewport and restores the desktop width after widening', async () => {
@@ -161,6 +162,7 @@ it('renders action receipt metadata and the business readback target', async () 
     callId: 'action-001',
     name: 'research_favorite',
     actionId: 'research_favorite',
+    actionLabel: '修改跨市场关注',
     label: '修改跨市场关注',
     resourceId: '000300.SH',
     idempotency: 'resource_set',
@@ -172,14 +174,22 @@ it('renders action receipt metadata and the business readback target', async () 
     decisionKind: 'duplicate',
     decisionMessage: '该决定已提交过，本次未重复执行。',
   }
+  resize(390)
+  document.documentElement.classList.add('dark')
   await act(async () => root.render(<MemoryRouter><AssistantDrawer /></MemoryRouter>))
 
   const receipt = host.querySelector('[aria-label="最近动作回执"]')
   expect(receipt?.textContent).toContain('修改跨市场关注')
-  expect(receipt?.textContent).toContain('research_favorite')
+  expect(receipt?.textContent).not.toContain('research_favorite')
   expect(receipt?.textContent).toContain('000300.SH')
   expect(receipt?.textContent).toContain('resource_set')
   expect(receipt?.textContent).toContain('research_status')
   expect(receipt?.textContent).toContain('重复确认')
-  expect(receipt?.querySelector('a')?.getAttribute('href')).toBe('/research/indices?market=CN&symbol=000300.SH')
+  const link = receipt?.querySelector('a')!
+  expect(link.getAttribute('href')).toBe('/research/indices?market=CN&symbol=000300.SH')
+  link.focus()
+  expect(document.activeElement).toBe(link)
+  await act(async () => resize(1280))
+  expect(host.querySelector('[aria-label="最近动作回执"]')?.textContent).not.toContain('research_favorite')
+  document.documentElement.classList.remove('dark')
 })

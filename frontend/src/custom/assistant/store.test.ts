@@ -39,7 +39,7 @@ async function createAwaitingAction(store: typeof import('./store')): Promise<st
       risk: '将更新关注列表',
       confirmation: 'user_preference',
       idempotency: 'resource_set',
-      preview_required: false,
+      preview_required: true,
       readback_tool: 'research_status',
       readback_args: { symbol: 'AAPL.US' },
       receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
@@ -119,11 +119,12 @@ it('stores action receipt metadata from confirmation and tool results', async ()
       call_id: 'action-meta',
       name: 'research_favorite',
       action_id: 'research_favorite',
+      action_label: '修改跨市场关注',
       label: '修改跨市场关注',
       risk: '将更新关注列表',
       confirmation: 'user_preference',
       idempotency: 'resource_set',
-      preview_required: false,
+      preview_required: true,
       readback_tool: 'research_status',
       readback_args: { symbol: 'AAPL.US' },
       receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
@@ -156,9 +157,79 @@ it('stores action receipt metadata from confirmation and tool results', async ()
     label: '修改跨市场关注',
     resourceId: 'AAPL.US',
     idempotency: 'resource_set',
+    previewRequired: true,
     readbackTool: 'research_status',
     receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
     status: 'ok',
+  })
+})
+
+it('keeps the server action label for an auto-approved result without confirmation', async () => {
+  replies.push([
+    {
+      type: 'tool_result',
+      call_id: 'auto-approved',
+      name: 'research_favorite',
+      action_id: 'research_favorite',
+      action_label: '修改跨市场关注',
+      resource_id: 'AAPL.US',
+      idempotency: 'resource_set',
+      readback_tool: 'research_status',
+      readback_args: { symbol: 'AAPL.US' },
+      receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
+      ok: true,
+      summary: '已更新关注',
+      elapsed_ms: 10,
+    },
+    { type: 'done' },
+  ])
+  const store = await import('./store')
+  store.sendMessage('加入关注')
+  await vi.waitFor(() => expect(store.activeSession()?.messages.some(message => message.role === 'assistant' && message.streaming)).toBe(false))
+
+  expect(store.getAssistantSnapshot().lastActionReceipt?.label).toBe('修改跨市场关注')
+})
+
+it('turns the latest confirmed receipt to failed without losing preview metadata', async () => {
+  replies.push([
+    {
+      type: 'action_confirm',
+      call_id: 'action-failed',
+      name: 'research_favorite',
+      action_id: 'research_favorite',
+      action_label: '修改跨市场关注',
+      label: '修改跨市场关注',
+      risk: '将更新关注列表',
+      confirmation: 'user_preference',
+      idempotency: 'resource_set',
+      preview_required: true,
+      readback_tool: 'research_status',
+      readback_args: { symbol: 'AAPL.US' },
+      receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
+      expires_in: 120,
+    },
+    {
+      type: 'tool_result',
+      call_id: 'action-failed',
+      name: 'research_favorite',
+      ok: false,
+      action_status: 'failed',
+      summary: '失败: 关注写入失败',
+      elapsed_ms: 8,
+    },
+    { type: 'done' },
+  ])
+  const store = await import('./store')
+  store.sendMessage('加入关注')
+  await vi.waitFor(() => expect(store.activeSession()?.messages.some(message => message.role === 'assistant' && message.streaming)).toBe(false))
+
+  expect(store.getAssistantSnapshot().lastActionReceipt).toMatchObject({
+    status: 'failed',
+    actionLabel: '修改跨市场关注',
+    previewRequired: true,
+    idempotency: 'resource_set',
+    readbackTool: 'research_status',
+    receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
   })
 })
 

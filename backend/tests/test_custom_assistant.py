@@ -283,6 +283,44 @@ async def test_chat_stream_filters_action_schemas_from_page_context(monkeypatch:
     assert "当前页面有效写动作仅限：research_quant_run" in captured["messages"][0][0]["content"]
 
 
+async def test_auto_approved_action_result_keeps_user_readable_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    executed: list[str] = []
+    script = [
+        {"tool_calls": [{"id": "auto-1", "name": "research_favorite", "arguments": '{"symbol":"AAPL.US"}'}]},
+        {"text_pieces": ["完成"]},
+    ]
+
+    async def fake_execute(name, args, ctx):
+        executed.append(name)
+        return {
+            "ok": True,
+            "result": {
+                "action_id": name,
+                "action_label": "修改跨市场关注",
+                "resource_id": "AAPL.US",
+                "readback_tool": "research_status",
+                "readback_args": {"symbol": "AAPL.US"},
+                "receipt_target": "/research/stocks?tab=stock&symbol=AAPL.US",
+            },
+        }
+
+    monkeypatch.setattr(chat_service, "ai_configured", lambda: True)
+    monkeypatch.setattr(chat_service, "is_codex_cli_provider", lambda provider=None: False)
+    monkeypatch.setattr(chat_service, "stream_openai_round", _stream_script(script))
+    monkeypatch.setattr(assistant_tools, "execute_assistant_tool", fake_execute)
+    monkeypatch.setattr(assistant_actions, "auto_approve_enabled", lambda: True)
+
+    events = await _collect(await _drain(chat_service.chat_stream(
+        history=[{"role": "user", "content": "关注 AAPL.US"}],
+    )))
+
+    assert executed == ["research_favorite"]
+    assert not [event for event in events if event["type"] == "action_confirm"]
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert result["action_label"] == "修改跨市场关注"
+    assert result["action_id"] == "research_favorite"
+
+
 async def test_chat_stream_rounds_checkpoint_prompts_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
     """轮次检查点(取代旧 6 轮硬限): 到点弹 rounds_confirm, 拒绝则优雅收尾。"""
     script = [

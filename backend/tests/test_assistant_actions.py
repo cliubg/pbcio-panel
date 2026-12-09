@@ -410,6 +410,7 @@ async def test_research_favorite_result_metadata_and_status_readback(tmp_path: P
     )
     result = payload["result"]
     assert result["action_id"] == "research_favorite"
+    assert result["action_label"] == "修改跨市场关注"
     assert result["resource_id"] == "AAPL.US"
     assert result["readback_tool"] == "research_status"
     assert result["readback_args"] == {"symbol": "AAPL.US"}
@@ -436,6 +437,40 @@ async def test_index_favorite_receipt_uses_index_detail_target(tmp_path: Path) -
     assert payload["result"]["receipt_target"] == "/research/indices?market=CN&symbol=000300.SH"
 
 
+async def test_action_execution_failure_keeps_canonical_receipt_metadata(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from app.custom.pbcio import assistant_tools as pbcio_tools
+
+    def fail_favorite(args, ctx):
+        raise ValueError("关注写入失败")
+
+    monkeypatch.setitem(pbcio_tools.HANDLERS, "research_favorite", fail_favorite)
+    ctx = assistant_tools.ToolContext.build(
+        data_dir=tmp_path,
+        assistant_context={
+            "page_id": "asset.stock.detail",
+            "action_ids": ["research_favorite"],
+            "symbol": "AAPL.US",
+        },
+    )
+
+    payload = await assistant_tools.execute_assistant_tool(
+        "research_favorite",
+        {"symbol": "AAPL.US", "enabled": True},
+        ctx,
+    )
+
+    assert payload["ok"] is False
+    assert payload["action_status"] == "failed"
+    assert payload["action_id"] == "research_favorite"
+    assert payload["action_label"] == "修改跨市场关注"
+    assert payload["preview_required"] is False
+    assert payload["idempotency"] == "resource_set"
+    assert payload["readback_tool"] == "research_status"
+    assert payload["readback_args"] == {"symbol": "AAPL.US"}
+    assert payload["receipt_target"] == "/research/stocks?tab=stock&symbol=AAPL.US"
+    assert payload["resource_id"] == "AAPL.US"
+
+
 async def test_core_run_backtest_result_uses_unified_action_receipt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from app.services import tool_catalog
 
@@ -452,6 +487,7 @@ async def test_core_run_backtest_result_uses_unified_action_receipt(monkeypatch:
     result = payload["result"]
     assert result["stats"]["total_return_pct"] == 12.3
     assert result["action_id"] == "run_backtest"
+    assert result["action_label"] == "运行策略回测"
     assert result["resource_id"] == "bt-001"
     assert result["idempotency"] == "parameter_fingerprint_intent"
     assert result["receipt_target"] == "/backtest"
