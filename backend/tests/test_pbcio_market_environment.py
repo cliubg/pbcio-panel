@@ -282,9 +282,12 @@ def test_me01_t05_missing_valuation_keeps_erp_missing_and_fear_greed_available()
 
 
 def test_me01_t06_missing_bond_leg_keeps_erp_missing_and_fear_greed_partial():
+    valuations = _valuation_rows()
+    for row in valuations:
+        row["long_rate"] = 3.0
     result = _bundle(
         daily_by_symbol={"000300.SH": _daily_rows()},
-        valuations_by_symbol={"000300.SH": _valuation_rows()},
+        valuations_by_symbol={"000300.SH": valuations},
         bonds_by_market={},
         combinations=[("000300.SH", "CN")],
     )
@@ -350,6 +353,19 @@ def test_me01_t09_t14_unknown_industry_theme_or_other_symbol_is_http_400(
 
     assert response.status_code == 400
     assert "宽基" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("params", [{"benchmark": ""}, {"bond_market": ""}])
+def test_me01_empty_query_values_are_http_400(tmp_path, monkeypatch, params):
+    service = ResearchService(tmp_path)
+    with _service_client(monkeypatch, service) as client:
+        response = client.get(
+            "/api/custom/pbcio/index-market-environment",
+            params=params,
+        )
+
+    assert response.status_code == 400
+    assert "不能为空" in response.json()["detail"]
 
 
 def test_me01_t10_repeated_parameters_are_deduplicated_in_first_seen_order(
