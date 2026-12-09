@@ -69,37 +69,61 @@ export function SentimentErpScatter({ benchmarks, bondMarket }: {
           <div className="mt-0.5 font-mono text-sm text-foreground">{fmt(average(pairs.map(pair => Number(pair.erp.percentile))))}%</div>
         </div>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="mt-2 w-full" role="img"
-        aria-label={`恐贪与股债收益差对比散点，${bondMarket === 'CN' ? '中债 10Y' : '美债 10Y'}`}>
-        <rect x={left} y={top} width={plotWidth / 2} height={plotHeight / 2} className="fill-sky-500/5" />
-        <rect x={left + plotWidth / 2} y={top} width={plotWidth / 2} height={plotHeight / 2} className="fill-warning/5" />
-        <rect x={left} y={top + plotHeight / 2} width={plotWidth / 2} height={plotHeight / 2} className="fill-slate-500/5" />
-        <rect x={left + plotWidth / 2} y={top + plotHeight / 2} width={plotWidth / 2} height={plotHeight / 2} className="fill-success/5" />
-        <line x1={x(50)} x2={x(50)} y1={top} y2={height - bottom} className="stroke-muted/60" strokeDasharray="4 4" />
-        <line x1={left} x2={width - right} y1={y(50)} y2={y(50)} className="stroke-muted/60" strokeDasharray="4 4" />
-        {[0, 50, 100].map(value => (
-          <g key={value}>
-            <text x={x(value)} y={height - 10} textAnchor={value === 0 ? 'start' : value === 100 ? 'end' : 'middle'}
-              className="fill-current text-[9px] text-muted">{value}</text>
-            <text x={left - 7} y={y(value) + 3} textAnchor="end" className="fill-current text-[9px] text-muted">{value}%</text>
-          </g>
-        ))}
-        <text x={left + plotWidth / 2} y={height - 10} textAnchor="middle" className="fill-current text-[9px] text-muted">恐贪分</text>
-        {pairs.map(pair => {
-          const score = Number(pair.sentiment.score)
-          const percentile = Number(pair.erp.percentile)
-          const color = MARKET_COLORS[pair.benchmark.market]
-          const label = pair.benchmark.name
-          return <g key={pair.benchmark.symbol}>
-            <circle cx={x(score)} cy={y(percentile)} r={7} fill={color} opacity={0.86}>
-              <title>{label} · 恐贪 {score.toFixed(1)}（{pair.sentiment.label || '未标注'}），恐贪截止 {pair.sentiment.as_of || '未提供'} · ERP 分位 {percentile.toFixed(1)}%，ERP 截止 {pair.erp.latest_date || '未提供'}</title>
-            </circle>
-            <text x={x(score)} y={y(percentile) - 11} textAnchor="middle" className="fill-current text-[9px] text-secondary">{label}</text>
-          </g>
-        })}
-        <text x={left} y={height - 24} className="fill-current text-[9px] text-muted">恐贪低位</text>
-        <text x={width - right} y={top + 10} textAnchor="end" className="fill-current text-[9px] text-muted">恐贪高位</text>
-      </svg>
+      <div className="mt-2">
+        <div className="text-[10px] text-muted">编号对应图中点位</div>
+        <ol aria-label="散点图例" className="mt-1 flex flex-wrap gap-x-3 gap-y-1.5 text-[10px]">
+          {pairs.map((pair, index) => (
+            <li key={pair.benchmark.symbol} className="inline-flex items-center gap-1.5 text-secondary">
+              <span className="inline-flex size-4 items-center justify-center rounded-full font-mono text-[9px] font-medium text-white" style={{ backgroundColor: MARKET_COLORS[pair.benchmark.market] }}>
+                {index + 1}
+              </span>
+              <span>{pair.benchmark.name}</span>
+              <span className="text-muted">{pair.benchmark.market === 'CN' ? 'A股' : '美股'}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="mt-1 text-[10px] text-muted md:hidden">可横向滚动查看完整坐标</div>
+      <div
+        role="region"
+        aria-label="散点图横向滚动区域"
+        tabIndex={0}
+        className="mt-2 max-w-full overflow-x-auto overscroll-x-contain rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <div className="min-w-[640px] md:min-w-0">
+          <svg viewBox={`0 0 ${width} ${height}`} className="block w-full" role="img"
+            aria-label={`恐贪与股债收益差对比散点，${bondMarket === 'CN' ? '中债 10Y' : '美债 10Y'}`}>
+            <rect aria-label="低恐贪、高 ERP 象限" x={left} y={top} width={plotWidth / 2} height={plotHeight / 2} className="fill-sky-500/5" />
+            <rect aria-label="高恐贪、高 ERP 象限" x={left + plotWidth / 2} y={top} width={plotWidth / 2} height={plotHeight / 2} className="fill-warning/5" />
+            <rect aria-label="低恐贪、低 ERP 象限" x={left} y={top + plotHeight / 2} width={plotWidth / 2} height={plotHeight / 2} className="fill-slate-500/5" />
+            <rect aria-label="高恐贪、低 ERP 象限" x={left + plotWidth / 2} y={top + plotHeight / 2} width={plotWidth / 2} height={plotHeight / 2} fill="#12B76A" fillOpacity={0.08} />
+            <line x1={x(50)} x2={x(50)} y1={top} y2={height - bottom} className="stroke-muted/60" strokeDasharray="4 4" />
+            <line x1={left} x2={width - right} y1={y(50)} y2={y(50)} className="stroke-muted/60" strokeDasharray="4 4" />
+            {[0, 50, 100].map(value => (
+              <g key={value}>
+                <text x={x(value)} y={height - 10} textAnchor={value === 0 ? 'start' : value === 100 ? 'end' : 'middle'}
+                  className="fill-current text-[10px] text-muted">{value}</text>
+                <text x={left - 7} y={y(value) + 3} textAnchor="end" className="fill-current text-[10px] text-muted">{value}%</text>
+              </g>
+            ))}
+            <text x={left + plotWidth / 2} y={height - 10} textAnchor="middle" className="fill-current text-[10px] text-muted">恐贪分</text>
+            {pairs.map((pair, index) => {
+              const score = Number(pair.sentiment.score)
+              const percentile = Number(pair.erp.percentile)
+              const color = MARKET_COLORS[pair.benchmark.market]
+              const label = pair.benchmark.name
+              return <g key={pair.benchmark.symbol}>
+                <circle cx={x(score)} cy={y(percentile)} r={9} fill={color} opacity={0.9}>
+                  <title>{label} · 恐贪 {score.toFixed(1)}（{pair.sentiment.label || '未标注'}），恐贪截止 {pair.sentiment.as_of || '未提供'} · ERP 分位 {percentile.toFixed(1)}%，ERP 截止 {pair.erp.latest_date || '未提供'}</title>
+                </circle>
+                <text data-point-marker={index + 1} x={x(score)} y={y(percentile) + 3} textAnchor="middle" className="pointer-events-none fill-white font-mono text-[9px] font-semibold">{index + 1}</text>
+              </g>
+            })}
+            <text x={left} y={height - 24} className="fill-current text-[9px] text-muted">恐贪低位</text>
+            <text x={width - right} y={top + 10} textAnchor="end" className="fill-current text-[9px] text-muted">恐贪高位</text>
+          </svg>
+        </div>
+      </div>
       <ul className="mt-2 divide-y divide-border rounded-lg border border-border" aria-label="散点数据点与截止日期">
         {pairs.map(pair => {
           const score = Number(pair.sentiment.score)
