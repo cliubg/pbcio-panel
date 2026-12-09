@@ -83,7 +83,7 @@ export type AssistantEvent =
   | { type: 'research_snapshot'; generation: number }
   | { type: 'notice'; message: string }
   | { type: 'tool_call'; call_id: string; name: string; args: Record<string, unknown> }
-  | { type: 'tool_result'; call_id: string; name: string; ok: boolean; summary: string; elapsed_ms: number; charts?: AssistantChart[]; reference?: AssistantReference; action_id?: string; action_label?: string; action_status?: 'completed' | 'failed'; resource_id?: string; preview_required?: boolean; readback_tool?: string; readback_args?: Record<string, unknown>; receipt_target?: string; idempotency?: string }
+  | { type: 'tool_result'; call_id: string; name: string; ok: boolean; summary: string; elapsed_ms: number; charts?: AssistantChart[]; reference?: AssistantReference; action_id?: string; action_label?: string; action_status?: 'completed' | 'failed' | 'expired' | 'denied'; resource_id?: string; preview_required?: boolean; readback_tool?: string; readback_args?: Record<string, unknown>; receipt_target?: string; idempotency?: string }
   | { type: 'action_confirm'; call_id: string; name: string; label: string; risk: string; expires_in: number; action_id?: string; action_label?: string; confirmation?: 'user_preference' | 'always'; idempotency?: string; preview_required?: boolean; readback_tool?: string; readback_args?: Record<string, unknown>; receipt_target?: string; intent_id?: string }
   | { type: 'rounds_confirm'; call_id: string; reached: number; expires_in: number }
   | { type: 'delta'; content: string }

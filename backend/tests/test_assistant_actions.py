@@ -296,10 +296,16 @@ async def test_action_tool_denied_returns_error_without_execution(monkeypatch: p
     )
 
     assert executed == []
+    confirm = next(e for e in events if e["type"] == "action_confirm")
     results = [e for e in events if e["type"] == "tool_result"]
     assert len(results) == 1
     assert results[0]["ok"] is False
     assert "拒绝" in results[0]["summary"]
+    assert results[0]["action_status"] == "denied"
+    assert results[0]["action_label"] == confirm["action_label"]
+    assert results[0]["preview_required"] == confirm["preview_required"]
+    assert results[0]["idempotency"] == confirm["idempotency"]
+    assert results[0]["receipt_target"] == confirm["receipt_target"]
     # 拒绝后模型继续产出正文(未中断流)
     assert any(e["type"] == "delta" for e in events)
 
@@ -602,7 +608,7 @@ async def test_action_tool_timeout_is_not_reported_as_refusal(monkeypatch: pytes
 
     monkeypatch.setattr(assistant_actions.registry, "timeout_s", 0.05)
     monkeypatch.setattr(assistant_tools, "summarize_tool_result", capture)
-    await _run_chat(
+    events = await _run_chat(
         monkeypatch,
         [{"id": "c1", "name": "run_backtest", "arguments": '{"strategy_id": "demo"}'}],
         fake_execute,
@@ -613,6 +619,16 @@ async def test_action_tool_timeout_is_not_reported_as_refusal(monkeypatch: pytes
     assert len(fed_back) == 1 and fed_back[0]["ok"] is False
     assert "确认超时" in fed_back[0]["error"]
     assert "拒绝" not in fed_back[0]["error"]
+    confirm = next(event for event in events if event["type"] == "action_confirm")
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert result["action_status"] == "expired"
+    assert result["action_id"] == "run_backtest"
+    assert result["action_label"] == "运行策略回测"
+    assert result["resource_id"] == "demo"
+    assert result["preview_required"] == confirm["preview_required"]
+    assert result["idempotency"] == confirm["idempotency"] == "parameter_fingerprint_intent"
+    assert result["readback_tool"] == confirm["readback_tool"] == "inline_result"
+    assert result["receipt_target"] == confirm["receipt_target"] == "/backtest"
 
 
 # ── 摘要: 拒绝/超时的足迹卡一行文案 ──────────────────────────────

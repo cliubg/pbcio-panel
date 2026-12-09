@@ -432,6 +432,15 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
           ? state.lastActionReceipt
           : undefined
         const metadata = mergeActionMetadata(previousCall || previousReceipt, eventActionMetadata(event))
+        const terminalStatus: ToolCallStatus = event.action_status === 'completed'
+          ? 'ok'
+          : event.action_status === 'failed'
+            ? 'failed'
+            : event.action_status === 'expired'
+              ? 'expired'
+              : event.action_status === 'denied'
+                ? 'denied'
+                : event.ok ? 'ok' : 'error'
         patchActiveSession(session => ({
           ...session,
           messages: session.messages.map(m => m.id === cursor.footprintId && m.role === 'footprint'
@@ -440,7 +449,7 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
                 calls: m.calls.map(c => c.callId === event.call_id
                   ? {
                       ...c,
-                      status: event.ok ? 'ok' as ToolCallStatus : 'error' as ToolCallStatus,
+                      status: terminalStatus,
                       summary: event.summary,
                       elapsedMs: event.elapsed_ms,
                       charts: event.charts,
@@ -451,7 +460,7 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
               }
             : m),
         }))
-        if (event.action_id || event.action_status === 'failed') {
+        if (event.action_id || event.action_status) {
           setState({
             lastActionReceipt: {
               callId: event.call_id,
@@ -460,8 +469,11 @@ function applyEvent(event: AssistantEvent, cursor: TurnCursor) {
                 || metadata.actionLabel
                 || previousReceipt?.label
                 || event.name,
-              status: event.ok ? 'ok' : event.action_status === 'failed' ? 'failed' : 'error',
-              decisionKind: previousCall?.decision?.kind,
+              status: terminalStatus,
+              decisionKind: previousCall?.decision?.kind
+                || (event.action_status === 'expired'
+                  ? 'expired'
+                  : event.action_status === 'denied' ? 'denied' : undefined),
               decisionMessage: event.summary,
               ...metadata,
             },
