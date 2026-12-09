@@ -540,8 +540,9 @@ function CnStockResearch({
             <span className="rounded-full bg-accent/10 px-2 py-0.5 text-accent">我的已发布数据</span>
             <span className="font-mono">{symbol}</span>
             <span>原币 {currency || '—'}</span>
-            <span>价格口径 {basisLabel(priceBasis)}</span>
-            <span>数据集 daily</span>
+            {view === 'financial'
+              ? <><span>报告期 {String(latestFinancial?.period_end || '待核')}</span><span>来源 原财务服务</span></>
+              : <span>价格口径 {basisLabel(priceBasis)}</span>}
           </div>
         </div>
         <span className="rounded-full border border-border bg-elevated px-2.5 py-1 text-xs font-medium text-secondary" aria-label="页面状态">
@@ -557,11 +558,15 @@ function CnStockResearch({
         <label className="space-y-1">比较基准
           <input aria-label="个股比较基准" className={inputClass + ' block w-full'} value={benchmarkSymbol} onChange={event => onBenchmarkChange(event.target.value)} />
         </label>
-        <div className="space-y-1">实际发布日期
-          <div className="min-h-9 rounded-md border border-border/60 bg-base/40 px-3 py-2 text-foreground">{latestDate || '读取中或尚无已发布数据'} · generation {generation ?? '—'}</div>
+        <div className="space-y-1">{view === 'financial' ? '报告期与披露' : '实际发布日期'}
+          <div className="min-h-9 rounded-md border border-border/60 bg-base/40 px-3 py-2 text-foreground">
+            {view === 'financial'
+              ? `${String(latestFinancial?.period_end || '报告期待核')} · 披露 ${String(latestFinancial?.announce_date || '待核')}`
+              : `${latestDate || '读取中或尚无已发布数据'} · 来源 ${sourceDisplayName} · 覆盖 ${rows.length || coverageRow?.rows || 0} 个观察日`}
+          </div>
         </div>
       </div>
-      {recovered && <p className="text-xs text-emerald-600 dark:text-emerald-400">数据读取已恢复，当前使用新的发布日期和 generation，无需重启。</p>}
+      {recovered && <p className="text-xs text-emerald-600 dark:text-emerald-400">数据读取已恢复，当前使用新的发布日期和数据版本，无需重启。</p>}
     </section>
 
     <section aria-label="当前结论" className="space-y-3">
@@ -660,13 +665,22 @@ function CnStockResearch({
     <section aria-label="来源与覆盖" className="space-y-2 rounded-card border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium text-foreground">来源与覆盖</h2><Link to={sourceLink} className="text-xs text-accent underline">来源与更新 ↗</Link></div>
       <dl className="grid gap-2 text-xs text-secondary sm:grid-cols-2">
-        <div><dt className="inline text-muted">数据集 </dt><dd className="inline">daily</dd></div>
-        <div><dt className="inline text-muted">来源 </dt><dd className="inline">{sourceDisplayName}</dd></div>
-        <div><dt className="inline text-muted">最新有效日期 </dt><dd className="inline">{latestDate || '—'}</dd></div>
-        <div><dt className="inline text-muted">价格口径 </dt><dd className="inline">{basisLabel(priceBasis)}</dd></div>
-        <div><dt className="inline text-muted">generation </dt><dd className="inline font-mono">{generation ?? '—'}</dd></div>
-        <div><dt className="inline text-muted">覆盖 </dt><dd className="inline">{coverageRow ? `${coverageRow.rows} 行 · ${coverageRow.first_date || '—'} 至 ${coverageRow.last_date || '—'}` : rows.length ? `${rows.length} 行 · ${String(history.data?.summary.start_date || rows[0]?.date)} 至 ${String(history.data?.summary.end_date || latest?.date)}` : '尚无可用覆盖'}</dd></div>
+        <div><dt className="inline text-muted">来源 </dt><dd className="inline">{view === 'financial' ? '原财务服务' : sourceDisplayName}</dd></div>
+        <div><dt className="inline text-muted">最新有效日期 </dt><dd className="inline">{view === 'financial' ? String(latestFinancial?.period_end || '—') : latestDate || '—'}</dd></div>
+        <div><dt className="inline text-muted">价格口径 </dt><dd className="inline">{view === 'financial' ? '原币财务披露' : basisLabel(priceBasis)}</dd></div>
+        <div><dt className="inline text-muted">覆盖 </dt><dd className="inline">{view === 'financial'
+          ? latestFinancial ? `报告期 ${String(latestFinancial.period_end || '—')} · 披露 ${String(latestFinancial.announce_date || '—')}` : '尚无可用报告期'
+          : coverageRow ? `${coverageRow.rows} 行 · ${coverageRow.first_date || '—'} 至 ${coverageRow.last_date || '—'}` : rows.length ? `${rows.length} 行 · ${String(history.data?.summary.start_date || rows[0]?.date)} 至 ${String(history.data?.summary.end_date || latest?.date)}` : '尚无可用覆盖'}</dd></div>
       </dl>
+      <details aria-label="来源与证据详情" className="rounded-md border border-border/60 bg-base/40 p-3 text-xs text-secondary">
+        <summary className="cursor-pointer font-medium text-accent">来源与证据</summary>
+        <dl className="mt-2 grid gap-1 sm:grid-cols-2">
+          <div>dataset：{view === 'financial' ? 'financials' : 'daily'}</div>
+          <div>generation：{generation ?? '—'}</div>
+          <div>原始代码：{symbol}</div>
+          <div>页面对象：asset.stock.detail</div>
+        </dl>
+      </details>
       {source?.issues?.map((issue, index) => <p key={index} className="text-xs text-amber-600 dark:text-amber-400">{String(issue.message || issue.status || '来源问题待核')}</p>)}
       {(sources.error || coverage.error) && <div className="space-y-2">
         <Notice error={sources.error || coverage.error} />
@@ -681,8 +695,8 @@ function CnStockResearch({
     <section aria-label="页面 AI" className="space-y-3 rounded-card border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium text-foreground">页面 AI</h2>
         <span className="text-xs text-secondary">{view === 'financial'
-          ? `${symbol} · ${String(latestFinancial?.period_end || '报告期待核')} · 原财务服务 · financials · generation ${generation ?? '—'}`
-          : `${symbol} · ${start} 至 ${end} · ${basisLabel(priceBasis)} · daily · generation ${generation ?? '—'}`}</span>
+          ? `${symbol} · ${String(latestFinancial?.period_end || '报告期待核')} · 原财务服务`
+          : `${symbol} · ${start} 至 ${end} · ${basisLabel(priceBasis)} · 来源 ${sourceDisplayName}`}</span>
       </div>
       {!assistantReady && <p className="text-xs text-secondary">{assistant.isLoading ? '正在读取模型状态…' : '配置模型后可直接运行下方快捷问题。'}<Link to="/settings?tab=ai" className="ml-2 text-accent underline">去配置模型</Link></p>}
       {!pageContextMatchesView && <p className="text-xs text-secondary">正在同步当前页面的 AI 上下文…</p>}
@@ -691,7 +705,7 @@ function CnStockResearch({
           title={!pageContextMatchesView ? '正在同步当前页面 AI 上下文' : assistantReady ? undefined : '配置模型后方可发送'}
           wrap
           onClick={() => { if (assistantReady && pageContextMatchesView) openPageAssistant(question.prompt) }}>
-          {question.action ? '动作 · ' : '只读 · '}{question.label}
+          {question.action ? `关注${name}` : question.label}
         </Button>)}
       </div>
     </section>
@@ -712,14 +726,13 @@ function CnStockResearch({
         <div className="font-medium">确认加入关注</div>
         <div>{name} · <span className="font-mono">{symbol}</span> · A 股</div>
         <div>当前未关注 → 目标已关注</div>
-        <div className="text-xs text-secondary">影响范围：仅修改当前股票的关注集合。写入后再次 GET 回读，只有回读包含该股票才显示成功。</div>
-        <details className="text-xs text-secondary"><summary className="cursor-pointer">动作元数据</summary>
-          <dl className="mt-2 grid gap-1 sm:grid-cols-2">
-            <div>action_label：修改跨市场关注</div><div>resource_id：{symbol}</div>
-            <div>idempotency：symbol + desired_enabled 集合写入</div><div>preview_required：false（页面本地确认面板）</div>
-            <div>readback：GET /api/custom/pbcio/favorites</div><div>receipt_target：/research/stocks?tab=stock&amp;market=CN&amp;symbol={symbol}</div>
-          </dl>
-        </details>
+        <div className="grid gap-1 text-xs text-secondary">
+          <div>只影响当前股票的关注列表，不影响其他股票。</div>
+          <div>确认前不会写入。</div>
+          <div>不会重复关注：同一股票重复确认也只保留一条。</div>
+          <div>完成后会回读确认：只有关注列表出现该股票才显示成功。</div>
+          <div>回执位置：当前股票页。</div>
+        </div>
         {favoriteMutation.error && <Notice error={favoriteMutation.error} />}
         <div className="flex flex-wrap gap-2">
           <Button disabled={favoriteMutation.isPending} onClick={() => favoriteMutation.mutate()}>{favoriteMutation.isPending ? '写入并回读中…' : '确认加入关注'}</Button>
