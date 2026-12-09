@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { getResearchContext, setResearchContext } from '@/lib/researchContext'
+import * as aiReportStore from '@/lib/aiReportStore'
 import { Funds } from './Funds'
 import { IndexResearch, Stocks } from './Stocks'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
@@ -463,6 +464,56 @@ it('publishes financial subview context above the parent and restores the stock 
   expect(getResearchContext()?.filters?.statement).toBe('income')
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '行情与技术')!.click())
   expect(getResearchContext()).toMatchObject({ dataset: 'daily', filters: { statement: '' } })
+})
+
+it('replaces price and comparison AI questions with financial-context questions in the financial subview', async () => {
+  const { symbol } = installCnStockFixture()
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+  expect(host.querySelector('[aria-label="页面 AI"]')?.textContent).toContain('比较 600519.SH 与 000300.SH')
+  expect(host.textContent).not.toContain('当前行情、财务和比较证据中哪些有数据支撑')
+
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '财务报表')!.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  const pageAi = host.querySelector('[aria-label="页面 AI"]')!
+  expect(pageAi.textContent).toContain('2026-09-30')
+  expect(pageAi.textContent).toContain('原财务服务')
+  expect(pageAi.textContent).not.toContain('当前共同有效区间的走势、回撤和关键价位风险')
+  expect(pageAi.textContent).not.toContain('当前股票最近走势')
+
+  assistantStore.setPageContext.mockClear()
+  const question = [...pageAi.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent?.includes('当前报告期'))!
+  await act(async () => question.click())
+  expect(assistantStore.openAssistant).toHaveBeenCalledOnce()
+  expect(assistantStore.setPageContext).toHaveBeenCalledWith(expect.objectContaining({
+    dataset: 'financials',
+    report_period: '2026-09-30',
+  }))
+  expect(assistantStore.sendMessage.mock.calls[0][0]).not.toContain('比较 000300.SH')
+})
+
+it('uses shared accent semantic tokens for the financial AI entry and historical-report action', async () => {
+  const { symbol } = installCnStockFixture()
+  vi.spyOn(aiReportStore, 'findLatestHistoryReport').mockResolvedValue({
+    id: 'report-financial',
+    symbol,
+    name: '贵州茅台',
+    content: '历史财务分析',
+    created_at: '2026-12-08T10:00:00+08:00',
+    focus: '财务质量',
+  })
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&view=financial&statement=metrics&start=2026-12-01&end=2026-12-08`)
+
+  const aiButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('AI 财务分析'))!
+  expect(aiButton.className).toContain('accent')
+  expect(aiButton.className).not.toMatch(/purple|fuchsia/)
+  await act(async () => aiButton.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+
+  const reanalyze = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重新分析')!
+  expect(reanalyze.className).toContain('accent')
+  expect(reanalyze.className).not.toMatch(/purple|fuchsia/)
+  expect(host.querySelector('.bg-purple-400\\/12')).toBeNull()
 })
 
 it('displays readable labels for an unconfigured strategy and paused trading', async () => {

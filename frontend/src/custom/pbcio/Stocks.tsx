@@ -8,6 +8,7 @@ import { StockPanel } from '@/components/StockPanel'
 import { Dashboard } from '@/pages/Dashboard'
 import { api, type KlineRow } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { useResearchContext } from '@/lib/researchContext'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import type { AssistantContext } from '@/custom/assistant/client'
 import { useFinancialMetrics } from '@/lib/useFinancials'
@@ -345,6 +346,7 @@ function CnStockResearch({
   const { params, update } = useSelection()
   const qc = useQueryClient()
   const online = useOnlineStatus()
+  const liveContext = useResearchContext()
   const view = params.get('view') || 'price'
   const historyParams = { symbol, start_date: start, end_date: end }
   const history = useQuery({ queryKey: QK.pbcioObservations('daily', historyParams), queryFn: () => api.pbcioObservations('daily', historyParams), enabled: !!symbol })
@@ -481,7 +483,7 @@ function CnStockResearch({
     loading: '正在读取', ready: '已就绪', empty: '区间无观察', missing_source: '缺来源',
     partial: '部分完成', error: '读取失败', offline: '离线', stale: '待更新',
   }
-  const pageQuestions = [
+  const priceQuestions = [
     {
       id: 'stock-risk',
       label: '当前股票最近走势、波动和主要风险是什么？',
@@ -500,12 +502,23 @@ function CnStockResearch({
       prompt: `检查 ${symbol} 的当前来源、最新观察日、价基、覆盖和 generation，说明是否存在陈旧、缺授权或部分失败。`,
       action: false,
     },
+  ]
+  const financialQuestions = [
     {
-      id: 'stock-financial',
-      label: '当前行情、财务和比较证据中哪些有数据支撑？',
-      prompt: `分别列出 ${symbol} 当前行情、原财务服务摘要和与 ${benchmarkSymbol} 的共同区间比较中已有与缺失的证据，不混用两套财务口径。`,
+      id: 'financial-period',
+      label: '解释当前报告期的财务摘要、同比和风险',
+      prompt: `请仅根据当前财务报表子视图的 ${String(latestFinancial?.period_end || '当前报告期')}、原财务服务口径和当前页签，解释收入、利润、ROE、毛利率与同比，列明报告期、披露日和缺口。`,
       action: false,
     },
+    {
+      id: 'financial-source',
+      label: '当前财务来源、报告期和缺口是否可核对？',
+      prompt: `检查 ${symbol} 当前财务报告期、原财务服务来源、披露日和页签，说明可核对项与缺失项，不调用价格比较或其他财务数据路径。`,
+      action: false,
+    },
+  ]
+  const pageQuestions = [
+    ...(view === 'financial' ? financialQuestions : priceQuestions),
     ...(actionIds.includes('research_favorite') ? [{
       id: 'stock-favorite',
       label: '把当前股票加入关注',
@@ -513,6 +526,9 @@ function CnStockResearch({
       action: true,
     }] : []),
   ]
+  const pageContextMatchesView = view === 'financial'
+    ? liveContext?.dataset === 'financials' && liveContext?.symbol === symbol
+    : liveContext?.dataset === 'daily' && liveContext?.symbol === symbol
 
   return <>
     <section aria-label="研究对象与条件" className="space-y-3 rounded-card border border-border bg-surface p-4">
@@ -664,13 +680,17 @@ function CnStockResearch({
 
     <section aria-label="页面 AI" className="space-y-3 rounded-card border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium text-foreground">页面 AI</h2>
-        <span className="text-xs text-secondary">{symbol} · {start} 至 {end} · {basisLabel(priceBasis)} · daily · generation {generation ?? '—'}</span>
+        <span className="text-xs text-secondary">{view === 'financial'
+          ? `${symbol} · ${String(latestFinancial?.period_end || '报告期待核')} · 原财务服务 · financials · generation ${generation ?? '—'}`
+          : `${symbol} · ${start} 至 ${end} · ${basisLabel(priceBasis)} · daily · generation ${generation ?? '—'}`}</span>
       </div>
       {!assistantReady && <p className="text-xs text-secondary">{assistant.isLoading ? '正在读取模型状态…' : '配置模型后可直接运行下方快捷问题。'}<Link to="/settings?tab=ai" className="ml-2 text-accent underline">去配置模型</Link></p>}
+      {!pageContextMatchesView && <p className="text-xs text-secondary">正在同步当前页面的 AI 上下文…</p>}
       <div aria-label="页面 AI 问题" className="grid min-w-0 max-w-full grid-cols-1 gap-2">
-        {pageQuestions.map(question => <Button key={question.id} disabled={!assistantReady} title={assistantReady ? undefined : '配置模型后方可发送'}
+        {pageQuestions.map(question => <Button key={question.id} disabled={!assistantReady || !pageContextMatchesView}
+          title={!pageContextMatchesView ? '正在同步当前页面 AI 上下文' : assistantReady ? undefined : '配置模型后方可发送'}
           wrap
-          onClick={() => { if (assistantReady) openPageAssistant(question.prompt) }}>
+          onClick={() => { if (assistantReady && pageContextMatchesView) openPageAssistant(question.prompt) }}>
           {question.action ? '动作 · ' : '只读 · '}{question.label}
         </Button>)}
       </div>
