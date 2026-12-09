@@ -197,6 +197,7 @@ it('renders action receipt metadata and the business readback target', async () 
 it.each([
   ['ok', '动作完成', '已更新关注'],
   ['failed', '处理失败', '失败: 关注写入失败'],
+  ['expired', '确认已过期', '失败: 确认超时(120 秒未确认), 未执行。'],
 ] as const)('renders the %s receipt without confirmation waiting copy', async (status, statusLabel, summary) => {
   assistantState.receipt = {
     callId: `action-${status}`,
@@ -210,7 +211,7 @@ it.each([
     readbackArgs: { symbol: 'AAPL.US' },
     receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
     status,
-    decisionKind: 'approved',
+    decisionKind: status === 'expired' ? 'expired' : 'approved',
     decisionMessage: summary,
   }
 

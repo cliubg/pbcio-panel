@@ -243,6 +243,70 @@ it('turns the latest confirmed receipt to failed without losing preview metadata
   expect(store.getAssistantSnapshot().lastActionReceipt?.decisionMessage).not.toContain('等待工具执行')
 })
 
+it('turns the footprint and latest receipt to expired after confirmation timeout', async () => {
+  const callId = 'action-timeout'
+  replies.push([
+    {
+      type: 'tool_call',
+      call_id: callId,
+      name: 'research_favorite',
+      args: { symbol: 'AAPL.US' },
+    },
+    {
+      type: 'action_confirm',
+      call_id: callId,
+      name: 'research_favorite',
+      action_id: 'research_favorite',
+      action_label: '修改跨市场关注',
+      label: '修改跨市场关注',
+      risk: '将更新关注列表',
+      confirmation: 'user_preference',
+      idempotency: 'resource_set',
+      preview_required: true,
+      readback_tool: 'research_status',
+      readback_args: { symbol: 'AAPL.US' },
+      receipt_target: '/research/stocks?tab=stock&symbol=AAPL.US',
+      expires_in: 120,
+    },
+    {
+      type: 'tool_result',
+      call_id: callId,
+      name: 'research_favorite',
+      action_id: 'research_favorite',
+      action_label: '修改跨市场关注',
+      action_status: 'expired',
+      resource_id: 'AAPL.US',
+      ok: false,
+      summary: '失败: 确认超时(120 秒未确认), 未执行。',
+      elapsed_ms: 120000,
+    },
+    { type: 'done' },
+  ])
+  const store = await import('./store')
+  store.sendMessage('加入关注')
+  await vi.waitFor(() => expect(store.activeSession()?.messages.some(
+    message => message.role === 'assistant' && message.streaming,
+  )).toBe(false))
+
+  const call = store.activeSession()?.messages
+    .flatMap(message => message.role === 'footprint' ? message.calls : [])
+    .find(item => item.callId === callId)
+  const receipt = store.getAssistantSnapshot().lastActionReceipt
+  expect(call?.status).toBe('expired')
+  expect(receipt).toMatchObject({
+    status: 'expired',
+    decisionKind: 'expired',
+    actionLabel: '修改跨市场关注',
+    resourceId: 'AAPL.US',
+    previewRequired: true,
+    idempotency: 'resource_set',
+    readbackTool: 'research_status',
+    readbackArgs: { symbol: 'AAPL.US' },
+    receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
+    decisionMessage: '失败: 确认超时(120 秒未确认), 未执行。',
+  })
+})
+
 it.each([
   {
     expectedStatus: 'ok',
@@ -310,8 +374,13 @@ it.each([
   await store.decideAction(callId, true)
 
   const receipt = store.getAssistantSnapshot().lastActionReceipt
+  const call = store.activeSession()?.messages
+    .flatMap(message => message.role === 'footprint' ? message.calls : [])
+    .find(item => item.callId === callId)
+  expect(receipt?.status).toBe(expected)
   expect(receipt?.decisionKind).toBe(expected)
   expect(receipt?.decisionMessage).toBeTruthy()
+  expect(call?.status).toBe(expected)
 })
 
 it.each(['模型推理', ''])('preserves reasoning across tools, reload, and the next question (%s)', async reasoning => {

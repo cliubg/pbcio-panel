@@ -1929,12 +1929,14 @@ def action_failure_result(
     args: dict[str, Any],
     ctx: ToolContext,
     error: str,
+    *,
+    status: str = "failed",
 ) -> dict[str, Any]:
     return {
         "ok": False,
         "error": error,
         **_action_receipt_fields(name, args, ctx),
-        "action_status": "failed",
+        "action_status": status,
     }
 
 

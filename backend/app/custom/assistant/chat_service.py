@@ -311,15 +311,28 @@ async def chat_stream(
                     if decision == "denied"
                     else f"确认超时({int(assistant_actions.registry.timeout_s)} 秒未确认), 未执行。"
                 )
-                result = {"ok": False, "error": denied}
-                await queue.put({
+                result = assistant_tools.action_failure_result(
+                    name,
+                    args,
+                    tool_ctx,
+                    denied,
+                    status=decision,
+                )
+                terminal_event = {
                     "type": "tool_result",
                     "call_id": call_id,
                     "name": name,
                     "ok": False,
                     "summary": assistant_tools.summarize_tool_result(name, result),
                     "elapsed_ms": int((time.monotonic() - started) * 1000),
-                })
+                }
+                for key in (
+                    "action_id", "action_label", "action_status", "resource_id",
+                    "preview_required", "readback_tool", "readback_args", "receipt_target", "idempotency",
+                ):
+                    if key in result:
+                        terminal_event[key] = result[key]
+                await queue.put(terminal_event)
                 return result
         result = jsonable_encoder(await assistant_tools.execute_assistant_tool(
             name, args, tool_ctx, **({"pinned": pinned} if pinned else {}),
