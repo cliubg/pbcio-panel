@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AssistantDrawer } from './AssistantDrawer'
+import type { AssistantSession, ToolCallStatus } from '../store'
 
 const assistantState = vi.hoisted(() => ({
   suggests: vi.fn(async (): Promise<Array<{ id: string; label: string; prompt: string; group?: string }>> => []),
@@ -12,6 +13,8 @@ const assistantState = vi.hoisted(() => ({
   receipt: null as null | Record<string, unknown>,
   researchContext: null as null | Record<string, unknown>,
   pageContext: {} as Record<string, unknown>,
+  sessions: [] as AssistantSession[],
+  activeId: '',
 }))
 
 vi.mock('@/lib/useSharedQueries', () => ({ usePreferences: () => ({ data: {} }) }))
@@ -24,7 +27,7 @@ vi.mock('../store', () => ({
   closeAssistant: vi.fn(), deleteSession: vi.fn(), newSession: vi.fn(), retryLast: vi.fn(),
   selectSession: vi.fn(), sendMessage: assistantState.sendMessage, stopSending: vi.fn(),
   useAssistantStore: () => ({
-    open: true, sending: false, sessions: [], activeId: '', pageContext: assistantState.pageContext,
+    open: true, sending: false, sessions: assistantState.sessions, activeId: assistantState.activeId, pageContext: assistantState.pageContext,
     lastActionReceipt: assistantState.receipt,
   }),
 }))
@@ -47,6 +50,8 @@ beforeEach(() => {
   assistantState.receipt = null
   assistantState.researchContext = null
   assistantState.pageContext = {}
+  assistantState.sessions = []
+  assistantState.activeId = ''
   host = document.createElement('div')
   host.id = 'root'
   document.body.append(host)
@@ -221,4 +226,74 @@ it.each([
   expect(receipt?.textContent).toContain(statusLabel)
   expect(receipt?.textContent).toContain(summary)
   expect(receipt?.textContent).not.toContain('已确认，等待工具执行')
+})
+
+function footprintSession(status: ToolCallStatus, summary: string): AssistantSession {
+  return {
+    id: 'session-footprint',
+    title: '动作回执',
+    createdAt: 1,
+    messages: [{
+      id: 'footprint-status',
+      role: 'footprint',
+      ts: 1,
+      calls: [{
+        callId: 'action-status',
+        name: 'research_favorite',
+        args: { symbol: 'AAPL.US' },
+        status,
+        summary,
+        elapsedMs: 120000,
+        actionLabel: '修改跨市场关注',
+        resourceId: 'AAPL.US',
+        previewRequired: true,
+        idempotency: 'resource_set',
+        readbackTool: 'research_status',
+        readbackArgs: { symbol: 'AAPL.US' },
+        receiptTarget: '/research/stocks?tab=stock&symbol=AAPL.US',
+      }],
+    }],
+  }
+}
+
+it.each([390, 1280])('shows expired status in collapsed and expanded footprint at %ipx', async width => {
+  assistantState.sessions = [footprintSession('expired', '失败: 确认超时(120 秒未确认), 未执行。')]
+  assistantState.activeId = 'session-footprint'
+  resize(width)
+  await act(async () => root.render(<MemoryRouter><AssistantDrawer /></MemoryRouter>))
+
+  const toggle = [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent?.includes('已调用 1 个工具'))!
+  expect(toggle.textContent).toContain('确认已过期')
+  expect(toggle.querySelector('[data-tool-status="expired"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="工具调用详情"]')).toBeNull()
+
+  await act(async () => toggle.click())
+  const details = host.querySelector('[aria-label="工具调用详情"]')
+  expect(details?.textContent).toContain('确认已过期')
+  expect(details?.querySelector('[data-tool-status="expired"]')).not.toBeNull()
+})
+
+it.each([
+  ['expired', '确认已过期'],
+  ['denied', '已取消'],
+  ['failed', '处理失败'],
+  ['duplicate', '重复确认'],
+  ['conflict', '决定冲突'],
+] as const)('keeps %s footprint status copy distinct from other terminal states', async (status, expectedLabel) => {
+  assistantState.sessions = [footprintSession(status, '状态终态')]
+  assistantState.activeId = 'session-footprint'
+  await act(async () => root.render(<MemoryRouter><AssistantDrawer /></MemoryRouter>))
+
+  const statuses = [...host.querySelectorAll<HTMLElement>('[data-tool-status]')]
+  expect(statuses).toHaveLength(1)
+  expect(statuses[0].dataset.toolStatus).toBe(status)
+  expect(statuses[0].textContent).toContain(expectedLabel)
+
+  const toggle = [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent?.includes('已调用 1 个工具'))!
+  await act(async () => toggle.click())
+  const detailStatus = host.querySelector<HTMLElement>('[aria-label="工具调用详情"] [data-tool-status]')
+  expect(detailStatus?.dataset.toolStatus).toBe(status)
+  expect(detailStatus?.textContent).toContain(expectedLabel)
 })

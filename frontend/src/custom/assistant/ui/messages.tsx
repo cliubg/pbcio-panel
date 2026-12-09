@@ -186,6 +186,19 @@ export const FootprintGroup = memo(function FootprintGroup({ calls }: { calls: T
   )
 })
 
+const FOOTPRINT_STATUS_COPY: Partial<Record<ToolCallRecord['status'], string>> = {
+  expired: '确认已过期',
+  denied: '已取消',
+  failed: '处理失败',
+  duplicate: '重复确认',
+  conflict: '决定冲突',
+  error: '执行失败',
+}
+
+function footprintStatusClass(status: ToolCallRecord['status']): string {
+  return status === 'duplicate' ? 'text-amber-600 dark:text-amber-400' : 'text-danger'
+}
+
 export const FootprintCard = memo(function FootprintCard({ calls }: { calls: ToolCallRecord[] }) {
   const [expanded, setExpanded] = useState(false)
   if (!calls.length) return null
@@ -193,10 +206,11 @@ export const FootprintCard = memo(function FootprintCard({ calls }: { calls: Too
   const activeStatuses = new Set(['running', 'awaiting', 'approved'])
   const done = calls.filter(c => !activeStatuses.has(c.status))
   const totalMs = done.reduce((sum, c) => sum + (c.elapsedMs ?? 0), 0)
-  const hasError = calls.some(c => c.status === 'error')
   const running = calls.some(c => c.status === 'running' || c.status === 'approved')
   const awaiting = calls.some(c => c.status === 'awaiting')
   const active = running || awaiting
+  const doneStatuses = [...new Set(done.map(call => call.status))]
+    .filter(status => FOOTPRINT_STATUS_COPY[status])
   // 等待确认时强制展开: 确认卡(含待执行参数)必须直接可见, 不能藏在折叠区
   const showDetails = expanded || awaiting
 
@@ -208,26 +222,36 @@ export const FootprintCard = memo(function FootprintCard({ calls }: { calls: Too
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-secondary transition-colors duration-150 ease-smooth hover:text-foreground"
       >
         <Wrench className="h-3.5 w-3.5 shrink-0 text-muted" />
-        <span className={cn(active && 'animate-pulse')}>
-          {awaiting
-            ? `等待确认操作 (${done.length}/${calls.length})…`
-            : running
-              ? `正在调用工具 (${done.length}/${calls.length})…`
-              : `已调用 ${calls.length} 个工具`}
-        </span>
-        {!active && done.length > 0 && (
-          <span className="font-mono text-muted">
-            · {totalMs >= 1000 ? `${(totalMs / 1000).toFixed(1)}s` : `${totalMs}ms`}
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className={cn(active && 'animate-pulse')}>
+            {awaiting
+              ? `等待确认操作 (${done.length}/${calls.length})…`
+              : running
+                ? `正在调用工具 (${done.length}/${calls.length})…`
+                : `已调用 ${calls.length} 个工具`}
           </span>
-        )}
-        {hasError && !active && <span className="text-danger">· 部分失败</span>}
-        {awaiting && <span className="text-danger">· 需要确认</span>}
+          {!active && done.length > 0 && (
+            <span className="font-mono text-muted">
+              · {totalMs >= 1000 ? `${(totalMs / 1000).toFixed(1)}s` : `${totalMs}ms`}
+            </span>
+          )}
+          {doneStatuses.map(status => (
+            <span
+              key={status}
+              data-tool-status={status}
+              className={cn('font-medium', footprintStatusClass(status))}
+            >
+              · {FOOTPRINT_STATUS_COPY[status]}
+            </span>
+          ))}
+          {awaiting && <span className="text-danger">· 需要确认</span>}
+        </span>
         <ChevronDown
           className={cn('ml-auto h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-150 ease-smooth', expanded && 'rotate-180')}
         />
       </button>
       {showDetails && (
-        <div className="border-t border-border/60 px-3 py-2 space-y-2">
+        <div aria-label="工具调用详情" className="border-t border-border/60 px-3 py-2 space-y-2">
           {calls.map(call => (
             <ToolCallRow key={call.callId} call={call} />
           ))}
@@ -239,9 +263,10 @@ export const FootprintCard = memo(function FootprintCard({ calls }: { calls: Too
 
 function ToolCallRow({ call }: { call: ToolCallRecord }) {
   const hasArgs = Object.keys(call.args ?? {}).length > 0
+  const statusCopy = FOOTPRINT_STATUS_COPY[call.status]
   return (
     <div className="text-xs">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {call.status === 'running' || call.status === 'approved'
           ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
           : call.status === 'awaiting'
@@ -250,6 +275,17 @@ function ToolCallRow({ call }: { call: ToolCallRecord }) {
               ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-accent" />
               : <AlertCircle className="h-3.5 w-3.5 shrink-0 text-danger" />}
         <span className="text-foreground">{toolLabel(call.name)}</span>
+        {statusCopy && (
+          <span
+            data-tool-status={call.status}
+            className={cn(
+              'rounded-full bg-elevated px-1.5 py-0.5 text-[10px] font-medium',
+              footprintStatusClass(call.status),
+            )}
+          >
+            {statusCopy}
+          </span>
+        )}
         {call.elapsedMs !== undefined && (
           <span className="font-mono text-muted">
             {call.elapsedMs >= 1000 ? `${(call.elapsedMs / 1000).toFixed(1)}s` : `${call.elapsedMs}ms`}
