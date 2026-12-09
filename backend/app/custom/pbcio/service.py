@@ -1186,6 +1186,108 @@ class ResearchService:
         }
         return result
 
+    def index_market_environment(
+        self,
+        benchmarks: list[str] | None = None,
+        bond_markets: list[str] | None = None,
+        as_of: str | date | None = None,
+    ) -> dict:
+        from .index_analysis import BOND_10Y, BROAD_BENCHMARKS
+        from .market_environment import build_market_environment
+
+        benchmark_market = {
+            symbol: market
+            for symbol, _, market in BROAD_BENCHMARKS
+        }
+        requested_benchmarks = list(dict.fromkeys(
+            value
+            for value in (benchmarks or [symbol for symbol, _, _ in BROAD_BENCHMARKS])
+            if value
+        ))
+        if len(requested_benchmarks) > len(BROAD_BENCHMARKS):
+            raise ValueError("宽基指数去重后不能超过 7 个")
+        unknown = [
+            symbol
+            for symbol in requested_benchmarks
+            if symbol not in benchmark_market
+        ]
+        if unknown:
+            raise ValueError(f"未知或非宽基指数：{', '.join(unknown)}")
+
+        requested_markets = list(dict.fromkeys(
+            value
+            for value in (bond_markets or list(BOND_10Y))
+            if value
+        ))
+        if len(requested_markets) > len(BOND_10Y):
+            raise ValueError("债券市场去重后不能超过 2 个")
+        unknown_markets = [market for market in requested_markets if market not in BOND_10Y]
+        if unknown_markets:
+            raise ValueError(f"不支持的债券市场：{', '.join(unknown_markets)}")
+
+        if isinstance(as_of, date):
+            requested_as_of = as_of.isoformat()
+        else:
+            requested_as_of = str(as_of or "")
+            if requested_as_of:
+                try:
+                    date.fromisoformat(requested_as_of)
+                except ValueError as exc:
+                    raise ValueError("as_of 必须是 ISO 日期") from exc
+
+        combinations = [
+            (symbol, market)
+            for symbol in requested_benchmarks
+            for market in requested_markets
+        ]
+        manifest = self.store.manifest()
+        manifest_generation = int(manifest["generation"])
+        with self.store.read_snapshot(manifest):
+            daily_by_symbol = {
+                symbol: self._observations(
+                    "daily",
+                    symbol,
+                    source="",
+                    start="",
+                    end=requested_as_of,
+                    limit=100000,
+                    filters=None,
+                )
+                for symbol in requested_benchmarks
+            }
+            valuations_by_symbol = {
+                symbol: self._observations(
+                    "index_valuation",
+                    symbol,
+                    source="",
+                    start="",
+                    end=requested_as_of,
+                    limit=100000,
+                    filters=None,
+                )
+                for symbol in requested_benchmarks
+            }
+            bonds_by_market = {
+                market: self._observations(
+                    "yield_curve",
+                    BOND_10Y[market],
+                    source="",
+                    start="",
+                    end=requested_as_of,
+                    limit=100000,
+                    filters=None,
+                )
+                for market in requested_markets
+            }
+        return build_market_environment(
+            daily_by_symbol=daily_by_symbol,
+            valuations_by_symbol=valuations_by_symbol,
+            bonds_by_market=bonds_by_market,
+            requested_combinations=combinations,
+            generation=manifest_generation,
+            requested_as_of=requested_as_of or None,
+        )
+
     def index_risk_matrix(self) -> dict:
         from .index_analysis import BOND_10Y, BROAD_BENCHMARKS, cross_market_erp
         valuations = {

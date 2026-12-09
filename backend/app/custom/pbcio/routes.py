@@ -6,7 +6,7 @@ import hashlib
 import json
 from contextlib import asynccontextmanager
 from datetime import date
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -136,6 +136,23 @@ def index_analysis(
     bond_market: str = Query("CN", pattern="^(CN|US)$"),
 ):
     return _service(request).index_analysis(symbol, bond_market)
+
+
+@router.get("/index-market-environment")
+def index_market_environment(
+    request: Request,
+    benchmark: Annotated[list[str] | None, Query()] = None,
+    bond_market: Annotated[list[str] | None, Query()] = None,
+    as_of: date | None = None,
+):
+    try:
+        return _service(request).index_market_environment(
+            benchmark or [],
+            bond_market or [],
+            as_of,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/index-risk-matrix")

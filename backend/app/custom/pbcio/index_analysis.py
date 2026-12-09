@@ -177,10 +177,17 @@ def _bond_series(rows: list[dict[str, Any]]) -> list[tuple[str, float]]:
 
 
 def _value_on_or_before(series: list[tuple[str, float]], day: str) -> float | None:
+    observation = _observation_on_or_before(series, day)
+    return observation[1] if observation is not None else None
+
+
+def _observation_on_or_before(
+    series: list[tuple[str, float]], day: str,
+) -> tuple[str, float] | None:
     if not series:
         return None
     index = bisect_right([item[0] for item in series], day) - 1
-    return series[index][1] if index >= 0 else None
+    return series[index] if index >= 0 else None
 
 
 def _fear_greed_label(score: float) -> str:
@@ -285,13 +292,19 @@ def fear_greed(rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]]) -> d
             "note": "14 日相对强弱指标",
         })
     bond = _bond_series(bond_rows)
+    bond_observation_date = None
+    previous_bond_observation_date = None
     if bond and len(closes) > 20:
         current_day = points[-1][0]
         twenty_days_ago = points[-21][0]
         equity_return = closes[-1] / closes[-21] - 1.0
-        current_yield = _value_on_or_before(bond, current_day)
-        prior_yield = _value_on_or_before(bond, twenty_days_ago)
-        if current_yield is not None and prior_yield is not None:
+        current_bond = _observation_on_or_before(bond, current_day)
+        prior_bond = _observation_on_or_before(bond, twenty_days_ago)
+        if current_bond is not None and prior_bond is not None:
+            current_yield = current_bond[1]
+            prior_yield = prior_bond[1]
+            bond_observation_date = current_bond[0]
+            previous_bond_observation_date = prior_bond[0]
             bond_return = -8.0 * (current_yield - prior_yield) / 100.0
             components.append({
                 "key": "safe_haven", "label": "避险需求", "available": True,
@@ -299,10 +312,10 @@ def fear_greed(rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]]) -> d
                 "score": _clamp(50.0 + (equity_return - bond_return) * 500.0),
                 "note": "20 日股指收益相对 10 年期国债价格变动（久期按 8 年估算）",
             })
-    else:
+    if not components or components[-1].get("key") != "safe_haven":
         components.append({
             "key": "safe_haven", "label": "避险需求", "available": False,
-            "note": "需要 10 年期国债收益率；请先在数据源同步中债或美国财政部曲线",
+            "note": "需要覆盖当前与 20 个交易日前观察段的 10 年期国债收益率；不复制相邻日期补值",
         })
     available = [component for component in components if component.get("available")]
     score = mean(component["score"] for component in available)
@@ -323,6 +336,10 @@ def fear_greed(rows: list[dict[str, Any]], bond_rows: list[dict[str, Any]]) -> d
     return {
         "available": True, "score": score, "label": label,
         "components": components, "as_of": points[-1][0],
+        "market_observation_date": points[-1][0],
+        "bond_observation_date": bond_observation_date,
+        "previous_bond_observation_date": previous_bond_observation_date,
+        "history_start": points[0][0],
         "observations": len(closes),
         "history": history,
         "regime_distribution": regime_distribution,
@@ -353,10 +370,17 @@ def equity_risk_premium(
             return {"available": False, "reason": "缺少 10 年期国债收益率；请先同步中债或美国财政部曲线"}
     series = []
     for day, pe, _ in pe_points:
-        bond_yield = _value_on_or_before(bond, day)
-        if bond_yield is None:
+        bond_observation = _observation_on_or_before(bond, day)
+        if bond_observation is None:
             continue
-        series.append({"date": day, "erp": 100.0 / pe - bond_yield, "pe": pe, "bond_yield": bond_yield})
+        bond_observation_date, bond_yield = bond_observation
+        series.append({
+            "date": day,
+            "bond_observation_date": bond_observation_date,
+            "erp": 100.0 / pe - bond_yield,
+            "pe": pe,
+            "bond_yield": bond_yield,
+        })
     if not series:
         return {"available": False, "reason": "市盈率与国债收益率没有重叠日期"}
     values = [item["erp"] for item in series]
@@ -364,8 +388,10 @@ def equity_risk_premium(
     result = {
         "available": True, "latest": round(latest["erp"], 2),
         "latest_date": latest["date"], "latest_pe": round(latest["pe"], 2),
+        "latest_bond_observation_date": latest["bond_observation_date"],
         "latest_bond_yield": round(latest["bond_yield"], 2),
         "samples": len(values), "bond_source": bond_source,
+        "history_start": series[0]["date"],
         "series": series[-60:],
     }
     if len(values) >= 12:
