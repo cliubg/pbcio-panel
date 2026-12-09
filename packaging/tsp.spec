@@ -56,6 +56,17 @@ APP_EXE_NAME = "PBCIO" if _IS_MACOS else "TSP"
 # polars / pyarrow / duckdb / fastexcel 都自带共享库子目录
 datas = []
 if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
+    demo_bundle_root = ROOT / "packaging" / "pbcio_demo_bundles"
+    demo_index_path = demo_bundle_root / "index.json"
+    if not demo_index_path.is_file():
+        raise ValueError("PBCIO sample bundle index is missing")
+    demo_index = json.loads(demo_index_path.read_text(encoding="utf-8"))
+    demo_entries = demo_index.get("bundles") if isinstance(demo_index, dict) else None
+    if not isinstance(demo_entries, list) or len(demo_entries) != 1:
+        raise ValueError("PBCIO sample bundle index must contain one active bundle")
+    demo_bundle_path = demo_bundle_root / str(demo_entries[0].get("path") or "")
+    if not demo_bundle_path.is_dir() or demo_bundle_path.is_symlink():
+        raise ValueError("PBCIO active sample bundle is missing")
     source_id = hashlib.sha256()
     source_id.update(pbcio_version_file.read_bytes())
     source_id.update(BUILD_PROFILE.encode("utf-8"))
@@ -63,6 +74,10 @@ if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
         source_id.update(source_file.relative_to(ROOT).as_posix().encode())
         source_id.update(source_file.read_bytes())
     for source_file in sorted((ROOT / "frontend" / "dist").rglob("*")):
+        if source_file.is_file():
+            source_id.update(source_file.relative_to(ROOT).as_posix().encode())
+            source_id.update(source_file.read_bytes())
+    for source_file in sorted(demo_bundle_root.rglob("*")):
         if source_file.is_file():
             source_id.update(source_file.relative_to(ROOT).as_posix().encode())
             source_id.update(source_file.read_bytes())
@@ -90,8 +105,14 @@ if (pbcio_version_file := ROOT / "PBCIO_VERSION").is_file():
         "product": "PBCIO", "product_version": pbcio_version_file.read_text().strip(),
         "upstream_version": "0.4.3", "commit": commit, "build_id": source_id.hexdigest(),
         "profile": BUILD_PROFILE,
+        "demo_bundle_ids": [entry["bundle_id"] for entry in demo_entries],
+        "demo_bundle_sha256": {
+            entry["bundle_id"]: entry["bundle_sha256"] for entry in demo_entries
+        },
     }), encoding="utf-8")
     datas.append((str(pbcio_marker), "app"))
+    datas.append((str(demo_index_path), "app/pbcio_demo"))
+    datas.append((str(demo_bundle_path), f"app/pbcio_demo/{demo_bundle_path.name}"))
     datas.append((str(ROOT / "LICENSE"), "licenses/tsp"))
     host_core = ROOT / "packages" / "pbcio-host-core"
     if host_core.is_dir():
@@ -146,6 +167,7 @@ hiddenimports += [
     "app.plugins.tdxquant.provider",
     "app.plugins.tdxquant.client",
     "app.plugins.tdxquant.probe",
+    "app.data_providers.pbcio_demo.provider",
 ]
 
 # ── 后端源码扩展 (app/custom/*) ──────────────────────────────────────

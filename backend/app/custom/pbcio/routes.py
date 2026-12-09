@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.auth import require_management
+from app.data_providers.pbcio_demo.schema import DemoSampleError
 
 from .service import get_service
 from .store import read_json
@@ -187,6 +188,39 @@ def sources(request: Request):
     return _service(request).sources()
 
 
+@router.get("/samples")
+def samples(request: Request):
+    from .sample_service import catalog, error_detail, get_sample_provider
+
+    try:
+        return catalog(get_sample_provider(request))
+    except DemoSampleError as exc:
+        status, detail = error_detail(exc)
+        raise HTTPException(status, detail) from exc
+
+
+@router.get("/samples/{bundle_id}")
+def sample_manifest(request: Request, bundle_id: str):
+    from .sample_service import error_detail, get_sample_provider, manifest
+
+    try:
+        return manifest(get_sample_provider(request), bundle_id)
+    except DemoSampleError as exc:
+        status, detail = error_detail(exc, bundle_id=bundle_id)
+        raise HTTPException(status, detail) from exc
+
+
+@router.get("/samples/{bundle_id}/health")
+def sample_health(request: Request, bundle_id: str):
+    from .sample_service import error_detail, get_sample_provider, health
+
+    try:
+        return health(get_sample_provider(request), bundle_id)
+    except DemoSampleError as exc:
+        status, detail = error_detail(exc, bundle_id=bundle_id)
+        raise HTTPException(status, detail) from exc
+
+
 @router.post("/sources/credentials/migrate", dependencies=_MANAGE)
 def migrate_credentials(request: Request, body: CredentialMigrationRequest):
     try:
@@ -220,11 +254,32 @@ def coverage(request: Request):
 @router.get("/observations/{dataset}")
 def observations(
     request: Request, dataset: str, symbol: str = Query("", max_length=80), source: str = "",
+    data_mode: str = Query("published", pattern=r"^(sample|published)$"),
+    bundle_id: str = "", asset_type: str = "",
     start_date: date | None = None, end_date: date | None = None, limit: int = Query(5000, ge=1, le=100000),
     table: str = "", period_end: str = "", currency: str = "", accession: str = "", form: str = "",
     term_years: float | None = Query(None, gt=0, le=100),
     manager_as_of: date | None = None, share_class: str = Query("", pattern=r"^[A-Z]?$"),
 ):
+    if data_mode == "sample":
+        from .sample_service import error_detail, get_sample_provider, observation
+
+        try:
+            return observation(
+                get_sample_provider(request),
+                bundle_id,
+                dataset,
+                {
+                    "asset_type": asset_type,
+                    "symbol": symbol,
+                    "start_date": start_date.isoformat() if start_date else "",
+                    "end_date": end_date.isoformat() if end_date else "",
+                },
+                source=source,
+            )
+        except DemoSampleError as exc:
+            status, detail = error_detail(exc, dataset=dataset, bundle_id=bundle_id)
+            raise HTTPException(status, detail) from exc
     try:
         return _service(request).observations(
             dataset, symbol, source=source,

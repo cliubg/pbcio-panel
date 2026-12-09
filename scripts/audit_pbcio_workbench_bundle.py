@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
+import sys
 from hashlib import file_digest, sha256
 from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
 
 _ENGINE_MODULES = (
     "tivelo_backtest", "tivelo_contracts", "tivelo_data", "tivelo_extensions", "tivelo_market_cn",
@@ -111,6 +115,46 @@ def _audit_frontend_notices(bundle: Path, directory: Path) -> dict:
     }
 
 
+def _audit_demo_bundle(resources: Path, marker: dict) -> dict:
+    schema_path = ROOT / "backend" / "app" / "data_providers" / "pbcio_demo" / "schema.py"
+    spec = importlib.util.spec_from_file_location("pbcio_demo_audit_schema", schema_path)
+    if spec is None or spec.loader is None:
+        raise ValueError("PBCIO 样本校验模块不可加载")
+    schema_module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = schema_module
+    spec.loader.exec_module(schema_module)
+    validate_sample_bundle = schema_module.validate_sample_bundle
+
+    demo_root = resources / "app" / "pbcio_demo"
+    index = json.loads((demo_root / "index.json").read_text(encoding="utf-8"))
+    active_id = index.get("active_bundle_id")
+    entries = index.get("bundles")
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        raise ValueError("PBCIO 样本索引必须包含一个活动 bundle")
+    relative = entries[0].get("path")
+    if not isinstance(relative, str) or Path(relative).is_absolute() or ".." in Path(relative).parts:
+        raise ValueError("PBCIO 样本索引路径无效")
+    bundle_path = demo_root / relative
+    result = validate_sample_bundle(bundle_path, index_root=demo_root)
+    if result.bundle_id != active_id:
+        raise ValueError("PBCIO 样本活动版本不一致")
+    expected_ids = marker.get("demo_bundle_ids")
+    expected_hashes = marker.get("demo_bundle_sha256")
+    if expected_ids != [result.bundle_id]:
+        raise ValueError("PBCIO 构建记录的样本版本不一致")
+    if not isinstance(expected_hashes, dict) or expected_hashes.get(result.bundle_id) != result.bundle_sha256:
+        raise ValueError("PBCIO 构建记录的样本哈希不一致")
+    manifest_text = json.dumps(result.public_manifest(), ensure_ascii=False, sort_keys=True)
+    if str(demo_root) in manifest_text or str(ROOT) in manifest_text:
+        raise ValueError("PBCIO 样本 manifest 含源码绝对路径")
+    return {
+        "demo_bundle_id": result.bundle_id,
+        "demo_bundle_sha256": result.bundle_sha256,
+        "demo_file_count": sum(1 for path in bundle_path.rglob("*") if path.is_file()),
+        "demo_row_count": sum(item["rows"] for item in result.health()["datasets"]),
+    }
+
+
 def audit(bundle: Path) -> dict:
     from PyInstaller.archive.readers import CArchiveReader
 
@@ -144,6 +188,7 @@ def audit(bundle: Path) -> dict:
         "runtime_notices": _audit_runtime_notices(bundle, resources / "licenses", modules),
         "frontend_notices": _audit_frontend_notices(bundle, resources / "static" / "third-party"),
         "tdx_macos_payload_sha256": _audit_tdx_payload(resources, packaged),
+        **_audit_demo_bundle(resources, marker),
     }
 
 
