@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { setResearchContext } from '@/lib/researchContext'
+import { useState } from 'react'
+import { usePageContext } from '@/lib/researchContext'
+import type { AssistantContext } from '@/custom/assistant/client'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CalendarDays, TrendingUp, FileText, Wallet, Activity, Sparkles, AlertTriangle, Loader2, ChartPie } from 'lucide-react'
 import {
@@ -17,6 +18,7 @@ import { toast } from '@/components/Toast'
 interface Props {
   symbol: string
   name: string
+  parentContext?: AssistantContext
 }
 
 type TabKey = 'metrics' | 'income' | 'balance_sheet' | 'cash_flow' | 'shares'
@@ -120,7 +122,7 @@ function formatValue(v: number | null | undefined, fmt: FmtType): string {
   }
 }
 
-export function StockFinancialDetail({ symbol, name }: Props) {
+export function StockFinancialDetail({ symbol, name, parentContext }: Props) {
   const [tab, setTab] = useState<TabKey>('metrics')
   // AI 分析:点击时检查历史,若已有同标的报告则二次确认
   const [checking, setChecking] = useState(false)
@@ -174,14 +176,30 @@ export function StockFinancialDetail({ symbol, name }: Props) {
 
   // 头部报告期信息取最新一期(优先用当前 tab,兜底用 metrics)
   const latestPeriod = rows[0]?.period_end ?? metrics.data?.data?.[0]?.period_end ?? null
-  useEffect(() => {
-    setResearchContext({
-      route: window.location.pathname, page: '资产研究 / 股票 / 财务报表',
-      domain: '资产研究', asset_type: 'stock', market: 'CN', symbol,
-      report_period: String(latestPeriod ?? ''), dataset: 'financials', filters: { statement: tab },
-    })
-    return () => setResearchContext(null)
-  }, [symbol, latestPeriod, tab])
+  const periodStart = String(rows[0]?.period_start || '')
+  const financialUiState = current.isLoading ? 'loading' : current.error ? 'error' : rows.length ? 'ready' : 'empty'
+  usePageContext({
+    ...parentContext,
+    page: (parentContext?.page || '资产研究 / 股票') + ' / 财务报表',
+    domain: '资产研究',
+    asset_type: 'stock',
+    market: 'CN',
+    symbol,
+    page_id: parentContext?.page_id || 'asset.stock.detail',
+    action_ids: parentContext?.action_ids || [],
+    report_period: String(latestPeriod ?? ''),
+    currency: String(rows[0]?.currency || parentContext?.currency || 'CNY'),
+    dataset: 'financials',
+    generation: parentContext?.generation,
+    filters: {
+      ...parentContext?.filters,
+      statement: tab,
+      source: '原财务服务',
+      period_start: periodStart,
+      accession: '',
+      ui_state: financialUiState,
+    },
+  }, true, 2)
   const latestAnnounce = rows[0]?.announce_date ?? metrics.data?.data?.[0]?.announce_date ?? null
 
   return (

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { AnalysisKChart } from '@/components/stock-analysis/AnalysisKChart'
 import { StockFinancialDetail } from '@/components/financials/StockFinancialDetail'
 import { FinancialSyncPanel } from '@/components/data/FinancialSyncPanel'
@@ -8,6 +9,8 @@ import { Dashboard } from '@/pages/Dashboard'
 import { api, type KlineRow } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
+import type { AssistantContext } from '@/custom/assistant/client'
+import { useFinancialMetrics } from '@/lib/useFinancials'
 import { PriceReminderForm } from './Reminders'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
 import { IndexConstituentOverview } from './index-analysis/IndexConstituentOverview'
@@ -15,7 +18,7 @@ import { InstrumentCoverageTimeline } from './index-analysis/InstrumentCoverageT
 import { IndexMarketOverview } from './index-analysis/MarketOverview'
 import {
   AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
-  Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, signedNumber, usePageContext, useSelection,
+  Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, openPageAssistant, signedNumber, useAssistantAvailability, usePageContext, useSelection,
 } from './ui'
 
 const VIEWS = [['overview', '市场概览（A股）'], ['stock', '个股研究'], ['index', '指数'], ['sector', '行业与主题']] as const
@@ -153,7 +156,7 @@ function periodStart(day: string, frequency: string) {
   return date.toISOString().slice(0, 10)
 }
 
-function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableDate, latestAvailableLoading = false, latestAvailableError }: {
+function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableDate, latestAvailableLoading = false, latestAvailableError, showSummary = true }: {
   symbol: string
   start: string
   end: string
@@ -161,6 +164,7 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
   latestAvailableDate?: string
   latestAvailableLoading?: boolean
   latestAvailableError?: unknown
+  showSummary?: boolean
 }) {
   const { update } = useSelection()
   const [frequency, setFrequency] = useState('daily')
@@ -217,7 +221,7 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
   return <section className="space-y-4">
     {isIndex && <InstrumentCoverageTimeline start={start} end={end} rows={history.data?.rows ?? []}
       summary={history.data?.summary} latestDate={latestAvailableDate} source={history.data?.source} />}
-    {!!history.data?.rows.length && <Metrics items={[
+    {showSummary && !!history.data?.rows.length && <Metrics items={[
       { label: '区间价格变化', value: signedNumber(typeof history.data.summary.change_ratio === 'number' ? history.data.summary.change_ratio * 100 : null) + '%', note: '所选来源的价格变化' },
       { label: '价格最大回撤', value: formatNumber(typeof history.data.summary.max_drawdown_ratio === 'number' ? history.data.summary.max_drawdown_ratio * 100 : null) + '%', note: '按有效价格观测计算' },
       { label: '实际观察区间', value: displayValue(history.data.summary.count) + ' 日', note: String(history.data.summary.start_date || '') + ' 至 ' + String(history.data.summary.end_date || '') },
@@ -256,6 +260,448 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
   </section>
 }
 
+function numeric(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function percent(value: unknown, digits = 2): string {
+  const number = numeric(value)
+  return number === null ? '—' : `${number > 0 ? '+' : ''}${number.toFixed(digits)}%`
+}
+
+function annualizedVolatility(rows: ResearchRow[]): number | null {
+  const closes = rows.map(row => numeric(row.close)).filter((value): value is number => value !== null && value > 0)
+  if (closes.length < 3) return null
+  const returns = closes.slice(1).map((close, index) => Math.log(close / closes[index]))
+  const mean = returns.reduce((sum, value) => sum + value, 0) / returns.length
+  const variance = returns.reduce((sum, value) => sum + (value - mean) ** 2, 0) / Math.max(returns.length - 1, 1)
+  return Math.sqrt(variance) * Math.sqrt(252) * 100
+}
+
+function drawdownFromValues(values: number[]): number | null {
+  if (!values.length) return null
+  let peak = values[0]
+  let drawdown = 0
+  for (const value of values) {
+    peak = Math.max(peak, value)
+    if (peak > 0) drawdown = Math.min(drawdown, value / peak - 1)
+  }
+  return drawdown * 100
+}
+
+function comparePointStats(points: { date: string; value: number }[]) {
+  const values = points
+    .filter(point => Number.isFinite(point.value))
+    .slice()
+    .sort((left, right) => left.date.localeCompare(right.date))
+  if (values.length < 2) return { start: '', end: '', returnPct: null, drawdownPct: null }
+  return {
+    start: values[0].date,
+    end: values.at(-1)!.date,
+    returnPct: (values.at(-1)!.value / values[0].value - 1) * 100,
+    drawdownPct: drawdownFromValues(values.map(point => point.value)),
+  }
+}
+
+function useOnlineStatus() {
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine)
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+  return online
+}
+
+function CnStockResearch({
+  symbol,
+  name,
+  entity,
+  quote,
+  start,
+  end,
+  benchmarkSymbol,
+  onBenchmarkChange,
+  latestPublishedDate,
+  latestPublishedLoading,
+  latestPublishedError,
+}: {
+  symbol: string
+  name: string
+  entity?: ResearchRow
+  quote?: ResearchRow
+  start: string
+  end: string
+  benchmarkSymbol: string
+  onBenchmarkChange: (value: string) => void
+  latestPublishedDate?: string
+  latestPublishedLoading: boolean
+  latestPublishedError?: unknown
+}) {
+  const { params, update } = useSelection()
+  const qc = useQueryClient()
+  const online = useOnlineStatus()
+  const view = params.get('view') || 'price'
+  const historyParams = { symbol, start_date: start, end_date: end }
+  const history = useQuery({ queryKey: QK.pbcioObservations('daily', historyParams), queryFn: () => api.pbcioObservations('daily', historyParams), enabled: !!symbol })
+  const technical = useQuery({ queryKey: QK.pbcioTechnical(symbol, start, end), queryFn: () => api.pbcioTechnical(symbol, start, end), enabled: !!symbol })
+  const compare = useQuery({
+    queryKey: ['pbcio', 'stock-reference-compare', symbol, benchmarkSymbol, start, end],
+    queryFn: () => api.pbcioCompare([symbol, benchmarkSymbol], start, end, 'daily'),
+    enabled: !!symbol && !!benchmarkSymbol,
+  })
+  const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources })
+  const coverage = useQuery({ queryKey: QK.pbcioCoverage, queryFn: api.pbcioCoverage })
+  const favorites = useQuery({ queryKey: QK.pbcioFavorites, queryFn: api.pbcioFavorites })
+  const financials = useFinancialMetrics(symbol)
+  const assistant = useAssistantAvailability()
+  const assistantReady = assistant.data?.configured === true
+  const [favoritePreview, setFavoritePreview] = useState(false)
+  const previousState = useRef('loading')
+  const [recovered, setRecovered] = useState(false)
+
+  const rows = history.data?.rows ?? []
+  const latest = rows.at(-1)
+  const priceBasis = String(quote?.price_basis || latest?.price_basis || '')
+  const sourceName = String(quote?.source || history.data?.source || latest?.source || entity?.source || '')
+  const source = sources.data?.sources.find(item => item.name === sourceName)
+  const sourceDisplayName = source?.display_name || sourceName || '来源未说明'
+  const currency = String(quote?.currency || latest?.currency || entity?.currency || 'CNY')
+  const generation = history.data?.generation
+  const favorited = favorites.isSuccess ? favorites.data.symbols.includes(symbol) : undefined
+  const actionIds = favorites.isSuccess && favorited === false ? ['research_favorite'] : []
+  const latestDate = latestPublishedDate || (typeof latest?.date === 'string' ? latest.date : undefined)
+  const stale = !!latestDate && !!end && Date.parse(end) - Date.parse(latestDate) > 10 * 86400000
+  const partial = rows.length > 0 && [history.error, compare.error, sources.error, coverage.error, technical.error].some(Boolean)
+  const uiState = history.isLoading
+    ? 'loading'
+    : online === false && rows.length
+      ? 'offline'
+      : history.error
+        ? 'error'
+        : rows.length === 0
+          ? sourceName ? 'empty' : 'missing_source'
+          : stale
+            ? 'stale'
+            : partial ? 'partial' : 'ready'
+
+  useEffect(() => {
+    if ((uiState === 'ready' || uiState === 'partial') && ['error', 'missing_source', 'empty'].includes(previousState.current)) setRecovered(true)
+    previousState.current = uiState
+  }, [uiState])
+
+  const favoriteMutation = useMutation({
+    mutationFn: async () => {
+      await api.pbcioFavorite(symbol, true)
+      const readback = await api.pbcioFavorites()
+      if (!readback.symbols.includes(symbol)) throw new Error('关注写入后 GET 回读未包含当前股票')
+      return readback
+    },
+    onSuccess: result => {
+      qc.setQueryData(QK.pbcioFavorites, result)
+      setFavoritePreview(false)
+    },
+  })
+
+  useEffect(() => {
+    setFavoritePreview(false)
+    favoriteMutation.reset()
+  }, [symbol, start, end, benchmarkSymbol])
+
+  const closeValues = rows.map(row => numeric(row.close)).filter((value): value is number => value !== null && value > 0)
+  const periodReturn = numeric(history.data?.summary.change_ratio)
+    ?? (closeValues.length > 1 ? closeValues.at(-1)! / closeValues[0] - 1 : null)
+  const closeDrawdown = drawdownFromValues(closeValues)
+  const maxDrawdown = numeric(history.data?.summary.max_drawdown_ratio)
+    ?? (closeDrawdown === null ? null : closeDrawdown / 100)
+  const volatility = annualizedVolatility(rows)
+  const latestClose = numeric(latest?.close)
+  const commonSeries = compare.data?.series ?? []
+  const commonDates = commonSeries
+    .map(series => new Set(series.points.map(point => point.date)))
+    .reduce<Set<string> | null>((common, dates) => common
+      ? new Set([...common].filter(date => dates.has(date)))
+      : dates, null) ?? new Set<string>()
+  const benchmarkStats = commonSeries.map(series => ({
+    symbol: series.symbol,
+    priceBasis: series.price_basis,
+    currency: series.currency,
+    ...comparePointStats(series.points.filter(point => commonDates.has(point.date))),
+  }))
+  const commonStart = benchmarkStats.map(item => item.start).filter(Boolean).sort()[0] || ''
+  const commonEnd = benchmarkStats.map(item => item.end).filter(Boolean).sort().at(-1) || ''
+  const keyLevels = Object.values(technical.data?.levels ?? {}).flat()
+    .filter(level => numeric(level.value) !== null)
+    .slice(0, 6)
+  const latestFinancial = financials.data?.data?.slice().sort((left, right) =>
+    String(right.period_end || '').localeCompare(String(left.period_end || '')))[0]
+  const context: AssistantContext = {
+    page_id: 'asset.stock.detail',
+    page: `资产研究 / 股票 / ${name}`,
+    domain: '资产研究',
+    asset_type: 'stock',
+    market: 'CN',
+    symbol,
+    symbols: [benchmarkSymbol],
+    start_date: start,
+    end_date: end,
+    currency,
+    dataset: 'daily',
+    generation,
+    filters: {
+      tab: 'stock',
+      view,
+      price_basis: priceBasis,
+      source: sourceName,
+      benchmark_symbol: benchmarkSymbol,
+      data_mode: 'published',
+      statement: '',
+      ui_state: uiState,
+    },
+    action_ids: actionIds,
+  }
+  usePageContext(context, true, 1)
+
+  const sourceLink = '/settings?' + new URLSearchParams({
+    tab: 'data-sources', source_view: 'routing', dataset: 'daily', symbol, market: 'CN', source: sourceName,
+  })
+  const coverageRow = coverage.data?.datasets.find(item => item.dataset === 'daily' && (!sourceName || item.source === sourceName))
+  const recentYear = () => {
+    const anchor = latestDate || end
+    if (!anchor || !Number.isFinite(Date.parse(anchor))) return
+    const first = new Date(anchor + 'T00:00:00Z')
+    first.setUTCFullYear(first.getUTCFullYear() - 1)
+    update({ start: first.toISOString().slice(0, 10), end: anchor })
+  }
+  const stateText: Record<string, string> = {
+    loading: '正在读取', ready: '已就绪', empty: '区间无观察', missing_source: '缺来源',
+    partial: '部分完成', error: '读取失败', offline: '离线', stale: '待更新',
+  }
+  const pageQuestions = [
+    {
+      id: 'stock-risk',
+      label: '当前股票最近走势、波动和主要风险是什么？',
+      prompt: `请仅使用与当前页面同源的已发布日线和技术分析，说明 ${symbol} 在 ${start} 至 ${end} 的走势、波动和主要风险，列明价基、来源与 generation。`,
+      action: false,
+    },
+    {
+      id: 'stock-compare',
+      label: `比较 ${symbol} 与 ${benchmarkSymbol} 在当前共同有效区间的走势、回撤和关键价位风险`,
+      prompt: `比较 ${symbol} 与 ${benchmarkSymbol} 在当前共同有效区间的走势、回撤和关键价位风险。逐项列出实际共同区间、区间收益、最大回撤、技术价位、价基、来源、最新观察日和 generation，说明数据缺口。`,
+      action: false,
+    },
+    {
+      id: 'stock-source',
+      label: '当前来源和截止日是否新鲜，存在哪些缺口？',
+      prompt: `检查 ${symbol} 的当前来源、最新观察日、价基、覆盖和 generation，说明是否存在陈旧、缺授权或部分失败。`,
+      action: false,
+    },
+    {
+      id: 'stock-financial',
+      label: '当前行情、财务和比较证据中哪些有数据支撑？',
+      prompt: `分别列出 ${symbol} 当前行情、原财务服务摘要和与 ${benchmarkSymbol} 的共同区间比较中已有与缺失的证据，不混用两套财务口径。`,
+      action: false,
+    },
+    ...(actionIds.includes('research_favorite') ? [{
+      id: 'stock-favorite',
+      label: '把当前股票加入关注',
+      prompt: `请把 ${symbol} 加入关注。先展示当前状态、目标状态、对象、幂等和权威回读方式，等待确认后再执行。`,
+      action: true,
+    }] : []),
+  ]
+
+  return <>
+    <section aria-label="研究对象与条件" className="space-y-3 rounded-card border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold text-foreground">{name}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-secondary">
+            <span className="rounded-full bg-elevated px-2 py-0.5">A 股</span>
+            <span className="rounded-full bg-accent/10 px-2 py-0.5 text-accent">我的已发布数据</span>
+            <span className="font-mono">{symbol}</span>
+            <span>原币 {currency || '—'}</span>
+            <span>价格口径 {basisLabel(priceBasis)}</span>
+            <span>数据集 daily</span>
+          </div>
+        </div>
+        <span className="rounded-full border border-border bg-elevated px-2.5 py-1 text-xs font-medium text-secondary" aria-label="页面状态">
+          {stateText[uiState] || uiState}
+        </span>
+      </div>
+      <DateRange start={start} end={end} onChange={update} />
+      <Tabs value={view} choices={[['price', '行情与技术'], ['financial', '财务报表']]} onChange={nextView => update({
+        view: nextView,
+        statement: nextView === 'financial' ? params.get('statement') || 'metrics' : '',
+      })} />
+      <div className="grid gap-3 text-xs text-secondary sm:grid-cols-2">
+        <label className="space-y-1">比较基准
+          <input aria-label="个股比较基准" className={inputClass + ' block w-full'} value={benchmarkSymbol} onChange={event => onBenchmarkChange(event.target.value)} />
+        </label>
+        <div className="space-y-1">实际发布日期
+          <div className="min-h-9 rounded-md border border-border/60 bg-base/40 px-3 py-2 text-foreground">{latestDate || '读取中或尚无已发布数据'} · generation {generation ?? '—'}</div>
+        </div>
+      </div>
+      {recovered && <p className="text-xs text-emerald-600 dark:text-emerald-400">数据读取已恢复，当前使用新的发布日期和 generation，无需重启。</p>}
+    </section>
+
+    <section aria-label="当前结论" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-medium text-foreground">当前结论</h2>
+        <span className="text-xs text-muted">只描述历史位置，不构成买卖信号</span>
+      </div>
+      {history.isLoading ? <Notice loading /> : <Metrics items={[
+        { label: '最近有效收盘', value: <>{formatNumber(latestClose, latestClose !== null && latestClose < 10 ? 4 : 2)} <span className="text-sm font-normal">{currency}</span></>, note: `${String(latest?.date || latestPublishedDate || '—')} · ${basisLabel(priceBasis)}` },
+        { label: '所选区间变化', value: percent(periodReturn === undefined ? null : numeric(periodReturn)! * 100), note: `${start} 至 ${end}` },
+        { label: '年化波动', value: volatility === null ? '—' : `${volatility.toFixed(2)}%`, note: '按实际相邻收盘收益计算，年化因子 252' },
+        { label: '最大回撤', value: maxDrawdown === null ? '—' : percent(maxDrawdown * 100), note: '所选区间峰值至谷值' },
+      ]} />}
+      {history.error && <Notice error={history.error} />}
+      {!history.isLoading && !history.error && !rows.length && (
+        <Notice empty={latestDate
+          ? `${start} 至 ${end} 与已发布日期没有交集。最近有效日为 ${latestDate}，可查看最近一年。`
+          : `${start} 至 ${end} 暂无已发布观察，请核对来源、权限和同步状态。`} />
+      )}
+      {uiState === 'offline' && <p className="text-xs text-danger">当前离线，页面仅展示本地已发布历史，不能声称读取了最新外部数据。</p>}
+      {uiState === 'stale' && <p className="text-xs text-amber-600 dark:text-amber-400">最新有效日为 {latestDate}，距离所选截止日较久。结论基于旧快照，来源和计划日期需另行核对。</p>}
+    </section>
+
+    <section aria-label="主图与技术证据" className="space-y-3">
+      <h2 className="font-medium text-foreground">行情与技术证据</h2>
+      {!!rows.length && <InstrumentChart symbol={symbol} start={start} end={end}
+        latestAvailableDate={latestPublishedDate} latestAvailableLoading={latestPublishedLoading}
+        latestAvailableError={latestPublishedError} showSummary={false} />}
+      {!!keyLevels.length && <div aria-label="关键价位风险" className="rounded-card border border-border bg-surface p-3">
+        <div className="mb-2 text-xs font-medium text-secondary">关键技术价位风险</div>
+        <div className="flex flex-wrap gap-2">
+          {keyLevels.map((level, index) => <span key={`${String(level.type)}-${index}`} className="rounded-full bg-elevated px-2.5 py-1 text-xs text-secondary">
+            {String(level.label || level.type || '价位')} · {formatNumber(level.value, 2)}
+          </span>)}
+        </div>
+      </div>}
+      {!!rows.length && <details className="rounded-card border border-border bg-surface p-3">
+        <summary className="cursor-pointer text-sm font-medium text-accent">最近价格与来源明细</summary>
+        <div className="mt-3"><Records rows={rows.slice(-10).reverse().map((row, index, reversed) => ({
+          ...row,
+          close_change_pct: index + 1 < reversed.length && numeric(reversed[index + 1].close) && numeric(row.close)
+            ? percent((Number(row.close) / Number(reversed[index + 1].close) - 1) * 100)
+            : '—',
+        }))} columns={[['date', '交易日'], ['close', '收盘价'], ['close_change_pct', '较前一交易日（%）'], ['volume', '成交量'], ['source', '来源'], ['price_basis', '价格口径']]} /></div>
+      </details>}
+    </section>
+
+    <section aria-label="财务摘要与基准比较" className="space-y-4">
+      <div aria-label="财务摘要" className="rounded-card border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-medium text-foreground">财务摘要</h2>
+          <span className="text-xs text-muted">来源：原财务服务</span>
+        </div>
+        {financials.isLoading ? <Notice loading /> : latestFinancial ? <>
+          <div className="mt-2 text-xs text-secondary">{String(latestFinancial.period_end || '—')} · {String(latestFinancial.accounting_standard || '会计准则未提供')} · {String(latestFinancial.currency || 'CNY')} · 披露 {String(latestFinancial.announce_date || '—')}</div>
+          <Metrics items={[
+            { label: '营业收入', value: formatNumber(latestFinancial.revenue, 0), note: '原币金额' },
+            { label: '归母净利润', value: formatNumber(latestFinancial.net_income_attributable ?? latestFinancial.net_income, 0), note: '原币金额' },
+            { label: 'ROE', value: percent(latestFinancial.roe), note: '来源报告期口径' },
+            { label: '毛利率', value: percent(latestFinancial.gross_margin), note: '来源报告期口径' },
+            { label: '营收同比', value: percent(latestFinancial.revenue_yoy), note: '同口径同比' },
+            { label: '净利润同比', value: percent(latestFinancial.net_income_yoy), note: '同口径同比' },
+          ]} />
+        </> : <Notice empty="原财务服务尚无可用报告期。可展开完整财务报表查看覆盖与同步入口。" />}
+        <Button onClick={() => update({ view: view === 'financial' ? 'price' : 'financial', statement: view === 'financial' ? '' : 'metrics' })}>
+          {view === 'financial' ? '收起完整财务报表' : '展开完整财务报表'}
+        </Button>
+        {view === 'financial' && <div className="mt-4"><StockFinancialDetail symbol={symbol} name={name} parentContext={context} /><details className="mt-3"><summary className="cursor-pointer text-sm text-accent">财务数据覆盖与同步</summary><FinancialSyncPanel /></details></div>}
+      </div>
+
+      <div aria-label="股票与基准比较" className="rounded-card border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-medium text-foreground">相对 {benchmarkSymbol === '000300.SH' ? '沪深300' : benchmarkSymbol}</h2>
+          <span className="text-xs text-muted">实际共同区间 {commonStart || '—'} 至 {commonEnd || '—'}</span>
+        </div>
+        {compare.isLoading ? <Notice loading /> : <>{compare.data?.reason && <Notice empty={compare.data.reason} />}
+          {!!benchmarkStats.length && <div className="mt-3 grid gap-3 md:grid-cols-2">
+            {benchmarkStats.map(item => <div key={item.symbol} className="rounded-md border border-border/60 bg-base/40 p-3 text-sm">
+              <div className="font-medium">{item.symbol === symbol ? name : item.symbol === '000300.SH' ? '沪深300' : item.symbol}</div>
+              <div className="mt-1 text-xs text-secondary">{item.symbol} · {basisLabel(item.priceBasis)} · {item.currency || '—'}</div>
+              <div className="mt-2 space-y-1 text-xs">
+                <div>区间收益 {percent(item.returnPct)}</div>
+                <div>最大回撤 {percent(item.drawdownPct)}</div>
+              </div>
+            </div>)}
+          </div>}
+          {!!commonSeries.length && <div className="mt-3"><ComparisonChart series={commonSeries} scope={`${symbol}-${benchmarkSymbol}-common`} /></div>}
+          {compare.error && <Notice error={compare.error} />}
+        </>}
+        {compare.data?.warnings?.map(warning => <p key={warning} className="mt-2 text-xs text-secondary">{warning}</p>)}
+        <p className="mt-2 text-xs text-secondary">共同日期才纳入归一走势。股票与基准保留各自原币和价基，未做汇率转换，不把收益版本差异直接解释为超额收益。</p>
+      </div>
+    </section>
+
+    <section aria-label="来源与覆盖" className="space-y-2 rounded-card border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium text-foreground">来源与覆盖</h2><Link to={sourceLink} className="text-xs text-accent underline">来源与更新 ↗</Link></div>
+      <dl className="grid gap-2 text-xs text-secondary sm:grid-cols-2">
+        <div><dt className="inline text-muted">数据集 </dt><dd className="inline">daily</dd></div>
+        <div><dt className="inline text-muted">来源 </dt><dd className="inline">{sourceDisplayName}</dd></div>
+        <div><dt className="inline text-muted">最新有效日期 </dt><dd className="inline">{latestDate || '—'}</dd></div>
+        <div><dt className="inline text-muted">价格口径 </dt><dd className="inline">{basisLabel(priceBasis)}</dd></div>
+        <div><dt className="inline text-muted">generation </dt><dd className="inline font-mono">{generation ?? '—'}</dd></div>
+        <div><dt className="inline text-muted">覆盖 </dt><dd className="inline">{coverageRow ? `${coverageRow.rows} 行 · ${coverageRow.first_date || '—'} 至 ${coverageRow.last_date || '—'}` : rows.length ? `${rows.length} 行 · ${String(history.data?.summary.start_date || rows[0]?.date)} 至 ${String(history.data?.summary.end_date || latest?.date)}` : '尚无可用覆盖'}</dd></div>
+      </dl>
+      {source?.issues?.map((issue, index) => <p key={index} className="text-xs text-amber-600 dark:text-amber-400">{String(issue.message || issue.status || '来源问题待核')}</p>)}
+      {(sources.error || coverage.error) && <Notice error={sources.error || coverage.error} />}
+      {uiState === 'partial' && <p className="text-xs text-amber-600 dark:text-amber-400">部分模块失败，已成功的历史与技术结果继续保留。可分别重试来源、覆盖或基准比较。</p>}
+    </section>
+
+    <section aria-label="页面 AI" className="space-y-3 rounded-card border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium text-foreground">页面 AI</h2>
+        <span className="text-xs text-secondary">{symbol} · {start} 至 {end} · {basisLabel(priceBasis)} · daily · generation {generation ?? '—'}</span>
+      </div>
+      {!assistantReady && <p className="text-xs text-secondary">{assistant.isLoading ? '正在读取模型状态…' : '配置模型后可直接运行下方快捷问题。'}<Link to="/settings?tab=ai" className="ml-2 text-accent underline">去配置模型</Link></p>}
+      <div className="flex flex-wrap gap-2">
+        {pageQuestions.map(question => <Button key={question.id} disabled={!assistantReady} title={assistantReady ? undefined : '配置模型后方可发送'}
+          onClick={() => { if (assistantReady) openPageAssistant(question.prompt) }}>
+          {question.action ? '动作 · ' : '只读 · '}{question.label}
+        </Button>)}
+      </div>
+    </section>
+
+    <section aria-label="页面动作" className="space-y-3 rounded-card border border-border bg-surface p-4">
+      <h2 className="font-medium text-foreground">下一步与动作</h2>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={recentYear}>查看最近一年</Button>
+        <Button onClick={() => update({ view: 'financial', statement: 'metrics' })}>查看完整财务</Button>
+      </div>
+      <div className="rounded-md border border-border/60 bg-base/40 p-3">
+        {favorites.isLoading ? <span className="text-sm text-secondary">关注状态读取中，写入动作暂不可用。</span>
+          : favorites.error ? <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-danger">关注状态 GET 读取失败，已 fail closed。</span><Button onClick={() => { void favorites.refetch() }}>重试读取</Button></div>
+            : favorited ? <span className="text-sm text-emerald-600 dark:text-emerald-400">已关注 · {sourceDisplayName} GET 已回读</span>
+              : <Button onClick={() => { favoriteMutation.reset(); setFavoritePreview(true) }}>加入关注</Button>}
+      </div>
+      {favoritePreview && <div aria-label="关注动作预览" className="space-y-2 rounded-md border border-accent/30 bg-accent/5 p-3 text-sm">
+        <div className="font-medium">确认加入关注</div>
+        <div>{name} · <span className="font-mono">{symbol}</span> · A 股</div>
+        <div>当前未关注 → 目标已关注</div>
+        <div className="text-xs text-secondary">影响范围：仅修改当前股票的关注集合。写入后再次 GET 回读，只有回读包含该股票才显示成功。</div>
+        <details className="text-xs text-secondary"><summary className="cursor-pointer">动作元数据</summary>
+          <dl className="mt-2 grid gap-1 sm:grid-cols-2">
+            <div>action_label：修改跨市场关注</div><div>resource_id：{symbol}</div>
+            <div>idempotency：symbol + desired_enabled 集合写入</div><div>preview_required：false（页面本地确认面板）</div>
+            <div>readback：GET /api/custom/pbcio/favorites</div><div>receipt_target：/research/stocks?tab=stock&amp;market=CN&amp;symbol={symbol}</div>
+          </dl>
+        </details>
+        {favoriteMutation.error && <Notice error={favoriteMutation.error} />}
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={favoriteMutation.isPending} onClick={() => favoriteMutation.mutate()}>{favoriteMutation.isPending ? '写入并回读中…' : '确认加入关注'}</Button>
+          <Button disabled={favoriteMutation.isPending} onClick={() => { favoriteMutation.reset(); setFavoritePreview(false) }}>取消</Button>
+        </div>
+      </div>}
+    </section>
+  </>
+}
+
 export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const { params, update } = useSelection()
   const qc = useQueryClient()
@@ -273,6 +719,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const scope = params.get('scope') || 'common'
   const catalogParams = { asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock', market, q: search, category, exchange, security_type: securityType, common_only: tab === 'index' && scope === 'common' && !search && !category ? 1 : 0, offset, limit: 40 }
   const directory = useQuery({ queryKey: QK.pbcioCatalog(catalogParams), queryFn: () => api.pbcioCatalog(catalogParams), enabled: tab !== 'overview' && tab !== 'basis' })
+  const catalogCoverage = useQuery({ queryKey: QK.pbcioCoverage, queryFn: api.pbcioCoverage, enabled: tab === 'stock' && market === 'CN' && !symbol })
   const selectedQuery = { q: symbol, limit: 20 }
   const selected = useQuery({ queryKey: QK.pbcioCatalog(selectedQuery), queryFn: () => api.pbcioCatalog(selectedQuery), enabled: !!symbol })
   const entity = selected.data?.items.find(row => row.symbol === symbol)
@@ -294,19 +741,53 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const latestPublishedError = !latestPublishedDate ? latestQuote.error ?? selected.error : undefined
   const [benchmark, setBenchmark] = useState('')
   const benchmarkSymbol = benchmark || (market === 'US' ? 'SPX.US' : '000300.SH')
+  const [compareSymbols, setCompareSymbols] = useState<string[]>([])
+  const isCnStockReference = tab === 'stock' && market === 'CN' && /\.(SH|SZ|BJ)$/.test(symbol)
+  const catalogUiState = directory.isLoading ? 'loading' : directory.error ? 'error' : (directory.data?.items.length ?? 0) > 0 ? 'ready' : 'empty'
+  const pagePath = tab === 'stock' && market === 'CN'
+    ? symbol
+      ? `资产研究 / 股票 / ${entity?.name || symbol}`
+      : '资产研究 / 股票 / 标的目录'
+    : focus === 'index'
+      ? '资产研究 / 指数研究'
+      : '资产研究 / 股票 / ' + (VIEWS.find(([key]) => key === tab)?.[1] ?? '指数基差')
+  const headerContext: AssistantContext = tab === 'stock' && market === 'CN'
+    ? symbol
+      ? {
+          page_id: 'asset.stock.detail', page: pagePath, domain: '资产研究', asset_type: 'stock', market: 'CN', symbol,
+          symbols: [benchmarkSymbol], start_date: start, end_date: end, currency: String(quote?.currency || entity?.currency || 'CNY'),
+          dataset: 'daily', generation: latestQuote.data?.generation, action_ids: [],
+          filters: {
+            tab: 'stock', view: params.get('view') || 'price', price_basis: String(quote?.price_basis || ''),
+            source: String(quote?.source || entity?.source || ''), benchmark_symbol: benchmarkSymbol,
+            data_mode: 'published', ui_state: latestQuote.isLoading ? 'loading' : quote ? 'ready' : 'empty',
+          },
+        }
+      : {
+          page_id: 'asset.stock.catalog', page: pagePath, domain: '资产研究', asset_type: 'stock', market: 'CN',
+          generation: catalogCoverage.data?.generation,
+          action_ids: [],
+          filters: { tab: 'stock', ui_state: catalogUiState, data_mode: 'published' },
+        }
+    : {
+        domain: '资产研究', asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock',
+        market: tab === 'overview' ? 'CN' : market, symbol, symbols: compareSymbols,
+        start_date: start, end_date: end,
+        dataset: params.get('view') === 'members' ? 'index_constituents' : params.get('view') === 'financial' ? 'financials' : 'daily',
+        report_period: params.get('period') || '',
+        filters: {
+          tab, category, exchange, security_type: securityType, common_only: !!catalogParams.common_only,
+          statement: params.get('statement') || '', source: String(quote?.source || ''),
+        },
+      }
   const stockComparison = useMutation({ mutationFn: () => api.pbcioCompare([symbol, benchmarkSymbol], start, end), onError: actionError })
   const memberQuery = { symbol, end_date: end, limit: 10000 }
   const members = useQuery({ queryKey: QK.pbcioObservations('index_constituents', memberQuery), queryFn: () => api.pbcioObservations('index_constituents', memberQuery), enabled: !!symbol && params.get('view') === 'members' })
   const favorites = useMutation({ mutationFn: () => api.pbcioFavorite(symbol, true), onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioFavorites }), onError: actionError })
-  const [compareSymbols, setCompareSymbols] = useState<string[]>([])
   const comparison = useMutation({ mutationFn: () => api.pbcioCompare(compareSymbols, start, end), onError: actionError })
   const select = (row: ResearchRow) => update({ symbol: String(row.symbol), view: 'price', period: '', period_start: '', currency: '', accession: '' })
   return <>
-    <ResearchHeader title={focus === 'index' ? '指数研究' : '股票'} path={focus === 'index' ? '资产研究 / 指数研究' : '资产研究 / 股票 / ' + (VIEWS.find(([key]) => key === tab)?.[1] ?? '指数基差')} context={{
-      domain: '资产研究', asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock', market: tab === 'overview' ? 'CN' : market, symbol, symbols: compareSymbols,
-      start_date: start, end_date: end, dataset: params.get('view') === 'members' ? 'index_constituents' : params.get('view') === 'financial' ? 'financials' : 'daily',
-      report_period: params.get('period') || '', filters: { tab, category, exchange, security_type: securityType, common_only: !!catalogParams.common_only, statement: params.get('statement') || '', source: String(quote?.source || '') },
-    }} />
+    <ResearchHeader title={focus === 'index' ? '指数研究' : tab === 'stock' ? '股票研究' : '股票'} path={pagePath} context={headerContext} />
     <div className="pbcio-body space-y-5">
       {focus !== 'index' && <Tabs value={tab === 'basis' ? 'index' : tab} choices={VIEWS} onChange={value => update({ tab: value, symbol: '', q: '', offset: '', view: '', category: '', exchange: '', security_type: '' })} />}
       {tab === 'overview' ? <div className="[&>header]:hidden"><Dashboard /></div> : tab === 'basis' ? <FuturesBasis /> : <>
@@ -336,7 +817,19 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
             <div className="flex gap-2"><Button disabled={!offset} onClick={() => update({ offset: String(Math.max(0, offset - 40)) })}>上一页</Button><Button disabled={offset + 40 >= (directory.data?.total ?? 0)} onClick={() => update({ offset: String(offset + 40) })}>下一页</Button></div>
           </section>}>
           <section className="min-w-0 space-y-4">
-            {!symbol ? <Notice empty="从目录选择标的查看历史、财务与来源。" /> : <>
+            {!symbol ? <Notice empty="从目录选择标的查看历史、财务与来源。" /> : isCnStockReference ? <CnStockResearch
+              symbol={symbol}
+              name={entity?.name || symbol}
+              entity={entity}
+              quote={quote}
+              start={start}
+              end={end}
+              benchmarkSymbol={benchmarkSymbol}
+              onBenchmarkChange={setBenchmark}
+              latestPublishedDate={latestPublishedDate}
+              latestPublishedLoading={latestPublishedPending}
+              latestPublishedError={latestPublishedError}
+            /> : <>
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">{entity?.name || symbol}</h2><div className="text-xs text-secondary">{symbol} · {entity?.currency || ''} · {entity?.source || ''}</div>
                 {quote && <div className="mt-1 text-sm">{quote.quote_state === 'provisional' ? '当日未定日线价格' : '最近有效收盘'} {formatNumber(quote.close, typeof quote.close === 'number' && quote.close < 1 ? 4 : 2)} {tab === 'index' || tab === 'sector' ? '点' : String(quote.currency || entity?.currency || '')} · {String(quote.date)}</div>}
               </div>
