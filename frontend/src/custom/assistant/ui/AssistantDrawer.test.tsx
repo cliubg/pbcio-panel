@@ -8,6 +8,7 @@ import { AssistantDrawer } from './AssistantDrawer'
 const assistantState = vi.hoisted(() => ({
   suggests: vi.fn(async (): Promise<Array<{ id: string; label: string; prompt: string; group?: string }>> => []),
   status: { configured: true, supports_tools: true, provider: 'test', model: 'test' },
+  sendMessage: vi.fn(),
   researchContext: null as null | Record<string, unknown>,
   pageContext: {} as Record<string, unknown>,
 }))
@@ -20,7 +21,7 @@ vi.mock('../client', () => ({
 }))
 vi.mock('../store', () => ({
   closeAssistant: vi.fn(), deleteSession: vi.fn(), newSession: vi.fn(), retryLast: vi.fn(),
-  selectSession: vi.fn(), sendMessage: vi.fn(), stopSending: vi.fn(),
+  selectSession: vi.fn(), sendMessage: assistantState.sendMessage, stopSending: vi.fn(),
   useAssistantStore: () => ({ open: true, sending: false, sessions: [], activeId: '', pageContext: assistantState.pageContext }),
 }))
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   assistantState.suggests.mockClear()
   assistantState.suggests.mockResolvedValue([])
   assistantState.status = { configured: true, supports_tools: true, provider: 'test', model: 'test' }
+  assistantState.sendMessage.mockClear()
   assistantState.researchContext = null
   assistantState.pageContext = {}
   host = document.createElement('div')
@@ -102,6 +104,11 @@ it('keeps contextual suggestions and reading scope visible before a model is con
   expect(host.textContent).toContain('策略研究 / 回测')
   expect(host.textContent).toContain('2026-01-01 至 2026-12-08')
   expect(host.textContent).toContain('检查策略历史')
+  expect(host.textContent).toContain('配置模型后可直接运行下方快捷问题')
+  const suggestion = [...host.querySelectorAll('button')].find(button => button.textContent === '检查策略历史')!
+  expect(suggestion.disabled).toBe(true)
+  await act(async () => suggestion.click())
+  expect(assistantState.sendMessage).not.toHaveBeenCalled()
 })
 
 it('clears previous suggestions immediately when page context changes', async () => {

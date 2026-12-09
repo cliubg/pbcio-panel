@@ -583,6 +583,7 @@ const SUGGEST_GROUP_ICONS: Record<string, typeof TrendingUp> = {
 
 function EmptyState({ status, suggests }: { status: AssistantStatus | null; suggests: QuickSuggest[] }) {
   const navigate = useNavigate()
+  const suggestionsBlocked = Boolean(status && (!status.configured || !status.supports_tools))
   let configurationNotice: React.ReactNode = null
   if (status && !status.configured) {
     configurationNotice = (
@@ -592,6 +593,7 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
           AI 未配置
         </div>
         <p className="mt-1.5 text-secondary">AI 助手需要先配置 AI 供应商和 API Key 才能对话。</p>
+        <p className="mt-1 text-xs text-secondary">配置模型后可直接运行下方快捷问题。</p>
         <button
           type="button"
           onClick={() => navigate('/settings?tab=ai')}
@@ -611,6 +613,7 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
         <p className="mt-1.5 text-secondary">
           AI 助手依赖工具调用能力({status.provider} 不支持), 请在设置页切换为 OpenAI 兼容模型。
         </p>
+        <p className="mt-1 text-xs text-secondary">切换模型后可直接运行下方快捷问题。</p>
         <button
           type="button"
           onClick={() => navigate('/settings?tab=ai')}
@@ -660,8 +663,10 @@ function EmptyState({ status, suggests }: { status: AssistantStatus | null; sugg
                 <button
                   key={suggest.id}
                   type="button"
-                  onClick={() => sendMessage(suggest.prompt)}
-                  className="max-w-full shrink-0 cursor-pointer rounded-card border border-border bg-base/60 px-3 py-2 text-left text-xs text-secondary transition-all duration-150 ease-smooth hover:border-accent/40 hover:bg-elevated hover:text-foreground"
+                  disabled={suggestionsBlocked}
+                  title={suggestionsBlocked ? '配置模型后运行' : undefined}
+                  onClick={() => { if (!suggestionsBlocked) sendMessage(suggest.prompt) }}
+                  className="max-w-full shrink-0 cursor-pointer rounded-card border border-border bg-base/60 px-3 py-2 text-left text-xs text-secondary transition-all duration-150 ease-smooth hover:border-accent/40 hover:bg-elevated hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-border disabled:hover:bg-base/60 disabled:hover:text-secondary"
                 >
                   {suggest.label}
                 </button>
