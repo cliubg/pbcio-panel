@@ -1878,7 +1878,7 @@ async def execute_assistant_tool(
             return {"ok": False, "error": str(exc)}
         except OSError:
             return {"ok": False, "error": "快照文件暂不可读，请重新打开快照后再运行。"}
-    return await tool_catalog.execute_tool(
+    result = await tool_catalog.execute_tool(
         name,
         args,
         engine=ctx.engine,
@@ -1886,6 +1886,12 @@ async def execute_assistant_tool(
         data_dir=str(ctx.data_dir) if ctx.data_dir else None,
         **({"pinned": pinned} if pinned else {}),
     )
+    if result.get("ok") and isinstance(result.get("result"), dict):
+        result = {
+            **result,
+            "result": _mark_action_result(name, args, result["result"], ctx),
+        }
+    return result
 
 
 def _mark_action_result(

@@ -230,7 +230,7 @@ ACTION_SPECS: dict[str, ActionSpec] = {
     "run_backtest": _action_spec(
         "run_backtest",
         idempotency="parameter_fingerprint_intent",
-        readback_tool="run_backtest",
+        readback_tool="inline_result",
         readback_args={"run_id": "<resource_id>"},
         receipt_target="/backtest",
     ),
@@ -253,6 +253,24 @@ ACTION_SPECS: dict[str, ActionSpec] = {
 # The registry above is the runtime authority. Keep ACTION_TOOLS as the
 # compatibility export consumed by the existing execution and UI paths.
 ACTION_TOOLS = frozenset(ACTION_SPECS)
+
+ACTION_REQUIRED_CONTEXT: dict[str, tuple[str, ...]] = {
+    "research_source_toggle": ("source",),
+    "research_schedule_update": ("plan_id",),
+    "research_retry_job": ("job_id",),
+    "research_route_apply": ("dataset", "source"),
+    "research_route_rollback": ("event_id",),
+    "research_quant_acknowledge": ("run_id",),
+    "research_reminder": ("symbol",),
+    "research_sync": ("dataset", "source"),
+    "research_favorite": ("symbol",),
+    "research_quant_run": ("strategy_id",),
+    "create_signal_strategy": (),
+    "create_strategy": (),
+    "run_backtest": ("strategy_id",),
+    "add_to_watchlist": ("symbol",),
+    "sync_data": ("kind",),
+}
 
 PAGE_ACTION_ALLOWLIST: dict[str, frozenset[str]] = {
     "asset.stock.detail": frozenset({
@@ -349,8 +367,35 @@ def resolve_action_context(context: Mapping[str, Any] | None) -> ActionResolutio
 
 
 def action_available_for_context(action_id: str, context: Mapping[str, Any]) -> bool:
-    """Hook for current user/state availability; registered actions are currently available."""
-    return action_id in ACTION_SPECS and bool(context is not None)
+    """Return whether the current page context contains every required object."""
+    required = ACTION_REQUIRED_CONTEXT.get(action_id)
+    if action_id not in ACTION_SPECS or required is None:
+        return False
+    return all(_context_has_value(context, key) for key in required)
+
+
+def _context_has_value(context: Mapping[str, Any], key: str) -> bool:
+    candidates: list[Any] = [context.get(key)]
+    filters = context.get("filters")
+    if isinstance(filters, Mapping):
+        candidates.append(filters.get(key))
+    value_object = context.get("object")
+    if isinstance(value_object, Mapping):
+        object_kind = str(value_object.get("kind") or "")
+        object_kinds = {
+            "symbol": {"stock", "index", "bond", "fund", "fx", "commodity", "future"},
+            "strategy_id": {"strategy"},
+            "run_id": {"run"},
+            "job_id": {"job"},
+            "source": {"source"},
+            "dataset": {"dataset"},
+        }
+        if object_kind in object_kinds.get(key, set()):
+            candidates.append(value_object.get("id"))
+    selection = context.get("selection")
+    if key in {"symbol", "strategy_id"} and isinstance(selection, Mapping):
+        candidates.append(selection.get("primary"))
+    return any(value not in (None, "") and str(value).strip() for value in candidates)
 
 
 def action_metadata(action_id: str) -> dict[str, Any] | None:

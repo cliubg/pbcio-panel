@@ -32,6 +32,7 @@ def test_action_context_intersection_and_diagnostics() -> None:
     resolution = assistant_actions.resolve_action_context({
         "page_id": "asset.stock.detail",
         "action_ids": ["research_favorite", "research_reminder", "research_route_apply", "unknown_action"],
+        "symbol": "AAPL.US",
     })
 
     assert resolution.effective_action_ids == ("research_favorite", "research_reminder")
@@ -63,8 +64,63 @@ def test_duplicate_action_ids_are_deduplicated_in_declared_order() -> None:
     resolution = assistant_actions.resolve_action_context({
         "page_id": "strategy.tracking",
         "action_ids": ["research_quant_acknowledge", "research_quant_run", "research_quant_run"],
+        "run_id": "run-1",
+        "start_date": "2026-12-01",
+        "filters": {"strategy_id": "dpm"},
     })
     assert resolution.effective_action_ids == ("research_quant_acknowledge", "research_quant_run")
+
+
+def test_required_action_context_covers_every_registered_action() -> None:
+    assert set(assistant_actions.ACTION_REQUIRED_CONTEXT) == set(assistant_actions.ACTION_TOOLS)
+
+
+def test_frozen_availability_probes_fail_closed_without_required_objects() -> None:
+    stock = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.detail",
+        "action_ids": ["research_favorite", "research_reminder", "research_sync"],
+    })
+    assert stock.effective_action_ids == ()
+    assert {item["reason"] for item in stock.rejected_action_ids} == {"action_unavailable"}
+
+    tasks = assistant_actions.resolve_action_context({
+        "page_id": "data.tasks",
+        "action_ids": ["research_retry_job", "research_schedule_update"],
+    })
+    assert tasks.effective_action_ids == ()
+    assert {item["reason"] for item in tasks.rejected_action_ids} == {"action_unavailable"}
+
+    strategy = assistant_actions.resolve_action_context({
+        "page_id": "strategy.library",
+        "action_ids": ["research_quant_run"],
+    })
+    assert strategy.effective_action_ids == ()
+    assert strategy.rejected_action_ids == ({"action_id": "research_quant_run", "reason": "action_unavailable"},)
+
+
+def test_required_objects_restore_availability() -> None:
+    stock = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.detail",
+        "action_ids": ["research_favorite", "research_reminder", "research_sync"],
+        "symbol": "AAPL.US",
+        "dataset": "daily",
+        "filters": {"source": "sample"},
+    })
+    assert stock.effective_action_ids == ("research_favorite", "research_reminder", "research_sync")
+
+    tasks = assistant_actions.resolve_action_context({
+        "page_id": "data.tasks",
+        "action_ids": ["research_retry_job", "research_schedule_update"],
+        "filters": {"job_id": "job-1", "plan_id": "plan-1"},
+    })
+    assert tasks.effective_action_ids == ("research_retry_job", "research_schedule_update")
+
+    strategy = assistant_actions.resolve_action_context({
+        "page_id": "strategy.library",
+        "action_ids": ["research_quant_run"],
+        "filters": {"strategy_id": "dpm"},
+    })
+    assert strategy.effective_action_ids == ("research_quant_run",)
 
 
 def test_unavailable_current_state_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,6 +299,7 @@ def test_action_tool_schema_filters_write_actions_but_keeps_read_tools() -> None
     schemas = assistant_tools.build_tool_schemas({
         "page_id": "data.tasks",
         "action_ids": ["research_retry_job", "research_quant_acknowledge"],
+        "filters": {"job_id": "job-1"},
     })
     names = {item["function"]["name"] for item in schemas}
     assert "research_retry_job" in names
@@ -258,6 +315,13 @@ def test_action_tool_schema_filters_write_actions_but_keeps_read_tools() -> None
     assert assistant_actions.ACTION_TOOLS.isdisjoint(empty_names)
     assert "research_status" in empty_names
 
+    missing_object = assistant_tools.build_tool_schemas({
+        "page_id": "asset.stock.detail",
+        "action_ids": ["research_favorite", "research_reminder", "research_sync"],
+    })
+    missing_names = {item["function"]["name"] for item in missing_object}
+    assert {"research_favorite", "research_reminder", "research_sync"}.isdisjoint(missing_names)
+
 
 async def test_execution_gate_rejects_forged_action_without_side_effect(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from app.custom.pbcio import assistant_tools as pbcio_tools
@@ -266,7 +330,7 @@ async def test_execution_gate_rejects_forged_action_without_side_effect(monkeypa
     monkeypatch.setitem(pbcio_tools.HANDLERS, "research_favorite", lambda args, ctx: executed.append(args["symbol"]) or {})
     ctx = assistant_tools.ToolContext.build(
         data_dir=tmp_path,
-        assistant_context={"page_id": "asset.stock.detail", "action_ids": []},
+        assistant_context={"page_id": "asset.stock.detail", "action_ids": ["research_favorite"]},
     )
 
     payload = await assistant_tools.execute_assistant_tool(
@@ -322,6 +386,30 @@ async def test_research_favorite_result_metadata_and_status_readback(tmp_path: P
 
     status = await assistant_tools.execute_assistant_tool("research_status", {}, ctx)
     assert "AAPL.US" in status["result"]["favorites"]
+
+
+async def test_core_run_backtest_result_uses_unified_action_receipt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from app.services import tool_catalog
+
+    async def fake_execute(name, args, **kwargs):
+        assert name == "run_backtest"
+        return {"ok": True, "result": {"run_id": "bt-001", "stats": {"total_return_pct": 12.3}}}
+
+    monkeypatch.setattr(tool_catalog, "execute_tool", fake_execute)
+    ctx = assistant_tools.ToolContext.build(data_dir=tmp_path)
+
+    payload = await assistant_tools.execute_assistant_tool("run_backtest", {"strategy_id": "demo"}, ctx)
+
+    assert payload["ok"] is True
+    result = payload["result"]
+    assert result["stats"]["total_return_pct"] == 12.3
+    assert result["action_id"] == "run_backtest"
+    assert result["resource_id"] == "bt-001"
+    assert result["idempotency"] == "parameter_fingerprint_intent"
+    assert result["receipt_target"] == "/backtest"
+    assert result["readback_tool"] == "inline_result"
+    assert result["readback_args"] == {"run_id": "bt-001"}
+    assert assistant_actions.ACTION_SPECS["run_backtest"].readback_tool != "run_backtest"
 
 
 # ── 写工具往返 ────────────────────────────────────────────────────

@@ -226,6 +226,7 @@ def test_action_suggestions_only_use_effective_page_actions() -> None:
         "dataset": "jobs",
         "page_id": "data.tasks",
         "action_ids": ["research_retry_job", "research_favorite"],
+        "filters": {"job_id": "job-1"},
     })
 
     assert response["schema_version"] == 1
@@ -246,3 +247,14 @@ def test_action_suggestions_only_use_effective_page_actions() -> None:
         "action_ids": [],
     })
     assert not [item for item in no_actions["suggests"] if item.get("intent_kind") == "action"]
+
+    missing_object = assistant_tools.suggestions_response_for_context({
+        "page": "资产研究 / 股票",
+        "domain": "资产研究",
+        "asset_type": "stock",
+        "page_id": "asset.stock.detail",
+        "action_ids": ["research_favorite", "research_reminder", "research_sync"],
+    })
+    assert missing_object["effective_action_ids"] == []
+    assert {item["reason"] for item in missing_object["rejected_action_ids"]} == {"action_unavailable"}
+    assert not [item for item in missing_object["suggests"] if item.get("intent_kind") == "action"]
