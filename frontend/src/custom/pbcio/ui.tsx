@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { Sparkles } from 'lucide-react'
 import { FinancialPlot } from '@/components/charts/FinancialPlot'
 import { PageHeader } from '@/components/PageHeader'
 import { toast } from '@/components/Toast'
 import { getResearchContext, setResearchContext, usePageContext, useResearchContext } from '@/lib/researchContext'
 import type { AssistantContext } from '@/custom/assistant/client'
+import { fetchAssistantStatus } from '@/custom/assistant/client'
 import { openAssistant, sendMessage, setPageContext, useAssistantStore } from '@/custom/assistant/store'
 import type { PlotSeries } from '@/lib/lightweight-model'
 import type { ResearchRow } from '@/lib/pbcioTypes'
@@ -18,10 +20,10 @@ export const inputClass = 'min-h-9 rounded-md border border-border bg-surface px
 export const buttonClass = 'pbcio-button min-h-9 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-overlay disabled:opacity-50'
 export const basisLabel = (value: unknown) => ({ raw: '原始报价', split_adjusted: '拆股调整', split_dividend_adjusted: '拆股及分红调整', price_index: '价格指数', total_return_index: '全收益指数', qfq: '前复权', source_adjustment_basis_unverified: '源调整口径待核', index_return_basis_unverified: '指数收益版本待核' } as Record<string, string>)[String(value)] || String(value || '源未说明')
 
-export function Button({ children, onClick, disabled, active }: {
-  children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean
+export function Button({ children, onClick, disabled, active, title }: {
+  children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean; title?: string
 }) {
-  return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={active}
+  return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={active} title={title}
     className={buttonClass + (active ? ' bg-accent/10 text-accent border-accent/30' : '')}>{children}</button>
 }
 
@@ -45,31 +47,54 @@ export function useSelection() {
   return { params, update }
 }
 
+export function useAssistantAvailability() {
+  return useQuery({
+    queryKey: ['custom-assistant-status'],
+    queryFn: fetchAssistantStatus,
+    staleTime: 30_000,
+    retry: false,
+  })
+}
+
+export function openPageAssistant(prompt?: string) {
+  const current = getResearchContext()
+  if (!current) return
+  setPageContext(current)
+  setResearchContext(current)
+  openAssistant()
+  if (prompt) sendMessage(prompt)
+}
+
 export function ResearchHeader({ title, path, context }: {
   title: string; path: string; context: AssistantContext
 }) {
   const location = useLocation()
   const { sending } = useAssistantStore()
+  const assistant = useAssistantAvailability()
   const liveContext = useResearchContext()
   const selectedContext = liveContext?.route === location.pathname ? liveContext : context
+  const assistantReady = assistant.data?.configured === true
   const nativeSource = selectedContext.filters?.source === 'tsp' || (selectedContext.market === 'CN' && selectedContext.asset_type === 'stock' && selectedContext.dataset === 'financials')
   const sourceLink = selectedContext.domain === '资产研究' && selectedContext.symbol ? '/settings?' + new URLSearchParams({ tab: 'data-sources', source_view: nativeSource ? 'market' : 'routing', dataset: selectedContext.dataset || 'daily', symbol: selectedContext.symbol, source: nativeSource ? '' : typeof selectedContext.filters?.source === 'string' ? selectedContext.filters.source : '' }) : ''
   usePageContext({ page: path, ...context }, true, 0)
   return <PageHeader title={title} subtitle={path} className="pl-14 md:pl-6" right={
-    <div className="flex flex-wrap items-center gap-3">{sourceLink && <Link className="text-sm text-accent underline" to={sourceLink}>来源与更新 ↗</Link>}<Button disabled={sending} onClick={() => {
+    <div className="flex flex-wrap items-center gap-3">{sourceLink && <Link className="text-sm text-accent underline" to={sourceLink}>来源与更新 ↗</Link>}<Button disabled={sending || !assistantReady} title={assistantReady ? undefined : '配置模型后方可使用页面 AI'} onClick={() => {
+      if (!assistantReady) return
       const current = getResearchContext()
-      const selection = current?.route === location.pathname ? current : { page: path, ...context, route: location.pathname }
-      setPageContext(selection)
-      setResearchContext(selection)
-      openAssistant()
-      sendMessage('请基于当前页面选中的对象、期间、币种和已发布真实数据做研究分析，先给要点，再列关键依据、实际日期与来源，说明数据缺口。')
-    }}><span className="inline-flex items-center gap-2"><Sparkles size={15} />AI 分析当前内容</span></Button></div>
+      if (current?.route !== location.pathname) setResearchContext({ page: path, ...context, route: location.pathname })
+      openPageAssistant('请基于当前页面选中的对象、期间、币种和已发布真实数据做研究分析，先给要点，再列关键依据、实际日期与来源，说明数据缺口。')
+    }}><span className="inline-flex items-center gap-2"><Sparkles size={15} />{assistantReady ? 'AI 分析当前内容' : '配置模型后分析'}</span></Button></div>
   } />
 }
 
 export function AskAI({ label, prompt }: { label: string; prompt: string }) {
   const { sending } = useAssistantStore()
-  return <Button disabled={sending} onClick={() => { const current = getResearchContext(); if (current) setPageContext(current); openAssistant(); sendMessage(prompt) }}>{label}</Button>
+  const assistant = useAssistantAvailability()
+  const assistantReady = assistant.data?.configured === true
+  return <Button disabled={sending || !assistantReady} title={assistantReady ? undefined : '配置模型后方可使用页面 AI'} onClick={() => {
+    if (!assistantReady) return
+    openPageAssistant(prompt)
+  }}>{assistantReady ? label : '配置模型后分析'}</Button>
 }
 
 export function Notice({ error, loading, empty }: { error?: unknown; loading?: boolean; empty?: string }) {
