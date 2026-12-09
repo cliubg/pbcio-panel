@@ -267,6 +267,148 @@ export interface IndexRiskMatrix {
   generation: number
 }
 
+export type MarketEnvironmentStatus = 'ready' | 'partial' | 'missing' | 'stale' | 'failed'
+
+export interface MarketEnvironmentInputStatus {
+  available: boolean
+  source?: string | null
+  sources?: string[]
+  first_date?: string | null
+  latest_date?: string | null
+  row_count?: number
+  reason?: string | null
+}
+
+export interface MarketEnvironmentEvidenceRef {
+  evidence_id: string
+  generation: number
+  dataset: string
+  symbol: string
+  source: string
+  as_of: string | null
+  fields: string[]
+}
+
+export interface MarketEnvironmentGap {
+  panel: string
+  dataset: string
+  reason: string
+  last_available_date: string | null
+}
+
+export interface MarketEnvironmentErpHistoryPoint {
+  valuation_date: string
+  bond_observation_date: string | null
+  spread_pct: number | null
+  pe: number | null
+  bond_yield_pct: number | null
+}
+
+export interface MarketEnvironmentErp {
+  available: boolean
+  status: MarketEnvironmentStatus
+  current_spread_pct: number | null
+  historical_percentile: number | null
+  zscore: number | null
+  pe_input: number | null
+  earnings_yield_pct: number | null
+  bond_yield_input: number | null
+  valuation_date: string | null
+  bond_observation_date: string | null
+  sample_count: number
+  history_start?: string
+  history: MarketEnvironmentErpHistoryPoint[]
+  sources: string[]
+  mean_pct?: number
+  band_low_pct?: number
+  band_high_pct?: number
+  reason?: string
+  applicability?: 'applicable' | 'background_only' | 'not_applicable'
+}
+
+export interface MarketEnvironmentFearGreedComponent {
+  key: string
+  label: string
+  available: boolean
+  value?: number
+  unit?: string
+  score?: number
+  note?: string
+}
+
+export interface MarketEnvironmentFearGreedHistoryPoint {
+  date: string
+  score: number
+  label: string
+  components: Record<string, number>
+}
+
+export interface MarketEnvironmentRegimeDistribution {
+  label: string
+  count: number
+  pct: number
+}
+
+export interface MarketEnvironmentFearGreed {
+  available: boolean
+  status: MarketEnvironmentStatus
+  score: number | null
+  label: string | null
+  market_observation_date: string | null
+  bond_observation_date: string | null
+  previous_bond_observation_date?: string | null
+  observations: number
+  history_start?: string
+  history_change_20d?: number | null
+  components: MarketEnvironmentFearGreedComponent[]
+  history: MarketEnvironmentFearGreedHistoryPoint[]
+  regime_distribution: MarketEnvironmentRegimeDistribution[]
+  omitted_inputs: string[]
+  sources: string[]
+  reason?: string
+  applicability?: 'applicable' | 'background_only' | 'not_applicable'
+}
+
+export interface BroadBenchmarkEnvironment {
+  benchmark_symbol: string
+  benchmark_name: string
+  benchmark_market: 'CN' | 'HK' | 'US'
+  role: 'research_object' | 'background_only'
+  requested_by_symbol?: string
+  bond_leg: {
+    market: 'CN' | 'US'
+    label: string
+    symbol: string
+  }
+  status: MarketEnvironmentStatus
+  erp: MarketEnvironmentErp
+  fear_greed: MarketEnvironmentFearGreed
+  inputs: {
+    daily: MarketEnvironmentInputStatus
+    valuation: MarketEnvironmentInputStatus
+    bond: MarketEnvironmentInputStatus
+  }
+  evidence: MarketEnvironmentEvidenceRef[]
+  gaps: MarketEnvironmentGap[]
+}
+
+export interface MarketEnvironmentResponse {
+  schema_version: number
+  scope_mode: 'standalone'
+  environment_id: string
+  snapshot_id: string | null
+  research_set_revision: number | null
+  generation: number
+  requested_as_of: string | null
+  status: MarketEnvironmentStatus
+  requested_combinations: Array<{
+    benchmark_symbol: string
+    bond_market: 'CN' | 'US'
+  }>
+  items: BroadBenchmarkEnvironment[]
+  warnings: string[]
+}
+
 export interface IndexCoverage {
   available: boolean
   as_of?: string

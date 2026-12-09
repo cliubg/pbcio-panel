@@ -118,6 +118,56 @@ beforeEach(() => {
   vi.spyOn(api, 'pbcioIndexRelative').mockResolvedValue({
     available: false, reason: '共同交易日不足',
   })
+  vi.spyOn(api, 'pbcioIndexMarketEnvironment').mockResolvedValue({
+    schema_version: 1,
+    scope_mode: 'standalone',
+    environment_id: 'idxme-research-root',
+    snapshot_id: null,
+    research_set_revision: null,
+    generation: 72,
+    requested_as_of: '2026-12-08',
+    status: 'ready',
+    requested_combinations: [{ benchmark_symbol: '000300.SH', bond_market: 'CN' }],
+    items: [{
+      benchmark_symbol: '000300.SH',
+      benchmark_name: '沪深300',
+      benchmark_market: 'CN',
+      role: 'research_object',
+      bond_leg: { market: 'CN', label: 'CN10Y', symbol: 'CGB.CN' },
+      status: 'ready',
+      erp: {
+        available: true, status: 'ready', current_spread_pct: 3.24, historical_percentile: 68.5,
+        zscore: 0.72, pe_input: 13.8, earnings_yield_pct: 7.25, bond_yield_input: 2.01,
+        valuation_date: '2026-11-30', bond_observation_date: '2026-12-08', sample_count: 180,
+        history_start: '2025-01-02', history: [], sources: ['tsp', 'chinabond'],
+      },
+      fear_greed: {
+        available: true, status: 'ready', score: 62.4, label: '贪婪',
+        market_observation_date: '2026-12-08', bond_observation_date: '2026-12-08',
+        observations: 420, history_start: '2025-01-02', history_change_20d: 4.2,
+        components: [
+          { key: 'momentum', label: '价格动量', available: true, value: 5.3, unit: '%', score: 71 },
+          { key: 'volatility', label: '波动率', available: true, value: 16.2, unit: '%', score: 58 },
+          { key: 'strength', label: '价格强度', available: true, value: -8.1, unit: '%', score: 64 },
+          { key: 'rsi', label: 'RSI(14)', available: true, value: 61.2, unit: '', score: 61.2 },
+          { key: 'safe_haven', label: '避险需求', available: true, value: 2.1, unit: '%', score: 58 },
+        ],
+        history: [], regime_distribution: [], omitted_inputs: [], sources: ['tsp', 'chinabond'],
+      },
+      inputs: {
+        daily: { available: true, source: 'tsp', sources: ['tsp'], first_date: '2025-01-02', latest_date: '2026-12-08', row_count: 420 },
+        valuation: { available: true, source: 'tsp', sources: ['tsp'], first_date: '2025-01-31', latest_date: '2026-11-30', row_count: 180 },
+        bond: { available: true, source: 'chinabond', sources: ['chinabond'], first_date: '2025-01-02', latest_date: '2026-12-08', row_count: 420 },
+      },
+      evidence: [
+        { evidence_id: 'ev-daily', generation: 72, dataset: 'daily', symbol: '000300.SH', source: 'tsp', as_of: '2026-12-08', fields: ['date', 'close'] },
+        { evidence_id: 'ev-valuation', generation: 72, dataset: 'index_valuation', symbol: '000300.SH', source: 'tsp', as_of: '2026-11-30', fields: ['date', 'pe'] },
+        { evidence_id: 'ev-bond', generation: 72, dataset: 'yield_curve', symbol: 'CGB.CN', source: 'chinabond', as_of: '2026-12-08', fields: ['date', 'yield'] },
+      ],
+      gaps: [],
+    }],
+    warnings: [],
+  })
   vi.spyOn(api, 'pbcioIndexCrossSection').mockResolvedValue({
     available: false, market: 'CN', category: '宽基', available_count: 0, requested_count: 0, items: [], missing: [], generation: 1,
   })
@@ -703,6 +753,21 @@ it('renders the merged index research page with A/HK/US market tabs', async () =
   expect(buttons).toContain('A股')
   expect(buttons).toContain('港股')
   expect(buttons).toContain('美股')
+})
+
+it('mounts the broad market environment panels on the index root and keeps them off detail pages', async () => {
+  await mount(<IndexResearch />, '/research/indices?market=CN')
+  expect(api.pbcioIndexMarketEnvironment).toHaveBeenCalledWith(
+    ['000300.SH', '000016.SH', '000510.SH', '000905.SH', '000852.SH', '000688.SH', 'SPX.US'],
+    ['CN'],
+    expect.any(String),
+  )
+  expect(host.querySelector('[aria-label="宽基市场环境"]')).not.toBeNull()
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await mount(<IndexResearch />, '/research/indices?market=CN&symbol=000300.SH')
+  expect(host.querySelector('[aria-label="宽基市场环境"]')).toBeNull()
 })
 
 it('shows a three-market broad index overview before drilling into a single index', async () => {

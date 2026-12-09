@@ -2918,6 +2918,20 @@ export const api = {
     ),
   pbcioIndexRiskMatrix: () =>
     request<import('./pbcioTypes').IndexRiskMatrix>('/api/custom/pbcio/index-risk-matrix'),
+  pbcioIndexMarketEnvironment: (
+    benchmarks?: string[],
+    bondMarkets?: Array<'CN' | 'US'>,
+    asOf?: string,
+  ) => {
+    const params = new URLSearchParams()
+    for (const benchmark of benchmarks ?? []) params.append('benchmark', benchmark)
+    for (const bondMarket of bondMarkets ?? []) params.append('bond_market', bondMarket)
+    if (asOf) params.set('as_of', asOf)
+    const query = params.toString()
+    return request<import('./pbcioTypes').MarketEnvironmentResponse>(
+      '/api/custom/pbcio/index-market-environment' + (query ? `?${query}` : ''),
+    )
+  },
   pbcioIndexMarketOverview: () =>
     request<import('./pbcioTypes').IndexMarketOverview>('/api/custom/pbcio/index-market-overview'),
   pbcioIndexCoverage: () =>
