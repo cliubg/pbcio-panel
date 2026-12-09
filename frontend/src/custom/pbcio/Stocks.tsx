@@ -11,14 +11,14 @@ import { QK } from '@/lib/queryKeys'
 import { useResearchContext } from '@/lib/researchContext'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import type { AssistantContext } from '@/custom/assistant/client'
-import { useFinancialMetrics } from '@/lib/useFinancials'
+import { financialMetricsQueryOptions, useFinancialStatus } from '@/lib/useFinancials'
 import { PriceReminderForm } from './Reminders'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
 import { IndexConstituentOverview } from './index-analysis/IndexConstituentOverview'
 import { InstrumentCoverageTimeline } from './index-analysis/InstrumentCoverageTimeline'
 import { IndexMarketOverview } from './index-analysis/MarketOverview'
 import {
-  AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
+  ActionableError, AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
   Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, openPageAssistant, signedNumber, useAssistantAvailability, usePageContext, useSelection,
 } from './ui'
 
@@ -36,6 +36,31 @@ const LABELS: Record<string, string> = {
   shares_outstanding: '期末股数', total_shares: '期末股数', shares_basic: '加权基本股数', shares_diluted: '加权稀释股数',
   gross_interest_income: '利息收入（总额）', interest_expense: '利息费用',
   eps_ads: '基本每 ADS 收益', diluted_eps_ads: '稀释每 ADS 收益',
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  tsp: 'Tushare',
+  tushare: 'Tushare',
+  yahoo: 'Yahoo Finance',
+  sec: 'SEC',
+  csi: '中证指数',
+  fred: 'FRED',
+  ifind: '同花顺 iFinD',
+  csrc_eid: '中国证监会',
+  eastmoney: '东方财富',
+  sina: '新浪财经',
+  shiller: 'Robert Shiller',
+}
+
+function sourceLabel(value: unknown): string {
+  const sourceId = String(value || '').trim()
+  if (!sourceId) return '来源未说明'
+  return SOURCE_LABELS[sourceId.toLowerCase()] || sourceId
+}
+
+function isCapabilityError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error || '')
+  return /403|forbidden|permission|capabilit|权限|能力/i.test(message)
 }
 
 function FinancialStatements({ symbol, name, market }: { symbol: string; name: string; market: string }) {
@@ -127,7 +152,20 @@ function FinancialStatements({ symbol, name, market }: { symbol: string; name: s
       </select></label>}
       {!['shares', 'filings'].includes(view) && versions.length > 1 && <label className="text-sm">披露版本 <select className={inputClass} value={accession} onChange={event => update({ accession: event.target.value })}>{versions.map(row => <option key={String(row.accession)} value={String(row.accession)}>{String(row.filing_date)} · {String(row.form)} · {String(row.accession)}</option>)}</select></label>}
     </div>
-    <Notice error={financials.error ?? filings.error} loading={financials.isLoading} />
+    <Notice loading={financials.isLoading} />
+    {(financials.error || filings.error) && (isCapabilityError(financials.error || filings.error)
+      ? <ActionableError
+          title="当前数据源无此能力或权限"
+          action="查看配置或更换来源。"
+          error={financials.error || filings.error}
+          technicalLabel="财务错误技术详情"
+        />
+      : <ActionableError
+          title="财务数据暂时无法读取"
+          action="请稍后重试，或前往数据管理检查数据源配置。"
+          error={financials.error || filings.error}
+          technicalLabel="财务错误技术详情"
+        />)}
     <p className="text-xs text-secondary">{financialMetadata.companyfacts_structured_through ? 'API 标准三表截止' : financialMetadata.structured_through ? '来源三表共同截止' : '同类结构化最近截止'} {String(financialMetadata.companyfacts_structured_through || financialMetadata.structured_through || periods[0] || '尚无')} · 最近同类原件提交 {String(latestFiling?.filing_date || '尚无')} {latestFiling?.source_url ? <a href={String(latestFiling.source_url)} target="_blank" rel="noreferrer" className="text-accent underline">查看原件 ↗</a> : ''}。当前已存原件提取数据的口径另列。</p>
     {financialMetadata.source_transport === 'sec_local_bulk' && <p className="text-xs text-secondary">
       SEC 本地归档 · 归档内最新申报 {String(financialMetadata.archive_latest_filing_date || '尚无')}
@@ -201,6 +239,8 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
   const historySettled = history.isSuccess && !history.isFetching
   const gapSettled = historySettled && !latestAvailableLoading
   const hasPublishedHistory = Boolean(latestAvailableDate)
+  const chartError = history.error || (!latestAvailableDate ? latestAvailableError : undefined)
+  const hasChartError = Boolean(history.error) || (!latestAvailableDate && Boolean(latestAvailableError))
   // A latest published date is stronger evidence than an empty-window
   // response. Do not let a stale generic observation reason send the user
   // back to data management when the only issue is the selected date range.
@@ -231,9 +271,14 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
       ['daily', '日线技术'], ['week', '周线'], ['month', '月线'],
       ...(/\.(SH|SZ|BJ)$/.test(symbol) ? [['native', '日线与分时'] as const] : []),
     ]} onChange={setFrequency} />
-    <Notice error={history.error ?? (!latestAvailableDate ? latestAvailableError : undefined)}
-      loading={history.isLoading || history.isFetching && !history.data?.rows.length}
-      empty={gapSettled && !history.data?.rows.length ? emptyReason : undefined} />
+    <Notice loading={history.isLoading || history.isFetching && !history.data?.rows.length}
+      empty={!hasChartError && gapSettled && !history.data?.rows.length ? emptyReason : undefined} />
+    {hasChartError && <ActionableError
+      title="行情数据暂时无法读取"
+      action="请重试，或前往“来源与更新”检查数据源配置。"
+      error={chartError}
+      technicalLabel="行情错误技术详情"
+    />}
     {historySettled && !history.data?.rows.length && latestAvailableLoading && <Notice loading />}
     {gapSettled && !history.data?.rows.length && hasPublishedHistory && (
       <div className="-mt-3">
@@ -250,11 +295,17 @@ function InstrumentChart({ symbol, start, end, isIndex = false, latestAvailableD
       <AnalysisKChart rows={rows} scopeKey={symbol + frequency} height={440}
         levels={levels} dailyLevelReference={frequency !== 'daily'}
         series={frequency === 'daily' ? technical.data?.series : undefined} seriesDates={frequency === 'daily' ? technical.data?.dates : undefined} />
-      <Notice error={technical.error} loading={technical.isLoading}
-        empty={technical.isSuccess && !levels ? '当前区间暂无日线关键价位。' : undefined} />
+      <Notice loading={technical.isLoading}
+        empty={!technical.error && technical.isSuccess && !levels ? '当前区间暂无日线关键价位。' : undefined} />
+      {technical.error && <ActionableError
+        title="技术指标暂时无法读取"
+        action="请重试，或前往“来源与更新”检查技术数据服务。"
+        error={technical.error}
+        technicalLabel="技术指标错误技术详情"
+      />}
     </>}
     {frequency !== 'native' && !!(rows.length || closeOnlyRows.length) && <div className="text-sm text-secondary">
-      {rows.length || closeOnlyRows.length} 个有效周期 · 实际观察 {String(history.data?.summary.start_date || history.data?.rows[0]?.date || '—')} 至 {String(history.data?.summary.end_date || lastObservation?.date || '—')} · 来源 {String(lastObservation?.source ?? '—')}
+      {rows.length || closeOnlyRows.length} 个有效周期 · 实际观察 {String(history.data?.summary.start_date || history.data?.rows[0]?.date || '—')} 至 {String(history.data?.summary.end_date || lastObservation?.date || '—')} · 来源 {sourceLabel(lastObservation?.source)}
       {' · 价格口径 ' + (isIndex && lastObservation?.price_basis === 'raw' ? '原指数点位（收益版本按源披露）' : basisLabel(lastObservation?.price_basis))}
       {history.data?.rows.every(row => row.volume == null) && ' · 来源未提供标准化成交量'}
     </div>}
@@ -359,7 +410,11 @@ function CnStockResearch({
   const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources })
   const coverage = useQuery({ queryKey: QK.pbcioCoverage, queryFn: api.pbcioCoverage })
   const favorites = useQuery({ queryKey: QK.pbcioFavorites, queryFn: api.pbcioFavorites })
-  const financials = useFinancialMetrics(symbol)
+  const financialStatus = useFinancialStatus()
+  const financials = useQuery({
+    ...financialMetricsQueryOptions(symbol),
+    enabled: !!symbol && financialStatus.data?.available === true,
+  })
   const assistant = useAssistantAvailability()
   const assistantReady = assistant.data?.configured === true
   const [favoritePreview, setFavoritePreview] = useState(false)
@@ -371,7 +426,7 @@ function CnStockResearch({
   const priceBasis = String(quote?.price_basis || latest?.price_basis || '')
   const sourceName = String(quote?.source || history.data?.source || latest?.source || entity?.source || '')
   const source = sources.data?.sources.find(item => item.name === sourceName)
-  const sourceDisplayName = source?.display_name || sourceName || '来源未说明'
+  const sourceDisplayName = source?.display_name || sourceLabel(sourceName)
   const currency = String(quote?.currency || latest?.currency || entity?.currency || 'CNY')
   const generation = history.data?.generation
   const favorited = favorites.isSuccess ? favorites.data.symbols.includes(symbol) : undefined
@@ -471,6 +526,7 @@ function CnStockResearch({
   const sourceLink = '/settings?' + new URLSearchParams({
     tab: 'data-sources', source_view: 'routing', dataset: 'daily', symbol, market: 'CN', source: sourceName,
   })
+  const financialSourceLink = '/settings?tab=data-sources'
   const coverageRow = coverage.data?.datasets.find(item => item.dataset === 'daily' && (!sourceName || item.source === sourceName))
   const recentYear = () => {
     const anchor = latestDate || end
@@ -487,19 +543,19 @@ function CnStockResearch({
     {
       id: 'stock-risk',
       label: '当前股票最近走势、波动和主要风险是什么？',
-      prompt: `请仅使用与当前页面同源的已发布日线和技术分析，说明 ${symbol} 在 ${start} 至 ${end} 的走势、波动和主要风险，列明价基、来源与 generation。`,
+      prompt: `请仅使用与当前页面同源的已发布日线和技术分析，说明 ${symbol} 在 ${start} 至 ${end} 的走势、波动和主要风险，列明价格口径、来源和最新数据日期。`,
       action: false,
     },
     {
       id: 'stock-compare',
       label: `比较 ${symbol} 与 ${benchmarkSymbol} 在当前共同有效区间的走势、回撤和关键价位风险`,
-      prompt: `比较 ${symbol} 与 ${benchmarkSymbol} 在当前共同有效区间的走势、回撤和关键价位风险。逐项列出实际共同区间、区间收益、最大回撤、技术价位、价基、来源、最新观察日和 generation，说明数据缺口。`,
+      prompt: `比较 ${symbol} 与 ${benchmarkSymbol} 在当前共同有效区间的走势、回撤和关键价位风险。逐项列出实际共同区间、区间收益、最大回撤、技术价位、价格口径、来源和最新数据日期，说明数据缺口。`,
       action: false,
     },
     {
       id: 'stock-source',
       label: '当前来源和截止日是否新鲜，存在哪些缺口？',
-      prompt: `检查 ${symbol} 的当前来源、最新观察日、价基、覆盖和 generation，说明是否存在陈旧、缺授权或部分失败。`,
+      prompt: `检查 ${symbol} 的当前来源、最新数据日期、价格口径、覆盖和历史数据更新时间，说明是否存在陈旧、缺授权或部分失败。`,
       action: false,
     },
   ]
@@ -522,7 +578,7 @@ function CnStockResearch({
     ...(actionIds.includes('research_favorite') ? [{
       id: 'stock-favorite',
       label: '把当前股票加入关注',
-      prompt: `请把 ${symbol} 加入关注。先展示当前状态、目标状态、对象、幂等和权威回读方式，等待确认后再执行。`,
+      prompt: `请把 ${symbol} 加入关注。先展示当前状态、目标状态、操作对象和完成后的确认方式，等待确认后再执行。`,
       action: true,
     }] : []),
   ]
@@ -580,7 +636,12 @@ function CnStockResearch({
         { label: '年化波动', value: volatility === null ? '—' : `${volatility.toFixed(2)}%`, note: '按实际相邻收盘收益计算，年化因子 252' },
         { label: '最大回撤', value: maxDrawdown === null ? '—' : percent(maxDrawdown * 100), note: '所选区间峰值至谷值' },
       ]} />}
-      {history.error && <div className="space-y-2"><Notice error={history.error} /><Button onClick={() => { void history.refetch() }}>重试日线</Button></div>}
+      {history.error && <div className="space-y-2"><ActionableError
+        title="历史行情暂时无法读取"
+        action="请重试，或前往“来源与更新”检查数据源配置。"
+        error={history.error}
+        technicalLabel="日线错误技术详情"
+      /><Button onClick={() => { void history.refetch() }}>重试日线</Button></div>}
       {!history.isLoading && !history.error && !rows.length && (
         <Notice empty={latestDate
           ? `${start} 至 ${end} 与已发布日期没有交集。最近有效日为 ${latestDate}，可查看最近一年。`
@@ -607,12 +668,19 @@ function CnStockResearch({
         <summary className="cursor-pointer text-sm font-medium text-accent">最近价格与来源明细</summary>
         <div className="mt-3"><Records rows={rows.slice(-10).reverse().map((row, index, reversed) => ({
           ...row,
+          source: sourceLabel(row.source),
+          price_basis: basisLabel(row.price_basis),
           close_change_pct: index + 1 < reversed.length && numeric(reversed[index + 1].close) && numeric(row.close)
             ? percent((Number(row.close) / Number(reversed[index + 1].close) - 1) * 100)
             : '—',
         }))} columns={[['date', '交易日'], ['close', '收盘价'], ['close_change_pct', '较前一交易日（%）'], ['volume', '成交量'], ['source', '来源'], ['price_basis', '价格口径']]} /></div>
       </details>}
-      {technical.error && <div className="space-y-2"><Notice error={technical.error} /><Button onClick={() => { void technical.refetch() }}>重试技术</Button></div>}
+      {technical.error && <div className="space-y-2"><ActionableError
+        title="技术指标暂时无法读取"
+        action="请重试，或前往“来源与更新”检查技术数据服务。"
+        error={technical.error}
+        technicalLabel="技术指标错误技术详情"
+      /><Button onClick={() => { void technical.refetch() }}>重试技术</Button></div>}
     </section>
 
     <section aria-label="财务摘要与基准比较" className="space-y-4">
@@ -621,7 +689,37 @@ function CnStockResearch({
           <h2 className="font-medium text-foreground">财务摘要</h2>
           <span className="text-xs text-muted">来源：原财务服务</span>
         </div>
-        {financials.isLoading ? <Notice loading /> : latestFinancial ? <>
+        {view !== 'financial' && (financialStatus.isLoading ? <Notice loading /> : financialStatus.error
+          ? <div className="space-y-2"><ActionableError
+              title="财务来源状态暂时无法读取"
+              action="请重试，或前往数据源配置检查连接。"
+              actionLink={{ label: '前往数据源配置', to: financialSourceLink }}
+              error={financialStatus.error}
+              technicalLabel="财务来源状态技术详情"
+            /><Button onClick={() => { void financialStatus.refetch() }}>重试财务状态</Button></div>
+          : financialStatus.data?.available === false
+            ? <ActionableError
+                title="当前数据源暂不支持财务报表"
+                action="可查看配置或切换来源。"
+                actionLink={{ label: '前往数据源配置', to: financialSourceLink }}
+                error={null}
+                technicalLabel="财务来源技术详情"
+              />
+            : financials.isLoading ? <Notice loading /> : financials.error ? (isCapabilityError(financials.error)
+              ? <ActionableError
+                  title="当前数据源暂不支持财务报表"
+                  action="可查看配置或切换来源。"
+                  actionLink={{ label: '前往数据源配置', to: financialSourceLink }}
+                  error={financials.error}
+                  technicalLabel="财务错误技术详情"
+                />
+              : <ActionableError
+                  title="财务数据暂时无法读取"
+                  action="请稍后重试，或前往数据源配置检查连接和权限。"
+                  actionLink={{ label: '前往数据源配置', to: financialSourceLink }}
+                  error={financials.error}
+                  technicalLabel="财务错误技术详情"
+                />) : latestFinancial ? <>
           <div className="mt-2 text-xs text-secondary">{String(latestFinancial.period_end || '—')} · {String(latestFinancial.accounting_standard || '会计准则未提供')} · {String(latestFinancial.currency || 'CNY')} · 披露 {String(latestFinancial.announce_date || '—')}</div>
           <Metrics items={[
             { label: '营业收入', value: formatNumber(latestFinancial.revenue, 0), note: '原币金额' },
@@ -631,11 +729,17 @@ function CnStockResearch({
             { label: '营收同比', value: percent(latestFinancial.revenue_yoy), note: '同口径同比' },
             { label: '净利润同比', value: percent(latestFinancial.net_income_yoy), note: '同口径同比' },
           ]} />
-        </> : <Notice empty="原财务服务尚无可用报告期。可展开完整财务报表查看覆盖与同步入口。" />}
+        </> : <Notice empty="原财务服务尚无可用报告期。可展开完整财务报表查看覆盖与同步入口。" />)}
         <Button onClick={() => update({ view: view === 'financial' ? 'price' : 'financial', statement: view === 'financial' ? '' : 'metrics' })}>
           {view === 'financial' ? '收起完整财务报表' : '展开完整财务报表'}
         </Button>
-        {view === 'financial' && <div className="mt-4"><StockFinancialDetail symbol={symbol} name={name} parentContext={context} /><details className="mt-3"><summary className="cursor-pointer text-sm text-accent">财务数据覆盖与同步</summary><FinancialSyncPanel /></details></div>}
+        {view === 'financial' && <div className="mt-4"><StockFinancialDetail
+          symbol={symbol}
+          name={name}
+          parentContext={context}
+          assistantReady={assistantReady}
+          assistantLoading={assistant.isLoading}
+        /><details className="mt-3"><summary className="cursor-pointer text-sm text-accent">财务数据覆盖与同步</summary><FinancialSyncPanel /></details></div>}
       </div>
 
       <div aria-label="股票与基准比较" className="rounded-card border border-border bg-surface p-4">
@@ -655,7 +759,12 @@ function CnStockResearch({
             </div>)}
           </div>}
           {!!commonSeries.length && <div className="mt-3"><ComparisonChart series={commonSeries} scope={`${symbol}-${benchmarkSymbol}-common`} /></div>}
-          {compare.error && <div className="space-y-2"><Notice error={compare.error} /><Button onClick={() => { void compare.refetch() }}>重试比较</Button></div>}
+          {compare.error && <div className="space-y-2"><ActionableError
+            title="股票与基准比较暂时无法读取"
+            action="已成功的行情和来源结果仍保留，请重试比较模块。"
+            error={compare.error}
+            technicalLabel="比较错误技术详情"
+          /><Button onClick={() => { void compare.refetch() }}>重试比较</Button></div>}
         </>}
         {compare.data?.warnings?.map(warning => <p key={warning} className="mt-2 text-xs text-secondary">{warning}</p>)}
         <p className="mt-2 text-xs text-secondary">共同日期才纳入归一走势。股票与基准保留各自原币和价基，未做汇率转换，不把收益版本差异直接解释为超额收益。</p>
@@ -683,7 +792,13 @@ function CnStockResearch({
       </details>
       {source?.issues?.map((issue, index) => <p key={index} className="text-xs text-amber-600 dark:text-amber-400">{String(issue.message || issue.status || '来源问题待核')}</p>)}
       {(sources.error || coverage.error) && <div className="space-y-2">
-        <Notice error={sources.error || coverage.error} />
+        <ActionableError
+          title="来源或覆盖信息暂时无法读取"
+          action="请重试对应模块，或前往“来源与更新”检查数据源配置。"
+          actionLink={{ label: '前往来源与更新', to: sourceLink }}
+          error={sources.error || coverage.error}
+          technicalLabel="来源覆盖错误技术详情"
+        />
         <div className="flex flex-wrap gap-2">
           {sources.error && <Button onClick={() => { void sources.refetch() }}>重试来源</Button>}
           {coverage.error && <Button onClick={() => { void coverage.refetch() }}>重试覆盖</Button>}
@@ -711,15 +826,20 @@ function CnStockResearch({
     </section>
 
     <section aria-label="页面动作" className="space-y-3 rounded-card border border-border bg-surface p-4">
-      <h2 className="font-medium text-foreground">下一步与动作</h2>
+      <h2 className="font-medium text-foreground">可以继续</h2>
       <div className="flex flex-wrap gap-2">
         <Button onClick={recentYear}>查看最近一年</Button>
         <Button onClick={() => update({ view: 'financial', statement: 'metrics' })}>查看完整财务</Button>
       </div>
       <div className="rounded-md border border-border/60 bg-base/40 p-3">
         {favorites.isLoading ? <span className="text-sm text-secondary">关注状态读取中，写入动作暂不可用。</span>
-          : favorites.error ? <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-danger">关注状态 GET 读取失败，已 fail closed。</span><Button onClick={() => { void favorites.refetch() }}>重试读取</Button></div>
-            : favorited ? <span className="text-sm text-emerald-600 dark:text-emerald-400">已关注 · {sourceDisplayName} GET 已回读</span>
+          : favorites.error ? <div className="space-y-2"><ActionableError
+              title="无法确认关注状态，本次操作未保存，请重试"
+              action="重新读取关注列表后再操作。"
+              error={favorites.error}
+              technicalLabel="关注状态技术详情"
+            /><Button onClick={() => { void favorites.refetch() }}>重试读取</Button></div>
+            : favorited ? <span className="text-sm text-emerald-600 dark:text-emerald-400">已确认关注成功，来源为 {sourceDisplayName}</span>
               : <Button onClick={() => { favoriteMutation.reset(); setFavoritePreview(true) }}>加入关注</Button>}
       </div>
       {favoritePreview && <div aria-label="关注动作预览" className="space-y-2 rounded-md border border-accent/30 bg-accent/5 p-3 text-sm">
@@ -733,7 +853,12 @@ function CnStockResearch({
           <div>完成后会回读确认：只有关注列表出现该股票才显示成功。</div>
           <div>回执位置：当前股票页。</div>
         </div>
-        {favoriteMutation.error && <Notice error={favoriteMutation.error} />}
+        {favoriteMutation.error && <ActionableError
+          title="关注结果未能确认，本次操作未保存，请重试"
+          action="请重新读取关注列表后再确认。"
+          error={favoriteMutation.error}
+          technicalLabel="关注结果技术详情"
+        />}
         <div className="flex flex-wrap gap-2">
           <Button disabled={favoriteMutation.isPending} onClick={() => favoriteMutation.mutate()}>{favoriteMutation.isPending ? '写入并回读中…' : '确认加入关注'}</Button>
           <Button disabled={favoriteMutation.isPending} onClick={() => { favoriteMutation.reset(); setFavoritePreview(false) }}>取消</Button>
