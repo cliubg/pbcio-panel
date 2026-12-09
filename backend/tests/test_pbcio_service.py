@@ -751,6 +751,9 @@ def test_catalog_selected_index_uses_local_daily_fallback_when_enriched_cache_mi
 
 
 def test_index_cross_section_pages_catalog_without_changing_the_research_window(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
     service = ResearchService(tmp_path)
     catalog_calls = []
     observation_calls = []
@@ -782,7 +785,10 @@ def test_index_cross_section_pages_catalog_without_changing_the_research_window(
     assert catalog_calls == [{
         "asset_type": "index", "market": "CN", "category": "行业", "limit": 2, "offset": 2,
     }]
-    assert {call[2]["start"] for call in observation_calls} == {"2026-09-10"}
+    expected_start = (
+        datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=90)
+    ).isoformat()
+    assert {call[2]["start"] for call in observation_calls} == {expected_start}
     assert result["offset"] == 2
     assert result["next_offset"] == 4
     assert result["has_more"] is True
