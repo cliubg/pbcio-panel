@@ -4,7 +4,8 @@
 // 2) 旧 URL 只在后端 observations 回读出 canonical symbol 后 replace；
 // 3) 后端未回读 canonical 前，别名不得进入比较集或页面 AI 上下文；
 // 4) 比较请求原样交后端归一，成功后以后端返回的官方 symbol 为准；
-// 5) compare 空结果清空比较集，失败时只保留后端已确认对象。
+// 5) compare 空结果清空比较集，失败时只保留后端已确认对象；
+// 6) 新旧指数路由在 loading/error/empty/非同码状态下均从首次渲染起 fail closed。
 // 研究集（ResearchSet）在当前 main 尚不存在，随 IDX-DISS-01 落地后补测。
 import { readFileSync } from 'node:fs'
 import { act } from 'react'
@@ -12,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Stocks } from './Stocks'
+import { IndexResearch, Stocks } from './Stocks'
 import { getResearchContext } from '@/lib/researchContext'
 
 // jsdom 无 canvas：比较图用桩组件渲染，避免 lightweight-charts 未实现错误
@@ -77,15 +78,20 @@ document.body.appendChild(node)
 const button = (text: string) => [...node.querySelectorAll('button')].find((el) => el.textContent?.trim() === text)
 const context = () => getResearchContext()
 
-async function render(url = `/research/stocks?tab=index&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`, focus?: 'index') {
+async function render(
+  url = `/research/stocks?tab=index&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`,
+  focus?: 'index',
+  component: 'stocks' | 'index' = 'stocks',
+) {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   root = createRoot(node)
+  const page = component === 'index' ? <IndexResearch /> : <Stocks focus={focus} />
   await act(async () =>
     root!.render(
       <MemoryRouter initialEntries={[url]}>
         <Probe />
         <QueryClientProvider client={qc}>
-          <Stocks focus={focus} />
+          {page}
         </QueryClientProvider>
       </MemoryRouter>,
     ),
@@ -151,7 +157,7 @@ it('keeps no hardcoded alias mapping in the Stocks source', () => {
 })
 
 it('replaces the legacy URL only after the backend returns the canonical symbol', async () => {
-  await render(undefined, 'index')
+  await render(`/research/indices?tab=index&market=CN&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`, undefined, 'index')
   await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
   const params = new URLSearchParams(search)
   expect(params.get('tab')).toBe('index')
@@ -167,15 +173,11 @@ it('replaces the legacy URL only after the backend returns the canonical symbol'
   expect(mocks.favorite).toHaveBeenCalledWith(OFFICIAL, true)
 })
 
-it('blocks the alias from the compare set and AI context until the backend confirms identity', async () => {
+it('blocks the alias on the real legacy route from the first render', async () => {
   echoCanonical = false
-  await render(undefined, 'index')
-  await act(async () => Promise.resolve())
-
-  // URL 保持别名（后端无 canonical 回读 → 不猜测）
+  await render()
   expect(new URLSearchParams(search).get('symbol')).toBe(ALIAS)
-  // 等目录结果落地后 fail closed：详情正文、子组件和关注动作均不挂载，页面不显示别名
-  await vi.waitFor(() => expect(node.textContent).not.toContain(ALIAS))
+  expect(node.textContent).not.toContain(ALIAS)
   expect(node.querySelector('[data-testid="index-analysis"]')).toBeNull()
   expect(button('加入关注')).toBeUndefined()
   expect(mocks.favorite).not.toHaveBeenCalled()
@@ -183,6 +185,45 @@ it('blocks the alias from the compare set and AI context until the backend confi
   expect(context()?.symbol).toBeUndefined()
   expect(context()?.symbols ?? []).not.toContain(ALIAS)
   expect(button('配置模型后分析')).toBeTruthy()
+})
+
+it('blocks the alias on the real new index route from the first render', async () => {
+  echoCanonical = false
+  await render(`/research/indices?market=CN&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`, undefined, 'index')
+  expect(new URLSearchParams(search).get('symbol')).toBe(ALIAS)
+  expect(node.textContent).not.toContain(ALIAS)
+  expect(node.querySelector('[data-testid="index-analysis"]')).toBeNull()
+  expect(button('加入关注')).toBeUndefined()
+  expect(mocks.favorite).not.toHaveBeenCalled()
+  expect((button('加入比较') as HTMLButtonElement | undefined)?.disabled ?? true).toBe(true)
+  expect(context()?.symbol).toBeUndefined()
+})
+
+it('fails closed while the catalog is still loading', async () => {
+  mocks.catalog.mockImplementation(() => new Promise(() => {}))
+  await render()
+  expect(node.textContent).not.toContain(ALIAS)
+  expect(node.textContent).toContain('正在确认研究对象')
+  expect(button('加入关注')).toBeUndefined()
+  expect(mocks.favorite).not.toHaveBeenCalled()
+})
+
+it('fails closed when the catalog request errors', async () => {
+  mocks.catalog.mockRejectedValue(new Error('目录服务不可用'))
+  await render()
+  expect(node.textContent).not.toContain(ALIAS)
+  await vi.waitFor(() => expect(node.textContent).toContain('暂时无法确认研究对象'))
+  expect(button('加入关注')).toBeUndefined()
+  expect(mocks.favorite).not.toHaveBeenCalled()
+})
+
+it('fails closed when the catalog returns an empty result', async () => {
+  mocks.catalog.mockResolvedValue({ ...CATALOG_RESULT, items: [], total: 0 })
+  await render()
+  expect(node.textContent).not.toContain(ALIAS)
+  await vi.waitFor(() => expect(node.textContent).toContain('目录没有返回可确认的研究对象'))
+  expect(button('加入关注')).toBeUndefined()
+  expect(mocks.favorite).not.toHaveBeenCalled()
 })
 
 it('accepts selections and publishes AI context only after the backend confirms the official symbol', async () => {
