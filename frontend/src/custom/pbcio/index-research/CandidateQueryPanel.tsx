@@ -14,6 +14,7 @@ const FIELD_LABELS: Record<string, string> = {
 }
 const OPERATOR_LABELS: Record<string, string> = { eq: '等于', contains: '包含', in: '属于' }
 const COVERAGE_LABELS: Record<string, string> = { available: '有', missing: '缺', unknown: '未知' }
+const MARKET_LABELS: Record<string, string> = { CN: 'A股', HK: '港股', US: '美股' }
 const STATUS_LABELS: Record<string, string> = { ready: '完整', partial: '部分', missing: '缺失' }
 
 function replacePhrase(rawText: string, phrase: string, next: string): string {
@@ -137,7 +138,7 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
           {SORT_OPTIONS.map(option => <option key={option} value={option}>{candidateSortLabel(option)}</option>)}
         </select>
         <span className="text-muted">
-          按 {candidateSortLabel(sort)} · 区间 {requestedWindow.start} → {requestedWindow.end}
+          指数规模数据尚未接入 · 按 {candidateSortLabel(sort)} · 区间 {requestedWindow.start} → {requestedWindow.end}
           {candidates[0]?.latest_daily_date ? ` · 日线截止 ${candidates[0].latest_daily_date}` : ''}
           {candidates[0]?.source ? ` · 来源 ${candidates[0].source}` : ''}
         </span>
@@ -190,10 +191,10 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
                     </td>
                     <td className="py-2 pr-3 text-foreground">{candidate.name}</td>
                     <td className="py-2 pr-3 font-mono text-xs">{candidate.symbol}</td>
-                    <td className="py-2 pr-3">{candidate.market}</td>
+                    <td className="py-2 pr-3">{MARKET_LABELS[candidate.market] ?? candidate.market}</td>
                     <td className="py-2 pr-3">{candidate.category}</td>
                     <td className="py-2 pr-3">{candidate.is_common ? '是' : '—'}</td>
-                    <td className="py-2 pr-3">{candidate.scale == null ? '—' : String(candidate.scale)}</td>
+                    <td className="py-2 pr-3">{candidate.scale == null ? '暂无数据' : String(candidate.scale)}</td>
                     <td className="py-2 pr-3">{candidate.source || '—'}</td>
                     <td className="py-2 pr-3">{candidate.compiler || '—'}</td>
                     <td className="py-2 pr-3">{candidate.latest_daily_date ?? '—'}</td>

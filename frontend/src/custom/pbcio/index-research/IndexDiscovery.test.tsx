@@ -314,3 +314,46 @@ it('架构修正：显式排序控件可见且改变候选顺序', async () => {
   expect(after).toHaveLength(before.length)
   expect(host.textContent).toContain('按 日线截止')
 })
+
+it('架构第二轮：同日与超长窗口都夹到后端允许的 30..2000 天', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA&start=2026-12-01&end=2026-12-01')
+  await vi.waitFor(() => expect(api.pbcioIndexCrossSection).toHaveBeenCalled())
+  expect(vi.mocked(api.pbcioIndexCrossSection).mock.calls.at(-1)![2]).toBe(30)
+
+  vi.mocked(api.pbcioIndexCrossSection).mockClear()
+  // MemoryRouter 只在挂载时读 initialEntries，必须重建 root 才能换 URL。
+  await act(async () => root.unmount())
+  host.remove()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA&start=2020-01-01&end=2026-12-01')
+  await vi.waitFor(() => expect(api.pbcioIndexCrossSection).toHaveBeenCalled())
+  expect(vi.mocked(api.pbcioIndexCrossSection).mock.calls.at(-1)![2]).toBe(2000)
+})
+
+it('架构第二轮：市场显示为 A股/港股/美股 而不是内部代码', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  await vi.waitFor(() => expect(host.textContent).toContain('5 个候选'))
+  const headers = [...host.querySelectorAll('th')].map(cell => cell.textContent)
+  expect(headers).toContain('市场')
+  const row = host.querySelector('tbody tr')!
+  expect(row.textContent).toContain('A股')
+  expect(row.textContent).not.toMatch(/\bCN\b/)
+})
+
+it('架构第二轮：无分类条件时按目录实际分类逐个取横截面', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [
+      { symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基' },
+      { symbol: '930955.CSI', name: '中证红利', market: 'CN', asset_type: 'index', category: '行业' },
+    ],
+    total: 2,
+  })
+  await mount('/research/indices?market=CN&q=' + encodeURIComponent('指数'))
+  await vi.waitFor(() => expect(api.pbcioIndexCrossSection).toHaveBeenCalled())
+
+  const categories = vi.mocked(api.pbcioIndexCrossSection).mock.calls.map(call => call[1])
+  expect(categories).toContain('宽基')
+  expect(categories).toContain('行业')
+})

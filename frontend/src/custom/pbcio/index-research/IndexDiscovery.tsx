@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { Button, Notice, initialDates, openPageAssistant, useAssistantAvailability, usePageContext, useSelection } from '../ui'
 import { CandidateQueryPanel } from './CandidateQueryPanel'
@@ -41,9 +41,11 @@ export function IndexDiscovery() {
   const defaults = initialDates()
   const start = params.get('start') || defaults.start
   const end = params.get('end') || defaults.end
-  const windowDays = Math.max(1, Math.round(
+  const rawDays = Math.round(
     (new Date(`${end}T00:00:00Z`).getTime() - new Date(`${start}T00:00:00Z`).getTime()) / 86_400_000,
-  ) || 366)
+  )
+  // 后端只接受 days=30..2000：同日、短窗夹到 30，长窗夹到 2000。
+  const windowDays = Math.min(2000, Math.max(30, Number.isFinite(rawDays) ? rawDays : 366))
 
   const [draft, setDraft] = useState<IndexCandidate[]>([])
   const [title, setTitle] = useState('')
@@ -58,7 +60,7 @@ export function IndexDiscovery() {
 
   const query = useMemo(() => parseCandidateQuery(rawText), [rawText])
   const category = query.conditions.find(item => item.field === 'category')
-  const categoryValue = category ? String(category.value) : '宽基'
+  const categoryValue = category ? String(category.value) : ''
   const marketScope = query.market_scope.length ? query.market_scope : [market]
 
   const hasQuery = !!rawText.trim()
@@ -99,17 +101,35 @@ export function IndexDiscovery() {
     staleTime: 300_000,
   })
 
-  const crossSections = useQuery({
-    queryKey: ['pbcio', 'index-research', 'cross-section', market, categoryValue, windowDays, refreshNonce],
-    queryFn: () => api.pbcioIndexCrossSection(market, categoryValue, windowDays, 20, 0),
-    enabled: hasQuery,
-    staleTime: 60_000,
+  // 目录查全类时，横截面也按目录实际返回的分类逐个取，
+  // 避免「目录是全类、横截面却只查宽基」这种口径不一致。
+  const crossCategories = useMemo(() => {
+    if (categoryValue) return [categoryValue]
+    const found = new Set(
+      (catalog.data?.items ?? []).map(item => String(item.category || '')).filter(Boolean),
+    )
+    return Array.from(found).slice(0, 3)
+  }, [categoryValue, catalog.data])
+
+  const crossQueries = useQueries({
+    queries: crossCategories.map(item => ({
+      queryKey: ['pbcio', 'index-research', 'cross-section', market, item, windowDays, refreshNonce] as const,
+      queryFn: () => api.pbcioIndexCrossSection(market, item, windowDays, 20, 0),
+      enabled: hasQuery && !!item,
+      staleTime: 60_000,
+    })),
   })
+  const crossSections = {
+    data: crossQueries.flatMap(query => (query.data ? [query.data] : [])),
+    isLoading: crossQueries.some(query => query.isLoading),
+    isFetching: crossQueries.some(query => query.isFetching),
+    error: crossQueries.find(query => query.error)?.error,
+  }
 
   const sources = useMemo(() => ({
     catalog: catalog.data?.items ?? [],
     coverage: coverage.data ?? null,
-    crossSections: crossSections.data ? [crossSections.data] : [],
+    crossSections: crossSections.data,
     marketScope: marketScope as Array<'CN' | 'HK' | 'US'>,
     commonSymbols: new Set((commonCatalog.data?.items ?? []).map(item => String(item.symbol))),
   }), [catalog.data, coverage.data, crossSections.data, commonCatalog.data, marketScope])
@@ -154,15 +174,6 @@ export function IndexDiscovery() {
     }
   }, [])
 
-  // revision 变化后同步回已建立的研究集，避免刷新恢复到旧状态。
-  useEffect(() => {
-    if (!set || set.revision === revision) return
-    const next = repository.save({ ...set, revision, snapshot: snapshot ?? set.snapshot })
-    setSet(next)
-    // snapshot 由 draft/window 决定，这里只在 revision 不一致时写入一次。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision, set?.research_set_id])
-
   const snapshot = useMemo(() => {
     if (draft.length < MIN_SET_SIZE) return undefined
     return buildSnapshotRef({
@@ -172,6 +183,42 @@ export function IndexDiscovery() {
       sources,
     })
   }, [draft, revision, start, end, sources])
+
+  const setStatus: ResearchSet['status'] = draft.length < MIN_SET_SIZE
+    ? 'draft'
+    : snapshot?.status === 'stale'
+      ? 'stale'
+      : snapshot?.status === 'partial'
+        ? 'partial'
+        : 'ready'
+
+  // 对象、条件、区间、市场范围或快照变化都要写回，
+  // 只同步 revision 会让刷新先恢复旧对象与旧快照。
+  const syncSignature = JSON.stringify({
+    revision,
+    keys: draftKeys,
+    status: setStatus,
+    snapshotId: snapshot?.snapshot_id ?? '',
+  })
+
+  useEffect(() => {
+    if (!set) return
+    const current = JSON.stringify({
+      revision: set.revision,
+      keys: set.objects.map(candidateKey),
+      status: set.status,
+      snapshotId: set.snapshot?.snapshot_id ?? '',
+    })
+    if (current === syncSignature) return
+    setSet(repository.save({
+      ...set,
+      revision,
+      objects: draft,
+      status: setStatus,
+      snapshot: snapshot ?? set.snapshot,
+    }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncSignature])
 
   const toggle = (candidate: IndexCandidate) => {
     const key = candidateKey(candidate)
