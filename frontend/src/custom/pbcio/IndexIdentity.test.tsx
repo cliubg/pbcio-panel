@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-// IDX-ALIAS-01 successor 前端矩阵：前端不持有任何别名映射。
-// 1) Stocks.tsx 源码无硬编码 alias 常量；2) 旧 URL 由后端 observations 的
-// canonical 回读驱动 replace；3) 后端无 canonical 回应时不猜测映射；
-// 4) 比较请求原样交后端归一，比较集与 AI 上下文以返回的官方 symbol 为准。
+// IDX-ALIAS-01 successor 前端矩阵（fail closed 版）：
+// 1) Stocks.tsx 源码无硬编码别名常量；
+// 2) 旧 URL 只在后端 observations 回读出 canonical symbol 后 replace；
+// 3) 后端未回读 canonical 前，别名不得进入比较集或页面 AI 上下文；
+// 4) 比较请求原样交后端归一，成功后以后端返回的官方 symbol 为准；
+// 5) compare 空结果清空比较集，失败时只保留后端已确认对象。
 // 研究集（ResearchSet）在当前 main 尚不存在，随 IDX-DISS-01 落地后补测。
 import { readFileSync } from 'node:fs'
 import { act } from 'react'
@@ -38,13 +40,18 @@ vi.mock('@/lib/api', () => ({
 }))
 
 const OFFICIAL = '000300.SH'
+const OTHER = '000905.SH'
 const ALIAS = '399300.SZ'
 const OFFICIAL_ITEM = {
   symbol: OFFICIAL, name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基',
   currency: 'CNY', source: 'sample', latest_date: '2025-12-05',
 }
+const OTHER_ITEM = {
+  symbol: OTHER, name: '中证500', market: 'CN', asset_type: 'index', category: '宽基',
+  currency: 'CNY', source: 'sample', latest_date: '2025-12-05',
+}
 const CATALOG_RESULT = {
-  items: [OFFICIAL_ITEM], total: 1, categories: ['宽基'], exchanges: [], investment_types: [],
+  items: [OFFICIAL_ITEM, OTHER_ITEM], total: 2, categories: ['宽基'], exchanges: [], investment_types: [],
   issuer_classification: { total: 0, profiles_available: 0, classification_available: 0, sec_reits: 0, name_reit_labels: 0 },
   canonical_gaps: [],
 }
@@ -65,6 +72,7 @@ const node = document.createElement('div')
 document.body.appendChild(node)
 
 const button = (text: string) => [...node.querySelectorAll('button')].find((el) => el.textContent?.trim() === text)
+const context = () => getResearchContext()
 
 async function render(url = `/research/stocks?tab=index&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`) {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -87,6 +95,17 @@ async function click(text: string) {
   await act(async () => target!.click())
 }
 
+async function selectFromCatalog(symbol: string) {
+  await click('展开标的目录')
+  let row: HTMLButtonElement | undefined
+  await vi.waitFor(() => {
+    row = [...node.querySelectorAll<HTMLButtonElement>('button')]
+      .find(el => el.textContent?.includes(symbol) && String(el.className).includes('pbcio-catalog-item'))
+    expect(row).toBeTruthy()
+  })
+  await act(async () => row!.click())
+}
+
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   Object.values(mocks).forEach((fn) => fn.mockReset())
@@ -99,7 +118,10 @@ beforeEach(() => {
     }))
   mocks.technical.mockResolvedValue({ levels: {}, summary: '', series: {}, dates: [] })
   mocks.compare.mockResolvedValue({
-    series: [{ symbol: OFFICIAL, points: [{ date: '2025-11-03', value: 100 }, { date: '2025-11-04', value: 101 }] }],
+    series: [
+      { symbol: OFFICIAL, points: [{ date: '2025-11-03', value: 100 }, { date: '2025-11-04', value: 101 }] },
+      { symbol: OTHER, points: [{ date: '2025-11-03', value: 100 }, { date: '2025-11-04', value: 99 }] },
+    ],
   })
   mocks.coverage.mockResolvedValue({ generation: 1 })
   mocks.favorite.mockResolvedValue({})
@@ -135,45 +157,85 @@ it('replaces the legacy URL only after the backend returns the canonical symbol'
   expect(params.get('end')).toBe('2026-02-01')
   expect(search).not.toContain(ALIAS)
   expect(node.textContent).not.toContain(ALIAS)
-  expect(node.textContent).toContain(OFFICIAL)
-  expect(getResearchContext()?.symbol).toBe(OFFICIAL)
+  expect(context()?.symbol).toBe(OFFICIAL)
 })
 
-it('keeps the URL untouched when the backend does not return a canonical symbol', async () => {
+it('blocks the alias from the compare set and AI context until the backend confirms identity', async () => {
   echoCanonical = false
   await render()
   await act(async () => Promise.resolve())
+
+  // URL 保持别名（后端无 canonical 回读 → 不猜测）
   expect(new URLSearchParams(search).get('symbol')).toBe(ALIAS)
+  // fail closed：加入比较禁用，AI 上下文不发布别名对象
+  expect((button('加入比较') as HTMLButtonElement).disabled).toBe(true)
+  expect(context()?.symbol).toBeUndefined()
+  expect(context()?.symbols ?? []).not.toContain(ALIAS)
   expect(button('配置模型后分析')).toBeTruthy()
 })
 
-it('lets the backend dedupe the compare request and rewrites the set from its official symbols', async () => {
-  echoCanonical = false
+it('accepts selections and publishes AI context only after the backend confirms the official symbol', async () => {
   await render()
+  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  expect((button('加入比较') as HTMLButtonElement).disabled).toBe(false)
 
-  // 别名先进比较集（后端尚未给出 canonical 回应 → 不猜测）
   await click('加入比较')
-  expect((button('比较共同区间') as HTMLButtonElement).disabled).toBe(true)
+  expect(context()?.symbols).toEqual([OFFICIAL])
+  expect(node.textContent).not.toContain(ALIAS)
+})
 
-  // 展开目录（jsdom 无宽度 → 移动端折叠态），再选择官方对象（目录由后端返回官方行）
-  await click('展开标的目录')
-  let officialRow: HTMLButtonElement | undefined
-  await vi.waitFor(() => {
-    officialRow = [...node.querySelectorAll<HTMLButtonElement>('button')]
-      .find(el => el.textContent?.includes(OFFICIAL) && String(el.className).includes('pbcio-catalog-item'))
-    expect(officialRow).toBeTruthy()
-  })
-  await act(async () => officialRow!.click())
+it('sends the raw selection and adopts the official symbols returned by the backend', async () => {
+  await render()
+  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
   await click('加入比较')
-
-  // 原始比较集同时含两个代码，长度 2 放行；请求原样交给后端归一
+  await selectFromCatalog(OTHER)
+  // 等后端目录按新代码确认身份（fail closed：确认前按钮禁用）
+  await vi.waitFor(() => expect((button('加入比较') as HTMLButtonElement).disabled).toBe(false))
+  await click('加入比较')
   expect((button('比较共同区间') as HTMLButtonElement).disabled).toBe(false)
+
   await click('比较共同区间')
   await vi.waitFor(() => expect(mocks.compare).toHaveBeenCalledTimes(1))
-  expect(mocks.compare.mock.calls[0][0]).toEqual([ALIAS, OFFICIAL])
+  expect(mocks.compare.mock.calls[0][0]).toEqual([OFFICIAL, OTHER])
+  await vi.waitFor(() => expect(context()?.symbols).toEqual([OFFICIAL, OTHER]))
+  expect(node.textContent).not.toContain(ALIAS)
+  // 当前详情对象已切换为目录选中的官方代码，绝不是别名
+  expect(context()?.symbol).toBe(OTHER)
+  expect(context()?.symbol).not.toBe(ALIAS)
+})
 
-  // 成功后比较集与 AI 上下文只保留后端返回的官方对象，且不重复
-  await vi.waitFor(() => expect(node.textContent).not.toContain(ALIAS))
-  expect(node.textContent).toContain(OFFICIAL)
-  expect(getResearchContext()?.symbols).toEqual([OFFICIAL])
+it('clears the compare set when the backend returns an empty result', async () => {
+  mocks.compare.mockResolvedValue({ series: [], reason: '没有共同的有效交易日' })
+  await render()
+  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  await click('加入比较')
+  await selectFromCatalog(OTHER)
+  // 等后端目录按新代码确认身份（fail closed：确认前按钮禁用）
+  await vi.waitFor(() => expect((button('加入比较') as HTMLButtonElement).disabled).toBe(false))
+  await click('加入比较')
+  expect(context()?.symbols).toEqual([OFFICIAL, OTHER])
+
+  await click('比较共同区间')
+  await vi.waitFor(() => expect(mocks.compare).toHaveBeenCalledTimes(1))
+  // 空结果也以后端为准清空，不留下未归一状态
+  await vi.waitFor(() => expect(context()?.symbols).toEqual([]))
+  expect(node.textContent).not.toContain(ALIAS)
+})
+
+it('keeps only backend-confirmed objects when the compare request fails', async () => {
+  mocks.compare.mockRejectedValue(new Error('比较服务暂时不可用'))
+  await render()
+  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  await click('加入比较')
+  await selectFromCatalog(OTHER)
+  // 等后端目录按新代码确认身份（fail closed：确认前按钮禁用）
+  await vi.waitFor(() => expect((button('加入比较') as HTMLButtonElement).disabled).toBe(false))
+  await click('加入比较')
+
+  await click('比较共同区间')
+  await vi.waitFor(() => expect(mocks.compare).toHaveBeenCalledTimes(1))
+  // 两个对象都经过后端确认 → 保留；任何未归一条目会被过滤（别名结构上进不来）
+  await vi.waitFor(() => expect(context()?.symbols).toEqual([OFFICIAL, OTHER]))
+  expect(context()?.symbols).not.toContain(ALIAS)
+  expect(node.textContent).not.toContain(ALIAS)
 })
