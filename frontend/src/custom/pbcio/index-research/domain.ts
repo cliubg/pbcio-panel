@@ -304,7 +304,8 @@ function scoreCandidate(candidate: IndexCandidate, query: CandidateQuery): { sco
 function matchesQuery(candidate: IndexCandidate, query: CandidateQuery): boolean {
   const supported = query.conditions.filter(condition => condition.support_status !== 'unsupported')
   if (!supported.length) return true
-  return supported.some(condition => {
+  // 所有受支持条件都必须成立：多条件是交集，不是任一命中。
+  return supported.every(condition => {
     const value = String(condition.value).toLowerCase()
     if (condition.field === 'symbol') return candidate.symbol.toLowerCase().includes(value)
     if (condition.field === 'keyword') return candidate.name.toLowerCase().includes(value)
@@ -448,9 +449,15 @@ export function sortCandidates(candidates: IndexCandidate[], sort: CandidateSort
       case 'date':
         return String(right.latest_daily_date || '').localeCompare(String(left.latest_daily_date || '')) || bySymbol(left, right)
       case 'match':
-      default:
+      default: {
         if (left.match_score !== right.match_score) return right.match_score - left.match_score
+        if (left.is_common !== right.is_common) return left.is_common ? -1 : 1
+        const rank: Record<CoverageStatus, number> = { ready: 0, partial: 1, missing: 2 }
+        if (rank[left.coverage_status] !== rank[right.coverage_status]) {
+          return rank[left.coverage_status] - rank[right.coverage_status]
+        }
         return bySymbol(left, right)
+      }
     }
   })
   return rows

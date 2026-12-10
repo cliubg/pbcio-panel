@@ -312,3 +312,31 @@ describe('架构复核修正', () => {
     expect(response.candidates[0].scale).toBeNull()
   })
 })
+
+describe('架构第二轮修正', () => {
+  it('多个受支持条件按交集匹配，不是任一命中', () => {
+    const response = buildCandidateResponse(parseCandidateQuery('沪深300 中证500'), sources())
+    expect(response.candidates).toHaveLength(0)
+  })
+
+  it('交集命中时仍然返回对象', () => {
+    const response = buildCandidateResponse(parseCandidateQuery('沪深300 宽基'), sources())
+    expect(response.candidates.map(item => item.symbol)).toEqual(['000300.SH'])
+  })
+
+  it('默认排序依次看匹配质量、常看、数据完整度', () => {
+    const rows: IndexCandidate[] = [
+      { ...candidate('A'), match_score: 10, is_common: false, coverage_status: 'ready' },
+      { ...candidate('B'), match_score: 10, is_common: true, coverage_status: 'missing' },
+      { ...candidate('C'), match_score: 10, is_common: false, coverage_status: 'missing' },
+      { ...candidate('D'), match_score: 90, is_common: false, coverage_status: 'missing' },
+    ]
+    expect(sortCandidates(rows, 'match').map(item => item.symbol)).toEqual(['D', 'B', 'A', 'C'])
+  })
+
+  it('规模缺失时标记为暂无数据而不是普通空值', () => {
+    const response = buildCandidateResponse(parseCandidateQuery('沪深300'), sources())
+    expect(response.candidates[0].scale).toBeNull()
+    expect(response.candidates[0].data_gaps).toContain('成分覆盖未知')
+  })
+})
