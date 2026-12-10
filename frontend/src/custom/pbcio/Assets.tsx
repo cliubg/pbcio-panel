@@ -24,6 +24,11 @@ const FX = [['DEXCHUS', '美元兑人民币（纽约时点）'], ['CFETS_USDCNY.
 type BondQuestion = { id: string; title: string; prompt: string }
 type BondQueryError = { title: string; error: unknown; retry: () => void }
 
+function formatFrequency(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '未返回'
+  return (({ daily: '日频', weekly: '周频', monthly: '月频' } as Record<string, string>)[String(value)] || String(value))
+}
+
 function sourceLinkFor(dataset: string, source: string, symbol: string, start: string, end: string) {
   return '/research/sources?' + new URLSearchParams({
     dataset, ...(source ? { source } : {}), ...(symbol ? { symbol } : {}), start_date: start, end_date: end,
@@ -225,21 +230,31 @@ export function Assets() {
   const creditLabel = curves.find(([id]) => id === credit)?.[1] || credit
   const benchmarkLabel = curves.find(([id]) => id === benchmark)?.[1] || benchmark
   const sourceLabel = currentSource?.display_name || displayValue(observationSource)
-  const frequencyLabel = latestObservation?.frequency
-    ? (({ daily: '日频', weekly: '周频', monthly: '月频' } as Record<string, string>)[String(latestObservation.frequency)] || String(latestObservation.frequency))
-    : ''
   const spreadLatest = spread.data?.rows.at(-1)
+  const activeDataset = kind === 'bonds'
+    ? tab === 'spread'
+      ? 'credit_spread'
+      : tab === 'bond'
+        ? params.get('bond') ? 'bond_valuation' : 'bond_catalog'
+        : 'yield_curve'
+    : 'series'
+  const curveProvider = String(latestObservation?.curve_provider || '编制方未返回')
+  const sourceStatusError: BondQueryError = {
+    title: '来源状态', error: sourceStatus.error, retry: () => { void sourceStatus.refetch() },
+  }
   const curveErrors: BondQueryError[] = [
     { title: '收益率曲线', error: observations.error, retry: () => { void observations.refetch() } },
     { title: '所选期限历史', error: tenorHistory.error, retry: () => { void tenorHistory.refetch() } },
+    sourceStatusError,
   ]
   const spreadErrors: BondQueryError[] = [
     { title: '信用利差', error: spread.error, retry: () => { void spread.refetch() } },
+    sourceStatusError,
   ]
   const curveQuestion: BondQuestion = {
     id: 'curve',
     title: '当前期限收益率如何变化',
-    prompt: `仅使用当前页面所选曲线 ${curveLabel}（${symbol}，编制方 ${String(latestObservation?.source || currentSource?.name || '未返回')}）与期限 ${term} 年、区间 ${start} 至 ${end} 的已发布数据，说明该期限收益率的区间变化、最新观察日 ${latestObservation?.date || '未返回'} 与数据版本 ${tenorHistory.data?.generation ?? observations.data?.generation ?? '未返回'}；不得跨曲线、跨期限补数，缺口单独列出。`,
+    prompt: `仅使用当前页面所选曲线 ${curveLabel}（${symbol}，编制方 ${curveProvider}）与期限 ${term} 年、区间 ${start} 至 ${end} 的已发布数据，说明该期限收益率的区间变化、最新观察日 ${latestObservation?.date || '未返回'} 与数据版本 ${tenorHistory.data?.generation ?? observations.data?.generation ?? '未返回'}；不得跨曲线、跨期限补数，缺口单独列出。`,
   }
   const spreadQuestion: BondQuestion = {
     id: 'spread',
@@ -247,7 +262,7 @@ export function Assets() {
     prompt: `仅比较当前 ${creditLabel}（${credit}）与 ${benchmarkLabel}（${benchmark}）在同日期、同编制方、同期限 ${term} 年（基准期限 ${baseTerm} 年）的已发布收益率，区间 ${start} 至 ${end}，说明利差区间变化与最新共同观察日 ${spreadLatest?.date || '未返回'}；两端任一缺失的日期列为不可计算并给原因，不做跨编制方或跨日期对齐。`,
   }
   const sourceBondQuestion = sourceQuestion(
-    tab === 'spread' ? 'credit_spread' : 'yield_curve',
+    activeDataset,
     tab === 'spread' ? `${creditLabel} 对 ${benchmarkLabel}` : curveLabel,
     sourceLabel,
     tab === 'spread' ? spread.data?.generation : tenorHistory.data?.generation ?? observations.data?.generation,
@@ -259,19 +274,19 @@ export function Assets() {
   return <>
     <ResearchHeader title={title} path={'资产研究 / ' + title} context={{
       domain: '资产研究', asset_type: kind, symbol: tab === 'spread' ? credit : symbol, start_date: start, end_date: end,
-      symbols: compareSymbols, dataset: kind === 'bonds' ? 'yield_curve' : 'series', filters: { tab, term_years: term, curve_date: curveDate, benchmark_symbol: spreadParams.benchmark_symbol, benchmark_term_years: baseTerm, spread_kind: spreadKind, source: String((tab === 'spread' ? spread.data?.rows.at(-1)?.source : latestObservation?.source) || '') },
+      symbols: compareSymbols, dataset: activeDataset, filters: { tab, term_years: term, curve_date: curveDate, benchmark_symbol: spreadParams.benchmark_symbol, benchmark_term_years: baseTerm, spread_kind: spreadKind, source: String((tab === 'spread' ? spread.data?.rows.at(-1)?.source : latestObservation?.source) || '') },
       generation: tab === 'spread' ? spread.data?.generation : observations.data?.generation,
       action_ids: [],
     }} />
     <div className="pbcio-body space-y-5">
+      {kind === 'bonds' && <Tabs value={tab} choices={[['curve', '利率曲线'], ['spread', '信用利差'], ['bond', '个券查询']]} onChange={value => update({ tab: value })} />}
       {kind === 'bonds' ? (
         tab === 'bond' ? <>
-          <BondSearch start={start} end={end} term={term} sources={sourceStatus.data?.sources ?? []} />
-          <BondActions source="" dataset="bond_valuation" symbol={params.get('bond') || ''} start={start} end={end} />
+          <BondSearch start={start} end={end} term={term} sources={sourceStatus.data?.sources ?? []} sourceStatusError={sourceStatus.error} retrySourceStatus={() => { void sourceStatus.refetch() }} />
+          <BondActions source="" dataset={activeDataset} symbol={params.get('bond') || ''} start={start} end={end} />
         </> : <>
           <section aria-label="研究对象与条件" className="space-y-3 rounded-lg border border-border p-3">
             <h2 className="font-medium">研究对象与条件</h2>
-            <Tabs value={tab} choices={[['curve', '利率曲线'], ['spread', '信用利差'], ['bond', '个券查询']]} onChange={value => update({ tab: value })} />
             <DateRange start={start} end={end} onChange={update} />
             {tab === 'spread' ? <>
               <Tabs value={spreadKind} choices={[['credit', '信用与政策债利差'], ['rating', '等级差'], ['term', '期限差']]} onChange={value => update({ spread_kind: value, ...(value === 'rating' ? { credit: 'CFETS_MTN_AA.CN', benchmark: 'CFETS_MTN_AAA.CN' } : value === 'term' ? { credit: 'CFETS_MTN_AAA.CN' } : { credit: 'CFETS_MTN_AAA.CN', benchmark: 'CFETS_CGB.CN' }) })} />
@@ -327,8 +342,8 @@ export function Assets() {
               datasetLabel="信用利差"
               sourceLabel={currentSource?.display_name || displayValue(spreadLatest?.source)}
               latestDate={String(spreadLatest?.date || '')}
-              frequency="共同观察日"
-              definition={`${creditLabel} 对 ${benchmarkLabel}，${term} 年`}
+              frequency={formatFrequency(spreadLatest?.frequency)}
+              definition={`${creditLabel} 对 ${benchmarkLabel}，${term} 年 · 共同观察日`}
               generation={spread.data?.generation}
               issues={currentSource?.issues?.filter(issue => issue.status === 'open' && (!issue.symbol || issue.symbol === credit)) || []}
               errors={spreadErrors}
@@ -361,7 +376,7 @@ export function Assets() {
               datasetLabel="收益率曲线"
               sourceLabel={sourceLabel}
               latestDate={String(latestObservation?.date || '')}
-              frequency={frequencyLabel}
+              frequency={formatFrequency(latestObservation?.frequency)}
               definition={String(latestObservation?.definition ?? latestObservation?.name ?? '')}
               generation={tenorHistory.data?.generation ?? observations.data?.generation}
               issues={issues}
@@ -375,7 +390,7 @@ export function Assets() {
             />
             <BondPageAi questions={[curveQuestion, sourceBondQuestion]} contextReady={contextReady} loading={observations.isLoading || tenorHistory.isLoading} error={observations.error ?? tenorHistory.error} />
           </>}
-          <BondActions source={String(observationSource || '')} dataset={tab === 'spread' ? 'credit_spread' : 'yield_curve'} symbol={tab === 'spread' ? credit : symbol} start={start} end={end} />
+          <BondActions source={String(observationSource || '')} dataset={activeDataset} symbol={tab === 'spread' ? credit : symbol} start={start} end={end} />
         </>
       ) : <>
         <DateRange start={start} end={end} onChange={update} />
@@ -408,7 +423,7 @@ function ratePercent(value: unknown) {
   return typeof value === 'number' ? (value * 100).toFixed(4) + '%' : '—'
 }
 
-function BondSearch({ start, end, term, sources }: { start: string; end: string; term: number; sources: ResearchSource[] }) {
+function BondSearch({ start, end, term, sources, sourceStatusError, retrySourceStatus }: { start: string; end: string; term: number; sources: ResearchSource[]; sourceStatusError?: unknown; retrySourceStatus: () => void }) {
   const location = useLocation()
   const { params, update } = useSelection()
   const liveResearchContext = useResearchContext()
@@ -478,7 +493,7 @@ function BondSearch({ start, end, term, sources }: { start: string; end: string;
   )
   usePageContext({
     page: '资产研究 / 债券 / 个券查询', domain: '资产研究', asset_type: 'bond', market: 'CN',
-    symbol: selected, dataset: selected ? 'bond_valuation' : 'catalog', start_date: start, end_date: end,
+    symbol: selected, dataset: selected ? 'bond_valuation' : 'bond_catalog', start_date: start, end_date: end,
     generation: result?.generation ?? details.data?.generation,
     action_ids: [],
     filters: {
@@ -509,11 +524,14 @@ function BondSearch({ start, end, term, sources }: { start: string; end: string;
       </section>
       <BondSourceCoverage
         dataset="bond_catalog"
-      datasetLabel="债券目录"
+        datasetLabel="债券目录"
         sourceLabel="债券目录"
-        frequency="目录查询"
-        definition={q ? `检索词 ${q}` : '全部已发布债券档案'}
-        errors={[{ title: '债券目录', error: bonds.error, retry: () => { void bonds.refetch() } }]}
+        frequency="未返回"
+        definition={`目录查询 · ${q ? `检索词 ${q}` : '全部已发布债券档案'}`}
+        errors={[
+          { title: '债券目录', error: bonds.error, retry: () => { void bonds.refetch() } },
+          { title: '来源状态', error: sourceStatusError, retry: retrySourceStatus },
+        ]}
         loading={bonds.isLoading}
         empty={!bonds.isLoading && !bonds.error && !items.length ? '未找到已发布的债券档案。' : undefined}
         start={start}
@@ -527,6 +545,7 @@ function BondSearch({ start, end, term, sources }: { start: string; end: string;
     { title: '个券档案', error: profileQuery.error, retry: () => { void profileQuery.refetch() } },
     { title: '个券估值', error: details.error, retry: () => { void details.refetch() } },
     { title: '个券参考利差', error: spread.error, retry: () => { void spread.refetch() } },
+    { title: '来源状态', error: sourceStatusError, retry: retrySourceStatus },
   ]
 
   return <div className="min-w-0 space-y-5">
@@ -601,8 +620,8 @@ function BondSearch({ start, end, term, sources }: { start: string; end: string;
       datasetLabel="个券估值"
       sourceLabel={bondSourceLabel}
       latestDate={String(newestValuation?.date || '')}
-      frequency={newestValuation?.valuation_kind === 'transaction' ? '成交观测' : '估值观测'}
-      definition={String(profile?.type ?? newestValuation?.valuation_kind ?? '')}
+      frequency={formatFrequency(newestValuation?.frequency)}
+      definition={`${profile?.type ?? newestValuation?.valuation_kind ?? '个券观测'}${newestValuation?.valuation_kind ? ` · ${newestValuation.valuation_kind === 'transaction' ? '成交观测' : '估值观测'}` : ''}`}
       generation={details.data?.generation ?? result?.generation}
       issues={bondIssues}
       gaps={result?.gaps ?? []}

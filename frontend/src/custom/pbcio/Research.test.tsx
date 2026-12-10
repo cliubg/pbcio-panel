@@ -1591,9 +1591,9 @@ function installBondCurveFixture({ configured = true }: { configured?: boolean }
   vi.mocked(api.pbcioObservations).mockImplementation(async (dataset, params = {}) => {
     if (dataset !== 'yield_curve') return { symbol: String(params.symbol || ''), dataset, rows: [], summary: {}, generation: 9 }
     const rows = [
-      { date: '2026-12-03', term_years: 3, value: 0.0178, definition: 'CGB 3Y', source: 'chinabond', frequency: 'daily' },
-      { date: '2026-12-04', term_years: 3, value: 0.0181, definition: 'CGB 3Y', source: 'chinabond', frequency: 'daily' },
-      { date: '2026-12-04', term_years: 5, value: 0.0192, definition: 'CGB 5Y', source: 'chinabond', frequency: 'daily' },
+      { date: '2026-12-03', term_years: 3, value: 0.0178, definition: 'CGB 3Y', source: 'chinabond', curve_provider: '中债估值', frequency: 'daily' },
+      { date: '2026-12-04', term_years: 3, value: 0.0181, definition: 'CGB 3Y', source: 'chinabond', curve_provider: '中债估值', frequency: 'daily' },
+      { date: '2026-12-04', term_years: 5, value: 0.0192, definition: 'CGB 5Y', source: 'chinabond', curve_provider: '中债估值', frequency: 'daily' },
     ]
     const filtered = params.term_years === undefined ? rows : rows.filter(row => row.term_years === Number(params.term_years))
     return {
@@ -1635,11 +1635,33 @@ it('renders the bond reference structure in order with an empty action allowlist
   expect(coverage.textContent).toContain('中债估值')
   expect(coverage.textContent).toContain('2026-12-04')
   expect(coverage.textContent).toContain('日频')
+  const curvePrompt = bondAiButton('当前期限收益率如何变化')?.getAttribute('data-prompt') || ''
+  expect(curvePrompt).toContain('编制方 中债估值')
+  expect(curvePrompt).not.toContain('编制方 chinabond')
   expect(coverage.textContent).toContain('数据版本')
   expect(coverage.textContent).toContain('9')
   expect(coverage.textContent).toContain('曲线文件尚未同步')
   expect(host.querySelector('section[aria-label="页面动作"]')?.textContent).toContain('本页无写入动作')
   expect(host.querySelectorAll('[aria-label="页面 AI 问题"] button')).toHaveLength(2)
+})
+
+it('keeps all three bond tabs reachable from the individual-bond page', async () => {
+  installBondCurveFixture()
+  await mount(<Assets />, '/research/bonds?tab=bond')
+
+  const findTab = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent === label)
+  expect(findTab('利率曲线')).toBeTruthy()
+  expect(findTab('信用利差')).toBeTruthy()
+  expect(findTab('个券查询')).toBeTruthy()
+
+  await act(async () => findTab('利率曲线')!.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(getResearchContext()?.filters?.tab).toBe('curve')
+
+  await act(async () => findTab('信用利差')!.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(getResearchContext()?.filters?.tab).toBe('spread')
 })
 
 it('keeps BQ2 prompt on the current credit, benchmark, term and explicit same-basis words', async () => {
@@ -1663,6 +1685,12 @@ it('keeps BQ2 prompt on the current credit, benchmark, term and explicit same-ba
   expect(prompt).toContain('5 年')
   expect(prompt).toContain('2026-01-01')
   expect(prompt).toContain('2026-03-01')
+  expect(getResearchContext()?.dataset).toBe('credit_spread')
+  const spreadCoverage = host.querySelector('section[aria-label="来源与覆盖"]')!
+  expect(spreadCoverage.textContent).toContain('频率未返回')
+  expect(spreadCoverage.textContent).not.toContain('频率共同观察日')
+  expect(spreadCoverage.textContent).toContain('共同观察日')
+  expect(host.querySelector('section[aria-label="页面动作"] a[href*="dataset=credit_spread"]')).toBeTruthy()
   expect(host.textContent).not.toContain('债券市场怎么看')
   expect(host.textContent).not.toContain('未来利率会怎样')
 })
@@ -1704,7 +1732,31 @@ it('keeps BQ4 prompt on the selected bond, benchmark, term and explicit same-bas
   expect(prompt).toContain('2 年')
   expect(prompt).toContain('2026-01-05')
   expect(prompt).toContain('2026-01-07')
+  expect(getResearchContext()?.dataset).toBe('bond_valuation')
+  const bondCoverage = host.querySelector('section[aria-label="来源与覆盖"]')!
+  expect(bondCoverage.textContent).toContain('频率未返回')
+  expect(bondCoverage.textContent).not.toContain('频率估值观测')
+  expect(bondCoverage.textContent).toContain('估值观测')
   expect(host.querySelectorAll('[aria-label="页面 AI 问题"] button')).toHaveLength(2)
+})
+
+it('keeps the individual-bond directory context, question and action link on bond_catalog', async () => {
+  installBondCurveFixture()
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol: 'SAMPLE.IB', name: '合成中票', issuer: '合成发行人', asset_type: 'bond', market: 'CN' }],
+    total: 1,
+  })
+  await mount(<Assets />, '/research/bonds?tab=bond')
+
+  expect(getResearchContext()?.dataset).toBe('bond_catalog')
+  const sourcePrompt = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI 问题"] button')]
+    .find(button => button.textContent === '当前来源与缺口')?.getAttribute('data-prompt') || ''
+  expect(sourcePrompt).toContain('bond_catalog')
+  expect(host.querySelector('section[aria-label="页面动作"] a[href*="dataset=bond_catalog"]')).toBeTruthy()
+  const coverage = host.querySelector('section[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('频率未返回')
+  expect(coverage.textContent).toContain('目录查询')
+  expect(coverage.textContent).not.toContain('频率目录查询')
 })
 
 it('shows bond AI previews without a model and keeps them disabled with a configuration entry', async () => {
@@ -1782,6 +1834,37 @@ it('retries only the failed bond module while preserving successful curve eviden
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
   expect(tenorCalls).toBeGreaterThan(before)
   expect(host.textContent).not.toContain('期限历史暂不可用')
+})
+
+it('shows and retries only the source-status module failure while preserving curve evidence', async () => {
+  installBondCurveFixture()
+  let sourceCalls = 0
+  vi.mocked(api.pbcioSources).mockImplementation(async () => {
+    if (sourceCalls++ === 0) throw new Error('来源状态暂不可用')
+    return {
+      sources: [{
+        name: 'chinabond', display_name: '中债估值', datasets: ['yield_curve'], config_fields: [], config: {},
+        enabled: true, configured: true,
+      }],
+      routes: { yield_curve: 'chinabond' }, schedules: [], generation: 9,
+    }
+  })
+  await mount(<Assets />, '/research/bonds?term=3&start=2026-12-01&end=2026-12-07')
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+
+  const coverage = host.querySelector('section[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('来源状态暂不可用')
+  expect(coverage.textContent).toContain('收益率曲线')
+  expect(host.querySelector('section[aria-label="主图与证据"]')?.textContent).toContain('收益率')
+  const retry = [...coverage.querySelectorAll('button')].find(button => button.textContent === '重试来源状态')!
+  expect(retry).toBeTruthy()
+
+  await act(async () => retry.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(sourceCalls).toBeGreaterThan(1)
+  expect(coverage.textContent).not.toContain('来源状态暂不可用')
+  expect(coverage.textContent).toContain('中债估值')
+  expect(host.querySelector('section[aria-label="主图与证据"]')?.textContent).toContain('收益率')
 })
 
 it.each(['/research/fx?symbol=DEXCHUS', '/research/commodities?symbol=DCOILWTICO'])(
