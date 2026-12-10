@@ -132,6 +132,41 @@ it('DISS-T05 零结果显示修正入口且不创建空研究集', async () => {
   expect(create).toBeTruthy()
   expect(create.disabled).toBe(true)
   expect(localStorage.getItem(RESEARCH_SET_STORAGE_KEY)).toBeNull()
+  expect(getResearchContext()).toMatchObject({
+    page_id: 'asset.index.detail',
+    action_ids: [],
+    filters: { ui_state: 'empty' },
+  })
+})
+
+it('架构第四轮：查询失败与恢复都保留指数发现页身份和 query filters', async () => {
+  vi.mocked(api.pbcioCatalog).mockImplementation(async params => {
+    if (params?.q === '失败') throw new Error('目录暂时不可用')
+    return CATALOG
+  })
+  await mount('/research/indices?market=CN&q=%E5%A4%B1%E8%B4%A5')
+
+  expect(getResearchContext()).toMatchObject({
+    page_id: 'asset.index.detail',
+    action_ids: [],
+    filters: { query_id: expect.any(String), ui_state: 'error' },
+  })
+  expect(String(getResearchContext()?.filters?.query_id)).not.toBe('')
+
+  await act(async () => root.unmount())
+  host.remove()
+  setResearchContext(null)
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+
+  expect(getResearchContext()).toMatchObject({
+    page_id: 'asset.index.detail',
+    action_ids: [],
+    filters: { query_id: expect.any(String), ui_state: 'ready' },
+  })
+  expect(String(getResearchContext()?.filters?.query_id)).not.toBe('')
 })
 
 it('DISS-T07 / T08 可选 1 至 5 个，第 6 个被阻止，满 3 个才能建立', async () => {
@@ -200,6 +235,7 @@ it('DISS-T13 页面 AI 上下文引用同一 query、研究集与快照', async 
     market_scope: 'CN',
   })
   expect(context?.generation).toBe(7)
+  expect(context?.page_id).toBe('asset.index.detail')
   expect(context?.action_ids).toEqual([])
   expect(String(context?.filters?.candidate_summary)).toContain('候选指数')
 })

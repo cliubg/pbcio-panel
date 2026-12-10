@@ -7,14 +7,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api, type ManagedDataSourceItem } from '@/lib/api'
 import type { ResearchJob } from '@/lib/pbcioTypes'
 import { QK } from '@/lib/queryKeys'
-import { getResearchContext } from '@/lib/researchContext'
+import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import { NativeResearchSourceDetail, SourceDetail } from './SourceDetail'
 
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => null }))
 vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssistant: vi.fn(), sendMessage: vi.fn(), useAssistantStore: () => ({ sending: false }) }))
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  setResearchContext(null)
+})
 
 it('gives the assistant the scoped receipt from the original TongdaXin source card', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -29,13 +32,93 @@ it('gives the assistant the scoped receipt from the original TongdaXin source ca
     await act(async () => root.render(<MemoryRouter initialEntries={['/settings?tab=data-sources&source=tdxquant']}>
       <QueryClientProvider client={client}><NativeResearchSourceDetail plugin={plugin} nativeProbe={nativeProbe} refresh={vi.fn()} /></QueryClientProvider>
     </MemoryRouter>))
-    expect(getResearchContext()).toMatchObject({ route: '/settings', dataset: 'sources',
+    expect(getResearchContext()).toMatchObject({
+      route: '/settings', page_id: 'settings.workspace', action_ids: [], dataset: 'sources',
       filters: { source: 'tdxquant', test_dataset: 'depth5', test_status: 'received', test_sample_rows: 1,
-        tested_at: '2026-12-07T03:56:00Z' } })
+        tested_at: '2026-12-07T03:56:00Z' },
+    })
     expect(JSON.stringify(getResearchContext())).not.toContain('TDX-fixture')
   } finally {
     await act(async () => root.unmount())
     client.clear(); host.remove()
+  }
+})
+
+it('keeps settings.workspace on a high-priority multi-dataset source detail', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:multi', source_name: 'multi', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '多数据集来源', datasets: ['daily', 'fund_nav', 'index_valuation'],
+    dataset_labels: { daily: '日线', fund_nav: '基金净值', index_valuation: '指数估值' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+  }
+  const nativeProbe = { dataset: 'daily', status: 'received' as const, rows: 3, testedAt: '2026-12-11T01:00:00Z' }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/settings?tab=data-sources&source=multi']}>
+        <QueryClientProvider client={client}>
+          <SourceDetail source={source} refresh={vi.fn()} nativeProbe={nativeProbe} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    ))
+    expect(getResearchContext()).toMatchObject({
+      route: '/settings',
+      page_id: 'settings.workspace',
+      action_ids: [],
+      dataset: 'sources',
+      filters: {
+        source: 'multi',
+        test_dataset: 'daily',
+        test_status: 'received',
+        test_sample_rows: 3,
+        tested_at: '2026-12-11T01:00:00Z',
+      },
+    })
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove(); setResearchContext(null)
+  }
+})
+
+it('keeps data.sources on a high-priority multi-dataset source detail', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:multi', source_name: 'multi', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '多数据集来源', datasets: ['daily', 'fund_nav', 'index_valuation'],
+    dataset_labels: { daily: '日线', fund_nav: '基金净值', index_valuation: '指数估值' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+  }
+  const nativeProbe = { dataset: 'index_valuation', status: 'received' as const, rows: 7, testedAt: '2026-12-11T02:00:00Z' }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/research/sources?source=multi']}>
+        <QueryClientProvider client={client}>
+          <SourceDetail source={source} refresh={vi.fn()} nativeProbe={nativeProbe} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    ))
+    expect(getResearchContext()).toMatchObject({
+      route: '/research/sources',
+      page_id: 'data.sources',
+      action_ids: [],
+      dataset: 'sources',
+      filters: {
+        source: 'multi',
+        test_dataset: 'index_valuation',
+        test_status: 'received',
+        test_sample_rows: 7,
+        tested_at: '2026-12-11T02:00:00Z',
+      },
+    })
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove(); setResearchContext(null)
   }
 })
 
