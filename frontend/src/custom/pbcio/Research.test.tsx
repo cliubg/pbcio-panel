@@ -946,8 +946,12 @@ it('shows index breadth and can page through a category without losing the resea
 })
 
 it('shows an index-specific coverage gap without claiming that the latest quote is available', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol: 'HSI.HK', name: '恒生指数', market: 'HK', asset_type: 'index', category: '宽基' }],
+    total: 1,
+  })
   await mount(<IndexResearch />, '/research/indices?market=HK&symbol=HSI.HK')
-  expect(host.textContent).toContain('覆盖查询已经完成')
+  await vi.waitFor(() => expect(host.textContent).toContain('覆盖查询已经完成'))
   expect(host.textContent).toContain('核对来源卡片和同步日志')
   expect(host.textContent).toContain('来源与更新')
 })
@@ -977,13 +981,13 @@ it('uses the latest published quote to explain a range miss instead of asking fo
 
   await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
 
-  expect(host.textContent).toContain('最新日期为 2026-12-08')
+  await vi.waitFor(() => expect(host.textContent).toContain('最新日期为 2026-12-08'))
   expect(host.textContent).toContain('不需要重复同步')
   expect(host.querySelector('[aria-label="指数区间覆盖诊断"]')).not.toBeNull()
   expect(host.textContent).toContain('所选区间早于最新覆盖')
   expect(host.textContent).not.toContain('尚无该区间的已发布日线')
   expect(host.textContent).not.toContain('请先在数据管理核对标的')
-  const reset = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '查看最近一年指数行情')!
+  const reset = await vi.waitFor(() => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '查看最近一年指数行情')!)
   await act(async () => reset.click())
   expect(api.pbcioObservations).toHaveBeenCalledWith('daily', expect.objectContaining({
     symbol, start_date: '2025-12-08', end_date: '2026-12-08',
@@ -1009,7 +1013,7 @@ it('uses catalog coverage when the latest quote request is empty for an index ra
 
   await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
 
-  expect(host.textContent).toContain('最新日期为 2026-12-08')
+  await vi.waitFor(() => expect(host.textContent).toContain('最新日期为 2026-12-08'))
   expect(host.textContent).toContain('不需要重复同步')
   expect(host.textContent).not.toContain('可先在“来源与更新”核对数据源与同步区间')
 })
@@ -1039,7 +1043,7 @@ it('uses the visible directory coverage when selected-index metadata is incomple
 
   await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2020-01-01&end=2020-12-31`)
 
-  expect(host.textContent).toContain('最新日期为 2026-12-08')
+  await vi.waitFor(() => expect(host.textContent).toContain('最新日期为 2026-12-08'))
   expect(host.textContent).toContain('不需要重复同步')
   expect(host.textContent).not.toContain('覆盖查询已经完成')
 })
@@ -1126,9 +1130,9 @@ it('visualizes selected index coverage against the actual published observation 
 
   await mount(<IndexResearch />, `/research/indices?market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
 
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="指数区间覆盖诊断"]')?.textContent).toContain('区间有已发布数据'))
   const timeline = host.querySelector('[aria-label="指数区间覆盖诊断"]')
   expect(timeline).not.toBeNull()
-  expect(timeline?.textContent).toContain('区间有已发布数据')
   expect(timeline?.textContent).toContain('2026-12-01 → 2026-12-02')
   expect(timeline?.querySelector('[aria-label="指数查询窗口与实际发布覆盖时间线"]')).not.toBeNull()
 })
@@ -1234,7 +1238,7 @@ it('opens an index detail from the full directory and returns without losing its
   expect(host.textContent).not.toContain('从目录选择标的查看历史、财务与来源。')
   const select = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('沪深300'))!
   await act(async () => select.click())
-  expect(host.querySelector('[aria-label="标的详情"]')).not.toBeNull()
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="标的详情"]')).not.toBeNull())
   const back = [...host.querySelectorAll('button')].find(button => button.textContent === '返回全目录')!
   await act(async () => back.click())
   expect(host.querySelector('[aria-label="标的详情"]')).toBeNull()
@@ -1256,12 +1260,18 @@ it.each([
     },
     summary: '旧技术摘要文本', dates: [row.date], series: {},
   })
+  if (tab === 'index') {
+    vi.mocked(api.pbcioCatalog).mockResolvedValue({
+      items: [{ symbol, name: symbol === '000010.SH' ? '上证180' : symbol, market, asset_type: 'index', category: '宽基' }],
+      total: 1,
+    })
+  }
   await mount(<Stocks />, `/research/stocks?tab=${tab}&market=${market}&symbol=${symbol}`)
-  const detail = host.querySelector('[aria-label="标的详情"]')!
+  const detail = await vi.waitFor(() => host.querySelector('[aria-label="标的详情"]')!)
   for (const period of ['日线技术', '周线', '月线']) {
     await act(async () => [...detail.querySelectorAll('button')].find(button => button.textContent === period)!.click())
+    await vi.waitFor(() => expect(detail.querySelector('[aria-label="关键价位明细"]')).not.toBeNull())
     const levels = detail.querySelector('[aria-label="关键价位明细"]')
-    expect(levels).not.toBeNull()
     expect(levels?.textContent).toContain('成交密集区')
     expect(levels?.textContent).toContain('支撑位 S1')
     expect(detail.textContent).not.toContain('旧技术摘要文本')
@@ -1283,11 +1293,15 @@ it('keeps a close-only index as a line on the aggregated views without presentin
     levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] },
     summary: '该来源只提供收盘价', dates: [], series: {},
   })
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol, name: '样本指数', market: 'HK', asset_type: 'index', category: '宽基' }],
+    total: 1,
+  })
   await mount(<Stocks />, `/research/stocks?tab=index&market=HK&symbol=${symbol}`)
-  const detail = host.querySelector('[aria-label="标的详情"]')!
+  const detail = await vi.waitFor(() => host.querySelector('[aria-label="标的详情"]')!)
   for (const [period, count] of [['日线技术', 4], ['周线', 2], ['月线', 2]] as const) {
     await act(async () => [...detail.querySelectorAll('button')].find(button => button.textContent === period)!.click())
-    expect(detail.textContent).toContain('当前来源提供收盘序列')
+    await vi.waitFor(() => expect(detail.textContent).toContain('当前来源提供收盘序列'))
     expect(detail.textContent).toContain(`${count} 个有效周期`)
     expect(detail.querySelector('[aria-label="关键价位明细"]')).toBeNull()
   }

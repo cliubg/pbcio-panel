@@ -913,10 +913,9 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   // 才允许把 symbol 写入比较集与页面 AI 上下文；别名查询会命中官方行、find 失败，
   // 因此确认前一律不发布，前端不参与任何判断。
   const identityConfirmed = Boolean(entity)
-  // 目录对别名请求返回了“另一条官方对象”时才阻断详情；空目录仍沿用既有页面行为，
-  // 避免把普通的历史入口误判成别名。目录加载期间先保持既有详情，结果落地后再收敛。
-  const identityBlocked = focus === 'index' && !identityConfirmed && !selected.isLoading
-    && !selected.isError && (selected.data?.items.length ?? 0) > 0
+  const isIndexDetailRoute = focus === 'index' || tab === 'index'
+  // 指数详情必须先由后端目录确认同码对象；加载、失败、空目录和非同码响应都 fail closed。
+  const identityBlocked = isIndexDetailRoute && !identityConfirmed
   const [confirmedSymbols, setConfirmedSymbols] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
     if (identityConfirmed && symbol) setConfirmedSymbols(prev => new Set(prev).add(symbol))
@@ -1037,7 +1036,14 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
             {!symbol ? <Notice empty="从目录选择标的查看历史、财务与来源。" />
               : identityBlocked ? (
                 <div className="rounded-md border border-border bg-elevated/40 p-4 text-sm text-secondary" role="status">
-                  <p>当前地址对应的研究对象尚未确认，详情已暂停展示。</p>
+                  <p>{selected.isLoading
+                    ? '正在确认研究对象…'
+                    : selected.isError
+                      ? '暂时无法确认研究对象，请重试或返回目录。'
+                      : (selected.data?.items.length ?? 0) === 0
+                        ? '目录没有返回可确认的研究对象，详情已暂停展示。'
+                        : '当前地址对应的研究对象尚未确认，详情已暂停展示。'}</p>
+                  {selected.isError && <div className="mt-3"><Button onClick={() => void selected.refetch()}>重试确认</Button></div>}
                 </div>
               ) : isCnStockReference ? <CnStockResearch
               symbol={symbol}
