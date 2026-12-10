@@ -358,8 +358,8 @@ function comparePointStats(points: { date: string; value: number }[]) {
   }
 }
 
-function SampleStockResearch({ symbol, start, end }: { symbol: string; start: string; end: string }) {
-  const params = { asset_type: 'stock', symbol, start_date: start, end_date: end }
+function SampleStockResearch({ symbol, start, end, bundleId }: { symbol: string; start: string; end: string; bundleId: string }) {
+  const params = { asset_type: 'stock', symbol, start_date: start, end_date: end, bundle_id: bundleId }
   const history = useQuery({
     queryKey: QK.pbcioSampleObservations('daily', params),
     queryFn: () => api.pbcioSampleObservations('daily', params),
@@ -429,8 +429,8 @@ function SampleStockResearch({ symbol, start, end }: { symbol: string; start: st
   )
 }
 
-function SampleIndexDiagnostic({ symbol, start, end }: { symbol: string; start: string; end: string }) {
-  const params = { asset_type: 'index', symbol, start_date: start, end_date: end }
+function SampleIndexDiagnostic({ symbol, start, end, bundleId }: { symbol: string; start: string; end: string; bundleId: string }) {
+  const params = { asset_type: 'index', symbol, start_date: start, end_date: end, bundle_id: bundleId }
   const history = useQuery({
     queryKey: QK.pbcioSampleObservations('daily', params),
     queryFn: () => api.pbcioSampleObservations('daily', params),
@@ -1000,6 +1000,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
     symbol,
     start_date: start,
     end_date: end,
+    bundle_id: bundleId,
   }
   const sampleHistory = useQuery({
     queryKey: QK.pbcioSampleObservations('daily', sampleParams),
@@ -1192,10 +1193,12 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
                 symbol={symbol}
                 start={start}
                 end={end}
+                bundleId={bundleId}
               /> : isSample && (tab === 'index' || tab === 'sector') ? <SampleIndexDiagnostic
                 symbol={symbol}
                 start={start}
                 end={end}
+                bundleId={bundleId}
               /> : isCnStockReference ? <CnStockResearch
               symbol={symbol}
               name={entity?.name || symbol}

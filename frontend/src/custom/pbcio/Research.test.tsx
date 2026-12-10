@@ -1950,6 +1950,7 @@ it('renders the offline stock sample with explicit synthetic provenance', async 
   await vi.waitFor(() => expect(host.textContent).toContain('22 行'))
   expect(api.pbcioSampleObservations).toHaveBeenCalledWith('daily', {
     asset_type: 'stock', symbol: '600519.SH', start_date: '2026-11-02', end_date: '2026-12-01',
+    bundle_id: 'pbcio-demo-2026-12-01-v1',
   })
 
   expect(host.textContent).toContain('离线样本研究')
@@ -2004,6 +2005,7 @@ it('keeps index sample diagnostics read-only and honestly degraded', async () =>
   await vi.waitFor(() => expect(host.textContent).toContain('指数样本诊断'))
   expect(api.pbcioSampleObservations).toHaveBeenCalledWith('daily', {
     asset_type: 'index', symbol: '000300.SH', start_date: '2026-11-02', end_date: '2026-12-01',
+    bundle_id: 'pbcio-demo-2026-12-01-v1',
   })
 
   expect(host.textContent).toContain('sample · synthetic')
@@ -2019,4 +2021,46 @@ it('keeps index sample diagnostics read-only and honestly degraded', async () =>
     bundle_id: 'pbcio-demo-2026-12-01-v1',
     data_origin: 'synthetic',
   })
+})
+
+it('passes a non-default sample bundle from the URL into the request and query key', async () => {
+  const rows = Array.from({ length: 22 }, (_, index) => ({
+    symbol: '600519.SH',
+    date: `2026-11-${String(index + 2).padStart(2, '0')}`,
+    close: 1400 + index,
+    volume: 1000 + index,
+    source: 'pbcio.other.bundle',
+    price_basis: 'synthetic',
+    currency: 'CNY',
+    market: 'CN',
+  }))
+  const spy = vi.spyOn(api, 'pbcioSampleObservations').mockResolvedValue({
+    schema_version: 1,
+    data_mode: 'sample',
+    provider_id: 'pbcio.other.bundle',
+    provider_kind: 'bundled_sample',
+    snapshot_id: 'pbcio-other-bundle-v1',
+    source: 'pbcio.other.bundle',
+    data_origin: 'synthetic',
+    read_only: true,
+    dataset: 'daily',
+    object: { kind: 'stock', id: '600519.SH', market: 'CN', currency: 'CNY' },
+    filters: { asset_type: 'stock', symbol: '600519.SH', start_date: '2026-11-02', end_date: '2026-12-01' },
+    generation: null,
+    coverage: { first_date: '2026-11-02', last_date: '2026-12-01', rows: 22, complete: true },
+    rows,
+    health: { status: 'ready', checksum_matched: true, network_used: false },
+  })
+
+  await mount(<Stocks />, '/research/stocks?tab=stock&market=CN&symbol=600519.SH&data_mode=sample&bundle_id=pbcio-other-bundle-v1&start=2026-11-02&end=2026-12-01')
+  await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+
+  expect(spy).toHaveBeenCalledWith('daily', {
+    asset_type: 'stock',
+    symbol: '600519.SH',
+    start_date: '2026-11-02',
+    end_date: '2026-12-01',
+    bundle_id: 'pbcio-other-bundle-v1',
+  })
+  expect(spy).toHaveBeenCalledTimes(1)
 })
