@@ -288,7 +288,7 @@ export function Overview() {
     { name: '公募基金', path: '/research/funds', detail: fundCatalog.data ? fundCatalog.data.total.toLocaleString() + ' 项基金登记档案 · 分类、经理与净值' : '基金目录、经理任职与披露资料' },
   ]
   return <>
-    <ResearchHeader title="总览" path="总览 / 工作总览" context={{ domain: '总览', dataset: 'overview' }} />
+    <ResearchHeader title="总览" path="总览 / 工作总览" context={{ page_id: 'overview.home', action_ids: [], domain: '总览', dataset: 'overview' }} />
     <div className="pbcio-body space-y-5">
       <Tabs value={tab} choices={[['work', '工作总览'], ['watch', '我的关注']]} onChange={value => update({ tab: value })} />
       <Link

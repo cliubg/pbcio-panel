@@ -131,7 +131,8 @@ function FinancialStatements({ symbol, name, market }: { symbol: string; name: s
   const facts = Object.entries(target ?? {}).filter(([key, value]) => key in LABELS && value !== null)
     .map(([key, value]) => ({ field: LABELS[key], value, previous: prior?.[key] }))
   usePageContext({
-    page: '资产研究 / 股票 / 个股研究 / 财务报表', domain: '资产研究', asset_type: 'stock', market, symbol,
+    page: '资产研究 / 股票 / 个股研究 / 财务报表', page_id: 'asset.stock.general', action_ids: [],
+    domain: '资产研究', asset_type: 'stock', market, symbol,
     report_period: period, currency, dataset: view === 'filings' ? 'filings' : 'financials',
     filters: { statement: view, table: view === 'metrics' ? 'income' : view, form: String(target?.form || ''), report_group: form, accession, period_start: periodStart, source: financials.data?.source || 'sec' }, generation: financials.data?.generation,
   }, market === 'US')
@@ -1105,6 +1106,8 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
           filters: { tab: 'stock', ui_state: catalogUiState, data_mode: 'published' },
         }
     : {
+        page_id: focus === 'index' || tab === 'index' ? 'asset.index.detail' : 'asset.stock.general',
+        action_ids: [],
         domain: '资产研究', asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock',
         market: tab === 'overview' ? 'CN' : market,
         symbol: identityConfirmed ? symbol : undefined,
@@ -1121,6 +1124,9 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
           } : {}),
         },
       }
+  // 指数根页的宽基环境面板会发布高优先级子上下文；用同一 header context
+  // 覆盖它，确保页面级 page_id/action_ids 不被子面板丢失。
+  usePageContext(headerContext, focus === 'index', 3)
   const stockComparison = useMutation({ mutationFn: () => api.pbcioCompare([symbol, benchmarkSymbol], start, end), onError: actionError })
   const memberQuery = { symbol, end_date: end, limit: 10000 }
   const members = useQuery({ queryKey: QK.pbcioObservations('index_constituents', memberQuery), queryFn: () => api.pbcioObservations('index_constituents', memberQuery), enabled: !isSample && !!symbol && params.get('view') === 'members' })
@@ -1270,7 +1276,8 @@ function FuturesBasis() {
   const lastBasis = basis.data?.rows.at(-1)
   const currentQuote = contract ? lastBasis || matrix.data?.rows.find(row => row.symbol === contract) : matrix.data?.rows[0]
   usePageContext({
-    page: '资产研究 / 股票 / 指数 / 股指期货基差', domain: '资产研究', asset_type: 'future',
+    page: '资产研究 / 股票 / 指数 / 股指期货基差', page_id: 'asset.stock.general', action_ids: [],
+    domain: '资产研究', asset_type: 'future',
     market: 'CN', symbol: contract, symbols: contract ? [contract, spot[product]] : [], start_date: start, end_date: end,
     dataset: 'futures_daily', generation: basis.data?.generation ?? matrix.data?.generation,
     filters: { product, contract, spot: spot[product], expiry_date: expiry, as_of: asOf,

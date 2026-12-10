@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { SettingsDataSourcesPanel } from '@/pages/settings/DataSources'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
@@ -19,15 +19,28 @@ export const DATASET_LABELS: Record<string, string> = {
 export const STATUS_LABELS: Record<string, string> = { queued: '排队', running: '运行中', succeeded: '完成', dispatched: '已分派', failed: '失败', partial: '部分完成', cancelled: '已取消', skipped: '已跳过' }
 
 export function Sources() {
-  return <><ResearchHeader title="数据源" path="数据管理 / 数据源" context={{ domain: '数据管理', dataset: 'sources' }} /><div className="p-4 md:p-6"><SourceManager /></div></>
+  return <><ResearchHeader title="数据源" path="数据管理 / 数据源" context={{ page_id: 'data.sources', action_ids: [], domain: '数据管理', dataset: 'sources' }} /><div className="p-4 md:p-6"><SourceManager /></div></>
 }
 
 export function SourceManager({ highlight }: { highlight?: string } = {}) {
+  usePageContext({
+    page: '数据源',
+    page_id: 'data.sources',
+    action_ids: [],
+    domain: '数据管理',
+    dataset: 'sources',
+  }, true, 100)
   return <SettingsDataSourcesPanel highlight={highlight} />
 }
 
 export function SourceRouting({ fixedSource, datasets, labels, marketScope = true }: { fixedSource?: string; datasets?: string[]; labels?: Record<string, string>; marketScope?: boolean } = {}) {
   const { params, update } = useSelection()
+  const location = useLocation()
+  const routingPageId = location.pathname.startsWith('/settings')
+    ? 'settings.workspace'
+    : location.pathname === '/research/sources'
+      ? 'data.sources'
+      : 'data.sources'
   const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, refetchInterval: 15000 })
   const events = useQuery({ queryKey: ['pbcio', 'routeEvents'], queryFn: api.pbcioRouteEvents })
   const qc = useQueryClient()
@@ -49,7 +62,7 @@ export function SourceRouting({ fixedSource, datasets, labels, marketScope = tru
   const refresh = () => { void qc.invalidateQueries({ queryKey: QK.pbcioRoot }); void qc.invalidateQueries({ queryKey: QK.dataSources }) }
   const save = useMutation({ mutationFn: () => api.pbcioRouteApply({ ...request, preview_token: preview.data!.preview_token, acknowledge_changes: acknowledged, update_schedule: updateSchedule }), onSuccess: refresh, onError: actionError })
   const restore = useMutation({ mutationFn: () => api.pbcioRouteRollback(eventId), onSuccess: refresh, onError: actionError })
-  usePageContext({ page: '数据源设置 / 套用', domain: '数据管理', dataset, symbol, filters: { scope, target_source: provider, route_key: dataset + ':' + (scope === 'us_stocks' ? 'US' : symbol) } })
+  usePageContext({ page: '数据源设置 / 套用', page_id: routingPageId, action_ids: [], domain: '数据管理', dataset, symbol, filters: { scope, target_source: provider, route_key: dataset + ':' + (scope === 'us_stocks' ? 'US' : symbol) } })
   const providerName = sources.data?.sources.find(source => source.name === provider)?.display_name || provider
   const futures = dataset === 'futures_daily'
   return <section className="space-y-4">
@@ -78,6 +91,14 @@ export function SourceRouting({ fixedSource, datasets, labels, marketScope = tru
 
 export function SyncForm({ fixedSource }: { fixedSource?: string }) {
   const { params, update } = useSelection()
+  const location = useLocation()
+  const syncPageId = location.pathname === '/research/tasks'
+    ? 'data.tasks'
+    : location.pathname === '/research/coverage'
+      ? 'data.coverage'
+      : location.pathname.startsWith('/settings')
+        ? 'settings.workspace'
+        : 'data.sources'
   const initialParams = () => { try { const value = JSON.parse(params.get('sync_params') || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value as ResearchRow : {} } catch { return {} } }
   const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources })
   const qc = useQueryClient()
@@ -96,7 +117,7 @@ export function SyncForm({ fixedSource }: { fixedSource?: string }) {
   const [assetType, setAssetType] = useState(String(initialParams().asset_type || 'stock'))
   const selectedDataset = dataset || source?.datasets[0] || ''
   const safeExtra = () => { try { const allowed = ['market', 'exchange', 'series_id', 'date', 'rolling_days', 'latest_business_days', 'asset_type', 'all_symbols', 'follow_routes', 'catalog_source']; const values = JSON.parse(additional); return JSON.stringify(Object.fromEntries(Object.entries(values).filter(([key]) => allowed.includes(key)))) } catch { return '参数待校正' } }
-  usePageContext({ page: '数据管理 / 取数与更新配置', domain: '数据管理', dataset: selectedDataset, symbol, start_date: start, end_date: end, filters: { source: sourceName, all_symbols: allSymbols, priority, additional_params: safeExtra() } }, !!sourceName)
+  usePageContext({ page: '数据管理 / 取数与更新配置', page_id: syncPageId, action_ids: [], domain: '数据管理', dataset: selectedDataset, symbol, start_date: start, end_date: end, filters: { source: sourceName, all_symbols: allSymbols, priority, additional_params: safeExtra() } }, !!sourceName)
   const requestBody = () => {
     const extra = JSON.parse(additional)
     if (!extra || typeof extra !== 'object' || Array.isArray(extra)) throw new Error('附加参数应为 JSON 对象')

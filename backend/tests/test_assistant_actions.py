@@ -143,6 +143,73 @@ def test_receipt_targets_are_resolved_from_page_and_action() -> None:
     assert assistant_actions.resolve_receipt_target("create_strategy", {}) == "/screener"
 
 
+PHASE_A_PAGE_IDS = (
+    "overview.home",
+    "asset.stock.general",
+    "asset.index.detail",
+    "asset.bond.research",
+    "asset.fx.research",
+    "asset.commodity.research",
+    "asset.fund.research",
+    "data.workspace",
+    "data.tasks",
+    "data.sources",
+    "data.coverage",
+    "settings.workspace",
+)
+
+
+def test_phase_a_pages_are_registered_and_fail_closed() -> None:
+    for page_id in PHASE_A_PAGE_IDS:
+        resolution = assistant_actions.resolve_action_context({
+            "page_id": page_id,
+            "action_ids": [],
+        })
+        assert resolution.mode == "allowlist", page_id
+        assert resolution.page_id == page_id
+        assert resolution.effective_action_ids == ()
+        assert resolution.rejected_action_ids == ()
+        assert resolution.error is None, page_id
+        assert all(not resolution.allows(action_id) for action_id in assistant_actions.ACTION_TOOLS), page_id
+
+
+def test_phase_a_suggests_receipts_use_allowlist_mode() -> None:
+    for page_id in PHASE_A_PAGE_IDS:
+        body = assistant_tools.suggestions_response_for_context({
+            "page": "PBCIO 测试页",
+            "page_id": page_id,
+            "action_ids": [],
+        })
+        assert body["action_context_mode"] == "allowlist", page_id
+        assert body["page_id"] == page_id
+        assert body["effective_action_ids"] == []
+        assert body["rejected_action_ids"] == []
+
+
+def test_phase_a_failure_reasons_remain_distinguishable() -> None:
+    unknown_page = assistant_actions.resolve_action_context({
+        "page_id": "not.a.page",
+        "action_ids": ["research_favorite"],
+    })
+    unknown_action = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.general",
+        "action_ids": ["not_an_action"],
+    })
+    page_not_allowed = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.general",
+        "action_ids": ["research_favorite"],
+    })
+    action_unavailable = assistant_actions.resolve_action_context({
+        "page_id": "asset.stock.detail",
+        "action_ids": ["research_favorite"],
+    })
+
+    assert unknown_page.rejected_action_ids[0]["reason"] == "unknown_page"
+    assert unknown_action.rejected_action_ids[0]["reason"] == "unknown_action"
+    assert page_not_allowed.rejected_action_ids[0]["reason"] == "page_not_allowed"
+    assert action_unavailable.rejected_action_ids[0]["reason"] == "action_unavailable"
+
+
 def test_stock_catalog_is_registered_as_a_read_only_page() -> None:
     resolution = assistant_actions.resolve_action_context({
         "page_id": "asset.stock.catalog",
