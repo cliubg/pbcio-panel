@@ -8,7 +8,7 @@ const SET_STATUS: Record<string, string> = {
   draft: '草稿', ready: '可建立', partial: '部分数据', stale: '需要刷新',
 }
 
-function EvidenceDetails({ snapshot }: { snapshot?: SnapshotRef }) {
+function EvidenceDetails({ snapshot, windowNote }: { snapshot?: SnapshotRef; windowNote?: string }) {
   if (!snapshot) return null
   return (
     <details className="mt-3 rounded-md border border-border bg-base/40 p-3 text-xs text-secondary">
@@ -17,6 +17,7 @@ function EvidenceDetails({ snapshot }: { snapshot?: SnapshotRef }) {
         <div>快照：{snapshot.snapshot_id}</div>
         <div>数据版本：{snapshot.generation}</div>
         <div>请求区间：{snapshot.requested_window.start} → {snapshot.requested_window.end}</div>
+        {snapshot.window_note || windowNote ? <div>区间说明：{snapshot.window_note || windowNote}</div> : null}
         <div>数据截止：{snapshot.as_of || '—'}</div>
         <div>来源指纹：{snapshot.source_fingerprint}</div>
         <div>证据：{snapshot.evidence.map(item => item.label).join('、')}</div>
@@ -25,10 +26,11 @@ function EvidenceDetails({ snapshot }: { snapshot?: SnapshotRef }) {
   )
 }
 
-export function ResearchSetPanel({ draft, set, snapshot, title, onTitleChange, onCreate, onRemove, onRefresh, creating, refreshing }: {
+export function ResearchSetPanel({ draft, set, snapshot, windowNote, title, onTitleChange, onCreate, onRemove, onRefresh, creating, refreshing }: {
   draft: IndexCandidate[]
   set: ResearchSet | null
   snapshot?: SnapshotRef
+  windowNote?: string
   title: string
   onTitleChange: (value: string) => void
   onCreate: () => void
@@ -106,14 +108,17 @@ export function ResearchSetPanel({ draft, set, snapshot, title, onTitleChange, o
               </li>
             ))}
           </ul>
-          <EvidenceDetails snapshot={snapshot ?? set.snapshot} />
+          <EvidenceDetails snapshot={snapshot ?? (set.objects.length >= MIN_SET_SIZE ? set.snapshot : undefined)} windowNote={windowNote} />
+          {set.objects.length < MIN_SET_SIZE && (
+            <p className="mt-2 text-xs text-secondary">当前对象集不足 3 个，已清除上一次快照。</p>
+          )}
         </div>
       )}
 
       {!set && snapshot && (
         <div className="rounded-md border border-border p-3 text-sm text-secondary">
           快照状态：{SNAPSHOT_STATUS[snapshot.status]}。建立研究集后会把这份快照一起保存。
-          <EvidenceDetails snapshot={snapshot} />
+          <EvidenceDetails snapshot={snapshot} windowNote={windowNote} />
         </div>
       )}
     </section>

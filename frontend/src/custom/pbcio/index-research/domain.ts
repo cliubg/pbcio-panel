@@ -80,6 +80,7 @@ export interface SnapshotRef {
   data_mode: 'published' | 'sample'
   scope_mode: 'page'
   requested_window: { start: string; end: string }
+  window_note?: string
   as_of: string
   selected_symbols: string[]
   source_fingerprint: string
@@ -117,6 +118,66 @@ export function stableHash(input: string): string {
 
 export function candidateKey(candidate: Pick<IndexCandidate, 'market' | 'symbol'>): string {
   return `${candidate.market}:${candidate.symbol}`
+}
+
+const DAY_MS = 86_400_000
+const MIN_WINDOW_DAYS = 30
+const MAX_WINDOW_DAYS = 2000
+
+export interface EffectiveWindow {
+  start: string
+  end: string
+  days: number
+  requested_start: string
+  requested_end: string
+  adjusted: boolean
+  note?: string
+}
+
+function parseIsoDate(value: string): number | null {
+  const time = Date.parse(`${value}T00:00:00Z`)
+  return Number.isFinite(time) ? time : null
+}
+
+function isoDate(time: number): string {
+  return new Date(time).toISOString().slice(0, 10)
+}
+
+/**
+ * 把页面选择的区间映射到后端实际计算窗口。
+ * 后端 cross-section 只接受 days=30..2000，并以今天为结束日；
+ * 因此 requested_window、界面区间和请求天数必须共用这里的结果。
+ */
+export function resolveEffectiveWindow(start: string, end: string, today: string): EffectiveWindow {
+  const startTime = parseIsoDate(start)
+  const endTime = parseIsoDate(end)
+  const todayTime = parseIsoDate(today)
+  const rawDays = startTime !== null && endTime !== null
+    ? Math.round((endTime - startTime) / DAY_MS)
+    : 366
+  const days = Math.min(MAX_WINDOW_DAYS, Math.max(MIN_WINDOW_DAYS, Number.isFinite(rawDays) ? rawDays : 366))
+  const effectiveEndTime = todayTime ?? endTime ?? Date.now()
+  const effectiveStartTime = effectiveEndTime - days * DAY_MS
+  const notes: string[] = []
+  if (startTime === null || endTime === null || todayTime === null) {
+    notes.push('日期无法解析，按默认 366 天窗口计算')
+  } else if (rawDays < MIN_WINDOW_DAYS) {
+    notes.push('所选区间不足 30 天，按后端最小 30 天计算')
+  } else if (rawDays > MAX_WINDOW_DAYS) {
+    notes.push('所选区间超过 2000 天，按后端最大 2000 天计算')
+  }
+  if (effectiveStartTime !== startTime || effectiveEndTime !== endTime) {
+    if (!notes.length) notes.push('后端按今日结束日期计算有效区间')
+  }
+  return {
+    start: isoDate(effectiveStartTime),
+    end: isoDate(effectiveEndTime),
+    days,
+    requested_start: start,
+    requested_end: end,
+    adjusted: notes.length > 0,
+    note: notes.length ? notes.join('；') : undefined,
+  }
 }
 
 const UNSUPPORTED_MARKERS = ['行业成员', '主题成员', '规模', 'ETF', '基金', '产品关系', '成分股', '重仓']
@@ -477,6 +538,7 @@ export interface SnapshotInput {
   revision: number
   symbols: string[]
   window: { start: string; end: string }
+  window_note?: string
   sources: CandidateSources
   dataMode?: 'published' | 'sample'
 }
@@ -513,6 +575,7 @@ export function buildSnapshotRef(input: SnapshotInput): SnapshotRef {
     data_mode: input.dataMode ?? 'published',
     scope_mode: 'page',
     requested_window: { ...input.window },
+    window_note: input.window_note,
     as_of: asOf || '',
     selected_symbols: input.symbols.slice().sort(),
     source_fingerprint: stableHash(fingerprintSource),

@@ -12,6 +12,7 @@ import {
   collectGenerations,
   createResearchSet,
   parseCandidateQuery,
+  resolveEffectiveWindow,
   sortCandidates,
   type CandidateSources,
   type IndexCandidate,
@@ -310,6 +311,42 @@ describe('架构复核修正', () => {
   it('规模字段缺失时为 null，不编造数值', () => {
     const response = buildCandidateResponse(parseCandidateQuery('沪深300'), sources())
     expect(response.candidates[0].scale).toBeNull()
+  })
+})
+
+describe('架构第三轮：有效窗口', () => {
+  it('同日窗口夹到后端最小 30 天，并记录调整说明', () => {
+    const window = resolveEffectiveWindow('2026-12-01', '2026-12-01', '2026-12-10')
+    expect(window.days).toBe(30)
+    expect(window.start).toBe('2026-11-10')
+    expect(window.end).toBe('2026-12-10')
+    expect(window.adjusted).toBe(true)
+    expect(window.note).toContain('最小 30 天')
+  })
+
+  it('超长窗口夹到后端最大 2000 天，不保留虚假的原始结束日', () => {
+    const window = resolveEffectiveWindow('2020-01-01', '2026-12-10', '2026-12-10')
+    expect(window.days).toBe(2000)
+    expect(window.end).toBe('2026-12-10')
+    expect(window.adjusted).toBe(true)
+    expect(window.note).toContain('最大 2000 天')
+  })
+
+  it('历史结束日按后端今日锚点形成有效窗口，并在快照中保留说明', () => {
+    const window = resolveEffectiveWindow('2026-01-01', '2026-03-01', '2026-12-10')
+    expect(window.end).toBe('2026-12-10')
+    expect(window.start).not.toBe('2026-01-01')
+    expect(window.note).toContain('今日结束日期')
+
+    const snapshot = buildSnapshotRef({
+      revision: 1,
+      symbols: ['A', 'B', 'C'],
+      window: { start: window.start, end: window.end },
+      window_note: window.note,
+      sources: sources(),
+    })
+    expect(snapshot.requested_window).toEqual({ start: window.start, end: window.end })
+    expect(snapshot.window_note).toContain('今日结束日期')
   })
 })
 

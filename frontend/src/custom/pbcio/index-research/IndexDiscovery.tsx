@@ -13,6 +13,7 @@ import {
   candidateKey,
   createResearchSet,
   parseCandidateQuery,
+  resolveEffectiveWindow,
   type CandidateSort,
   type IndexCandidate,
   type ResearchSet,
@@ -41,11 +42,13 @@ export function IndexDiscovery() {
   const defaults = initialDates()
   const start = params.get('start') || defaults.start
   const end = params.get('end') || defaults.end
-  const rawDays = Math.round(
-    (new Date(`${end}T00:00:00Z`).getTime() - new Date(`${start}T00:00:00Z`).getTime()) / 86_400_000,
+  // 页面选择、快照引用和 cross-section 请求共用同一有效窗口。
+  const effectiveWindow = useMemo(
+    () => resolveEffectiveWindow(start, end, defaults.end),
+    [start, end, defaults.end],
   )
-  // 后端只接受 days=30..2000：同日、短窗夹到 30，长窗夹到 2000。
-  const windowDays = Math.min(2000, Math.max(30, Number.isFinite(rawDays) ? rawDays : 366))
+  const windowDays = effectiveWindow.days
+  const windowNote = effectiveWindow.note
 
   const [draft, setDraft] = useState<IndexCandidate[]>([])
   const [title, setTitle] = useState('')
@@ -179,10 +182,11 @@ export function IndexDiscovery() {
     return buildSnapshotRef({
       revision,
       symbols: draft.map(item => item.symbol),
-      window: { start, end },
+      window: { start: effectiveWindow.start, end: effectiveWindow.end },
+      window_note: windowNote,
       sources,
     })
-  }, [draft, revision, start, end, sources])
+  }, [draft, revision, effectiveWindow, windowNote, sources])
 
   const setStatus: ResearchSet['status'] = draft.length < MIN_SET_SIZE
     ? 'draft'
@@ -210,12 +214,15 @@ export function IndexDiscovery() {
       snapshotId: set.snapshot?.snapshot_id ?? '',
     })
     if (current === syncSignature) return
+    const nextSnapshot = draft.length < MIN_SET_SIZE
+      ? undefined
+      : snapshot ?? set.snapshot
     setSet(repository.save({
       ...set,
       revision,
       objects: draft,
       status: setStatus,
-      snapshot: snapshot ?? set.snapshot,
+      snapshot: nextSnapshot,
     }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncSignature])
@@ -270,8 +277,8 @@ export function IndexDiscovery() {
     domain: '资产研究',
     asset_type: 'index',
     symbols: draft.map(item => item.symbol),
-    start_date: start || undefined,
-    end_date: end || undefined,
+    start_date: effectiveWindow.start || undefined,
+    end_date: effectiveWindow.end || undefined,
     dataset: 'index_catalog',
     generation: snapshot?.generation,
     action_ids: [],
@@ -305,13 +312,15 @@ export function IndexDiscovery() {
         onRawTextChange={value => update({ q: value, offset: '', symbol: '' })}
         sort={sort}
         onSortChange={setSort}
-        window={{ start, end }}
+        window={{ start: effectiveWindow.start, end: effectiveWindow.end }}
+        windowNote={windowNote}
       />
 
       <ResearchSetPanel
         draft={draft}
         set={set}
         snapshot={snapshot}
+        windowNote={windowNote}
         title={title}
         onTitleChange={setTitle}
         onCreate={createSet}
