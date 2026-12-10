@@ -1858,6 +1858,10 @@ it('shows and retries only the source-status module failure while preserving cur
   expect(host.querySelector('section[aria-label="主图与证据"]')?.textContent).toContain('收益率')
   const retry = [...coverage.querySelectorAll('button')].find(button => button.textContent === '重试来源状态')!
   expect(retry).toBeTruthy()
+  const questionsBeforeRetry = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI 问题"] button')]
+  expect(questionsBeforeRetry).toHaveLength(2)
+  expect(questionsBeforeRetry.every(button => button.disabled)).toBe(true)
+  expect(questionsBeforeRetry.every(button => button.title === '当前查询失败')).toBe(true)
 
   await act(async () => retry.click())
   await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
@@ -1865,6 +1869,9 @@ it('shows and retries only the source-status module failure while preserving cur
   expect(coverage.textContent).not.toContain('来源状态暂不可用')
   expect(coverage.textContent).toContain('中债估值')
   expect(host.querySelector('section[aria-label="主图与证据"]')?.textContent).toContain('收益率')
+  const questionsAfterRetry = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI 问题"] button')]
+  expect(questionsAfterRetry).toHaveLength(2)
+  expect(questionsAfterRetry.every(button => !button.disabled)).toBe(true)
 })
 
 it.each(['/research/fx?symbol=DEXCHUS', '/research/commodities?symbol=DCOILWTICO'])(

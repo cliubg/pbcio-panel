@@ -282,7 +282,7 @@ export function Assets() {
       {kind === 'bonds' && <Tabs value={tab} choices={[['curve', '利率曲线'], ['spread', '信用利差'], ['bond', '个券查询']]} onChange={value => update({ tab: value })} />}
       {kind === 'bonds' ? (
         tab === 'bond' ? <>
-          <BondSearch start={start} end={end} term={term} sources={sourceStatus.data?.sources ?? []} sourceStatusError={sourceStatus.error} retrySourceStatus={() => { void sourceStatus.refetch() }} />
+          <BondSearch start={start} end={end} term={term} sources={sourceStatus.data?.sources ?? []} sourceStatusLoading={sourceStatus.isLoading} sourceStatusError={sourceStatus.error} retrySourceStatus={() => { void sourceStatus.refetch() }} />
           <BondActions source="" dataset={activeDataset} symbol={params.get('bond') || ''} start={start} end={end} />
         </> : <>
           <section aria-label="研究对象与条件" className="space-y-3 rounded-lg border border-border p-3">
@@ -354,7 +354,7 @@ export function Assets() {
               start={start}
               end={end}
             />
-            <BondPageAi questions={[spreadQuestion, sourceBondQuestion]} contextReady={contextReady} loading={spread.isLoading} error={spread.error} blockedReason={spreadCompatible ? undefined : '当前基准口径不兼容，问题暂不可发送。'} />
+            <BondPageAi questions={[spreadQuestion, sourceBondQuestion]} contextReady={contextReady} loading={spread.isLoading || sourceStatus.isLoading} error={spread.error ?? sourceStatus.error} blockedReason={spreadCompatible ? undefined : '当前基准口径不兼容，问题暂不可发送。'} />
           </> : <>
             <section aria-label="当前结论" className="space-y-3 rounded-lg border border-border p-3">
               <h2 className="font-medium">当前结论</h2>
@@ -388,7 +388,7 @@ export function Assets() {
               start={start}
               end={end}
             />
-            <BondPageAi questions={[curveQuestion, sourceBondQuestion]} contextReady={contextReady} loading={observations.isLoading || tenorHistory.isLoading} error={observations.error ?? tenorHistory.error} />
+            <BondPageAi questions={[curveQuestion, sourceBondQuestion]} contextReady={contextReady} loading={observations.isLoading || tenorHistory.isLoading || sourceStatus.isLoading} error={observations.error ?? tenorHistory.error ?? sourceStatus.error} />
           </>}
           <BondActions source={String(observationSource || '')} dataset={activeDataset} symbol={tab === 'spread' ? credit : symbol} start={start} end={end} />
         </>
@@ -423,7 +423,7 @@ function ratePercent(value: unknown) {
   return typeof value === 'number' ? (value * 100).toFixed(4) + '%' : '—'
 }
 
-function BondSearch({ start, end, term, sources, sourceStatusError, retrySourceStatus }: { start: string; end: string; term: number; sources: ResearchSource[]; sourceStatusError?: unknown; retrySourceStatus: () => void }) {
+function BondSearch({ start, end, term, sources, sourceStatusLoading = false, sourceStatusError, retrySourceStatus }: { start: string; end: string; term: number; sources: ResearchSource[]; sourceStatusLoading?: boolean; sourceStatusError?: unknown; retrySourceStatus: () => void }) {
   const location = useLocation()
   const { params, update } = useSelection()
   const liveResearchContext = useResearchContext()
@@ -537,7 +537,7 @@ function BondSearch({ start, end, term, sources, sourceStatusError, retrySourceS
         start={start}
         end={end}
       />
-      <BondPageAi questions={[catalogQuestion, valuationSourceQuestion]} contextReady={contextReady} loading={loading} error={error} />
+      <BondPageAi questions={[catalogQuestion, valuationSourceQuestion]} contextReady={contextReady} loading={loading || sourceStatusLoading} error={error ?? sourceStatusError} />
     </div>
   }
 
@@ -633,6 +633,6 @@ function BondSearch({ start, end, term, sources, sourceStatusError, retrySourceS
       start={start}
       end={end}
     />
-    <BondPageAi questions={[bondQuestion, valuationSourceQuestion]} contextReady={contextReady} loading={loading} error={error} />
+    <BondPageAi questions={[bondQuestion, valuationSourceQuestion]} contextReady={contextReady} loading={loading || sourceStatusLoading} error={error ?? sourceStatusError} />
   </div>
 }
