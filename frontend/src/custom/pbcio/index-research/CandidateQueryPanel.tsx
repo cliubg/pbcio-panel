@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { Button, Notice, inputClass } from '../ui'
-import type { CandidateCondition, CandidateResponse, IndexCandidate } from './domain'
+import {
+  candidateSortLabel,
+  sortCandidates,
+  type CandidateCondition,
+  type CandidateResponse,
+  type CandidateSort,
+  type IndexCandidate,
+} from './domain'
 
 const FIELD_LABELS: Record<string, string> = {
   name: '名称', symbol: '代码', market: '市场', category: '分类', common_only: '常看', keyword: '关键词',
@@ -95,7 +102,9 @@ export function ConditionChips({ conditions, rawText, onChange }: {
   )
 }
 
-export function CandidateQueryPanel({ response, loading, error, selectedKeys, onToggle, rawText, onRawTextChange }: {
+const SORT_OPTIONS: CandidateSort[] = ['match', 'common', 'return', 'volatility', 'valuation', 'date']
+
+export function CandidateQueryPanel({ response, loading, error, selectedKeys, onToggle, rawText, onRawTextChange, sort, onSortChange, window: requestedWindow }: {
   response: CandidateResponse | null
   loading: boolean
   error: unknown
@@ -103,8 +112,11 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
   onToggle: (candidate: IndexCandidate) => void
   rawText: string
   onRawTextChange: (next: string) => void
+  sort: CandidateSort
+  onSortChange: (next: CandidateSort) => void
+  window: { start: string; end: string }
 }) {
-  const candidates = response?.candidates ?? []
+  const candidates = sortCandidates(response?.candidates ?? [], sort)
   const rejected = response?.rejected_conditions ?? []
 
   return (
@@ -112,6 +124,23 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-medium text-foreground">找指数</h2>
         <span className="text-xs text-secondary">{candidates.length} 个候选</span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <label className="text-secondary" htmlFor="idx-discovery-sort">排序</label>
+        <select
+          id="idx-discovery-sort"
+          className={inputClass}
+          value={sort}
+          onChange={event => onSortChange(event.target.value as CandidateSort)}
+        >
+          {SORT_OPTIONS.map(option => <option key={option} value={option}>{candidateSortLabel(option)}</option>)}
+        </select>
+        <span className="text-muted">
+          按 {candidateSortLabel(sort)} · 区间 {requestedWindow.start} → {requestedWindow.end}
+          {candidates[0]?.latest_daily_date ? ` · 日线截止 ${candidates[0].latest_daily_date}` : ''}
+          {candidates[0]?.source ? ` · 来源 ${candidates[0].source}` : ''}
+        </span>
       </div>
 
       <ConditionChips conditions={response?.query.conditions ?? []} rawText={rawText} onChange={onRawTextChange} />
@@ -126,7 +155,7 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
 
       {!!candidates.length && (
         <div className="pbcio-table-scroll">
-          <table className="w-full text-sm" style={{ minWidth: 720 }}>
+          <table className="w-full text-sm" style={{ minWidth: 1040 }}>
             <thead>
               <tr className="text-left text-xs text-secondary">
                 <th className="py-1 pr-3">选择</th>
@@ -134,6 +163,10 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
                 <th className="py-1 pr-3">代码</th>
                 <th className="py-1 pr-3">市场</th>
                 <th className="py-1 pr-3">分类</th>
+                <th className="py-1 pr-3">常看</th>
+                <th className="py-1 pr-3">指数规模</th>
+                <th className="py-1 pr-3">来源</th>
+                <th className="py-1 pr-3">编制方</th>
                 <th className="py-1 pr-3">日线截止</th>
                 <th className="py-1 pr-3">估值</th>
                 <th className="py-1 pr-3">成分</th>
@@ -159,6 +192,10 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
                     <td className="py-2 pr-3 font-mono text-xs">{candidate.symbol}</td>
                     <td className="py-2 pr-3">{candidate.market}</td>
                     <td className="py-2 pr-3">{candidate.category}</td>
+                    <td className="py-2 pr-3">{candidate.is_common ? '是' : '—'}</td>
+                    <td className="py-2 pr-3">{candidate.scale == null ? '—' : String(candidate.scale)}</td>
+                    <td className="py-2 pr-3">{candidate.source || '—'}</td>
+                    <td className="py-2 pr-3">{candidate.compiler || '—'}</td>
                     <td className="py-2 pr-3">{candidate.latest_daily_date ?? '—'}</td>
                     <td className="py-2 pr-3">{COVERAGE_LABELS[candidate.valuation_coverage]}</td>
                     <td className="py-2 pr-3">{COVERAGE_LABELS[candidate.constituent_coverage]}</td>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import { Button, Notice, openPageAssistant, useAssistantAvailability, usePageContext, useSelection } from '../ui'
+import { Button, Notice, initialDates, openPageAssistant, useAssistantAvailability, usePageContext, useSelection } from '../ui'
 import { CandidateQueryPanel } from './CandidateQueryPanel'
 import { ResearchSetPanel } from './ResearchSetPanel'
 import {
@@ -13,6 +13,7 @@ import {
   candidateKey,
   createResearchSet,
   parseCandidateQuery,
+  type CandidateSort,
   type IndexCandidate,
   type ResearchSet,
 } from './domain'
@@ -37,14 +38,19 @@ export function IndexDiscovery() {
   const { params, update } = useSelection()
   const rawText = params.get('q') || ''
   const market = (params.get('market') || 'CN') as 'CN' | 'HK' | 'US'
-  const start = params.get('start') || ''
-  const end = params.get('end') || ''
+  const defaults = initialDates()
+  const start = params.get('start') || defaults.start
+  const end = params.get('end') || defaults.end
+  const windowDays = Math.max(1, Math.round(
+    (new Date(`${end}T00:00:00Z`).getTime() - new Date(`${start}T00:00:00Z`).getTime()) / 86_400_000,
+  ) || 366)
 
   const [draft, setDraft] = useState<IndexCandidate[]>([])
   const [title, setTitle] = useState('')
   const [set, setSet] = useState<ResearchSet | null>(null)
   const [revision, setRevision] = useState(0)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  const [sort, setSort] = useState<CandidateSort>('match')
   const firstSignature = useRef<string | null>(null)
 
   const assistant = useAssistantAvailability()
@@ -56,13 +62,35 @@ export function IndexDiscovery() {
   const marketScope = query.market_scope.length ? query.market_scope : [market]
 
   const hasQuery = !!rawText.trim()
+  // 后端 q 是单个子串过滤：只传最有区分度的那一个条件，
+  // 其余条件留在本地逐条匹配，避免多词原句被后端提前过滤成 0。
+  const supported = query.conditions.filter(item => item.support_status === 'supported')
+  const catalogQ = String(
+    supported.find(item => item.field === 'symbol')?.value
+    ?? supported.find(item => item.field === 'name')?.value
+    ?? supported.find(item => item.field === 'keyword')?.value
+    ?? '',
+  )
+  const commonOnly = supported.some(item => item.field === 'common_only' && item.value === true)
+
   const catalog = useQuery({
-    queryKey: ['pbcio', 'index-research', 'catalog', market, rawText, categoryValue],
+    queryKey: ['pbcio', 'index-research', 'catalog', market, catalogQ, categoryValue, commonOnly],
     queryFn: () => api.pbcioCatalog({
-      asset_type: 'index', market, q: rawText, category: categoryValue, limit: 60, offset: 0,
+      asset_type: 'index', market, q: catalogQ,
+      // 没有分类条件时不预设「宽基」，否则按名称找非宽基指数会被漏掉。
+      category: category ? categoryValue : '',
+      common_only: commonOnly ? 1 : 0,
+      limit: 60, offset: 0,
     }),
     enabled: hasQuery,
     staleTime: 60_000,
+  })
+
+  const commonCatalog = useQuery({
+    queryKey: ['pbcio', 'index-research', 'common', market],
+    queryFn: () => api.pbcioCatalog({ asset_type: 'index', market, common_only: 1, limit: 100, offset: 0 }),
+    enabled: hasQuery,
+    staleTime: 300_000,
   })
 
   const coverage = useQuery({
@@ -72,8 +100,8 @@ export function IndexDiscovery() {
   })
 
   const crossSections = useQuery({
-    queryKey: ['pbcio', 'index-research', 'cross-section', market, categoryValue, 366, refreshNonce],
-    queryFn: () => api.pbcioIndexCrossSection(market, categoryValue, 366, 20, 0),
+    queryKey: ['pbcio', 'index-research', 'cross-section', market, categoryValue, windowDays, refreshNonce],
+    queryFn: () => api.pbcioIndexCrossSection(market, categoryValue, windowDays, 20, 0),
     enabled: hasQuery,
     staleTime: 60_000,
   })
@@ -83,7 +111,8 @@ export function IndexDiscovery() {
     coverage: coverage.data ?? null,
     crossSections: crossSections.data ? [crossSections.data] : [],
     marketScope: marketScope as Array<'CN' | 'HK' | 'US'>,
-  }), [catalog.data, coverage.data, crossSections.data, marketScope])
+    commonSymbols: new Set((commonCatalog.data?.items ?? []).map(item => String(item.symbol))),
+  }), [catalog.data, coverage.data, crossSections.data, commonCatalog.data, marketScope])
 
   const response = useMemo(
     () => (hasQuery && catalog.data ? buildCandidateResponse(query, sources) : null),
@@ -124,6 +153,15 @@ export function IndexDiscovery() {
       firstSignature.current = null
     }
   }, [])
+
+  // revision 变化后同步回已建立的研究集，避免刷新恢复到旧状态。
+  useEffect(() => {
+    if (!set || set.revision === revision) return
+    const next = repository.save({ ...set, revision, snapshot: snapshot ?? set.snapshot })
+    setSet(next)
+    // snapshot 由 draft/window 决定，这里只在 revision 不一致时写入一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision, set?.research_set_id])
 
   const snapshot = useMemo(() => {
     if (draft.length < MIN_SET_SIZE) return undefined
@@ -218,6 +256,9 @@ export function IndexDiscovery() {
         onToggle={toggle}
         rawText={rawText}
         onRawTextChange={value => update({ q: value, offset: '', symbol: '' })}
+        sort={sort}
+        onSortChange={setSort}
+        window={{ start, end }}
       />
 
       <ResearchSetPanel

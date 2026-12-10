@@ -12,6 +12,7 @@ import {
   collectGenerations,
   createResearchSet,
   parseCandidateQuery,
+  sortCandidates,
   type CandidateSources,
   type IndexCandidate,
 } from './domain'
@@ -69,7 +70,7 @@ function sources(overrides: Partial<CandidateSources> = {}): CandidateSources {
 
 function candidate(symbol: string, market: 'CN' | 'HK' | 'US' = 'CN'): IndexCandidate {
   return {
-    symbol, name: symbol, market, category: '宽基', match_reasons: [], match_score: 0,
+    symbol, name: symbol, market, category: '宽基', is_common: false, match_reasons: [], match_score: 0,
     latest_daily_date: '2026-12-01', valuation_coverage: 'available', constituent_coverage: 'unknown',
     coverage_status: 'partial', data_gaps: ['成分覆盖未知'],
   }
@@ -258,5 +259,56 @@ describe('DISS-T15 可见文案', () => {
     expect(serialised).not.toContain('dataset')
     expect(serialised).not.toContain('action_id')
     expect(serialised).not.toContain('allowlist')
+  })
+})
+
+describe('架构复核修正', () => {
+  it('目录行自身的 latest_date 会被采用，不因横截面缺失就判成缺日线', () => {
+    const catalogOnly: ResearchEntity[] = [
+      { symbol: '399006.SZ', name: '创业板指', market: 'CN', asset_type: 'index', category: '宽基', latest_date: '2026-12-05' },
+    ]
+    const response = buildCandidateResponse(parseCandidateQuery('创业板指'), {
+      catalog: catalogOnly, coverage: null, crossSections: [], marketScope: ['CN'],
+    })
+    expect(response.candidates[0].latest_daily_date).toBe('2026-12-05')
+    expect(response.candidates[0].data_gaps).not.toContain('缺少日线')
+    expect(response.candidates[0].coverage_status).not.toBe('missing')
+  })
+
+  it('名称与目录完全一致时升级为 name 精确条件，query_id 不变', () => {
+    const query = parseCandidateQuery('沪深300')
+    const response = buildCandidateResponse(query, sources())
+    expect(response.query.query_id).toBe(query.query_id)
+    expect(response.query.conditions[0]).toMatchObject({ field: 'name', operator: 'eq' })
+    expect(response.candidates[0].match_reasons.join('')).toContain('名称精确匹配')
+  })
+
+  it('常看解析成 common_only 条件并参与匹配与排序', () => {
+    const query = parseCandidateQuery('常看指数')
+    expect(query.conditions[0]).toMatchObject({ field: 'common_only', value: true, support_status: 'supported' })
+
+    const marked: ResearchEntity[] = [
+      { symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基' },
+      { symbol: '399006.SZ', name: '创业板指', market: 'CN', asset_type: 'index', category: '宽基' },
+    ]
+    const response = buildCandidateResponse(query, {
+      catalog: marked, coverage: COVERAGE, crossSections: [crossSection()], marketScope: ['CN'],
+      commonSymbols: new Set(['000300.SH']),
+    })
+    expect(response.candidates.map(item => item.symbol)).toEqual(['000300.SH'])
+    expect(response.candidates[0].is_common).toBe(true)
+  })
+
+  it('显式排序按所选字段，且保持稳定', () => {
+    const base = buildCandidateResponse(parseCandidateQuery('宽基'), sources()).candidates
+    const byReturn = sortCandidates(base, 'return')
+    const returns = byReturn.map(item => item.period_return_pct ?? Number.NEGATIVE_INFINITY)
+    expect(returns).toEqual([...returns].sort((a, b) => b - a))
+    expect(sortCandidates(base, 'match').map(candidateKey)).toEqual(base.map(candidateKey))
+  })
+
+  it('规模字段缺失时为 null，不编造数值', () => {
+    const response = buildCandidateResponse(parseCandidateQuery('沪深300'), sources())
+    expect(response.candidates[0].scale).toBeNull()
   })
 })

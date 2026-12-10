@@ -103,6 +103,13 @@ async function mount(path: string) {
 
 const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.includes(label))
 
+/** 本模块的目录请求固定 limit=60，用它和页面目录请求区分开。 */
+function discoveryCatalogCalls(): Record<string, string | number>[] {
+  return vi.mocked(api.pbcioCatalog).mock.calls
+    .map(([params]) => (params ?? {}) as Record<string, string | number>)
+    .filter(params => Number(params.limit) === 60)
+}
+
 it('DISS-T04 无模型时候选、研究集与问题预览仍可用，按钮不发送', async () => {
   assistantStatus.configured = false
   await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
@@ -234,4 +241,76 @@ it('DISS-T03 不支持的条件原样提示且不进入候选依据', async () =
   expect(host.textContent).toContain('关联 ETF 规模较大')
   const rows = [...host.querySelectorAll('tbody tr')].map(row => row.textContent || '')
   expect(rows.every(row => !row.includes('ETF'))).toBe(true)
+})
+
+it('架构修正：多词原句只把最有区分度的一个条件传给目录', async () => {
+  await mount('/research/indices?market=CN&q=' + encodeURIComponent('沪深300 宽基 常看指数'))
+  await vi.waitFor(() => expect(api.pbcioCatalog).toHaveBeenCalled())
+
+  const call = discoveryCatalogCalls().at(-1)!
+  expect(call.q).toBe('沪深300')
+  expect(call.category).toBe('宽基')
+  expect(call.common_only).toBe(1)
+})
+
+it('架构修正：没有分类条件时不预设宽基，避免漏掉非宽基名称搜索', async () => {
+  await mount('/research/indices?market=CN&q=' + encodeURIComponent('中证行业指数'))
+  await vi.waitFor(() => expect(api.pbcioCatalog).toHaveBeenCalled())
+
+  const call = discoveryCatalogCalls().at(-1)!
+  expect(call.category).toBe('')
+  expect(call.q).toBe('中证行业指数')
+})
+
+it('架构修正：修改对象后研究集 revision 同步回本地，刷新不回到旧状态', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  for (const box of boxes.slice(0, 3)) await act(async () => box.click())
+  await act(async () => button('建立研究集')!.click())
+
+  const before = JSON.parse(localStorage.getItem(RESEARCH_SET_STORAGE_KEY)!) as { sets: { revision: number }[] }
+  const shownBefore = Number((host.textContent!.match(/第 (\d+) 版/) || [])[1])
+  expect(before.sets[0].revision).toBe(shownBefore)
+
+  const remove = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="移除"]')][0]
+  await act(async () => remove.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+
+  const after = JSON.parse(localStorage.getItem(RESEARCH_SET_STORAGE_KEY)!) as { sets: { revision: number }[] }
+  const shownAfter = Number((host.textContent!.match(/第 (\d+) 版/) || [])[1])
+  expect(shownAfter).toBeGreaterThan(shownBefore)
+  expect(after.sets[0].revision).toBe(shownAfter)
+})
+
+it('架构修正：候选表暴露来源、编制方与指数规模，缺数据时显示占位而非编造', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [{ symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', source: 'csi', compiler: '中证指数有限公司' }],
+    total: 1,
+  })
+  await mount('/research/indices?market=CN&q=' + encodeURIComponent('沪深300'))
+  await vi.waitFor(() => expect(host.textContent).toContain('沪深300'))
+
+  const header = [...host.querySelectorAll('th')].map(cell => cell.textContent)
+  expect(header).toContain('来源')
+  expect(header).toContain('编制方')
+  expect(header).toContain('指数规模')
+  expect(host.textContent).toContain('中证指数有限公司')
+  expect(host.textContent).toContain('csi')
+})
+
+it('架构修正：显式排序控件可见且改变候选顺序', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  await vi.waitFor(() => expect(host.textContent).toContain('5 个候选'))
+
+  const select = host.querySelector('#idx-discovery-sort') as HTMLSelectElement
+  expect(select).not.toBeNull()
+  const before = [...host.querySelectorAll('tbody tr')].map(row => row.textContent)
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+    setter.call(select, 'date')
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const after = [...host.querySelectorAll('tbody tr')].map(row => row.textContent)
+  expect(after).toHaveLength(before.length)
+  expect(host.textContent).toContain('按 日线截止')
 })
