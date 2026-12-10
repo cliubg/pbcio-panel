@@ -1466,6 +1466,234 @@ it('requires a disclosed share class before charting a shared trading code', asy
   expect(getResearchContext()?.filters?.source_share_class).toBe('B')
 })
 
+it('builds fund conclusion, source coverage, and same-source AI sections', async () => {
+  const symbol = '000001.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '基金结构样本', market: 'CN', asset_type: 'fund', category: '债券型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'csrc_eid', generation: 17,
+    summary: {},
+    rows: dataset === 'fund_profiles' ? [{
+      symbol, name: '基金结构样本', fund_type: '债券型', announcement_date: '2026-12-01', frequency: 'daily',
+    }] : [],
+  }))
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{
+      name: 'csrc_eid', display_name: '证监会基金电子披露', datasets: ['fund_profiles'], config_fields: [], config: {},
+      enabled: true, configured: true, issues: [{ status: 'open', symbol, message: '档案公告仍待核对' }],
+    }],
+    routes: {}, schedules: [], generation: 4,
+  })
+  vi.mocked(api.pbcioCoverage).mockResolvedValue({
+    datasets: [{ dataset: 'fund_profiles', source: 'csrc_eid', entities: 1, rows: 12, first_date: '2026-01-01', last_date: '2026-12-01', oldest_entity_date: '2026-01-01', updated_at: '2026-12-01' }],
+    generation: 4,
+  })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=profile`)
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  const ai = host.querySelector('[aria-label="页面 AI"]')!
+  expect(conclusion.textContent).toContain('基金结构样本')
+  expect(coverage.textContent).toContain('证监会基金电子披露')
+  expect(coverage.textContent).toContain('2026-12-01')
+  expect(coverage.textContent).toContain('日频')
+  expect(coverage.textContent).toContain('17')
+  expect(coverage.textContent).toContain('档案公告仍待核对')
+  const prompts = [...ai.querySelectorAll('button[data-prompt]')].map(button => button.getAttribute('data-prompt')!)
+  expect(prompts.length).toBeGreaterThanOrEqual(2)
+  expect(prompts.length).toBeLessThanOrEqual(4)
+  expect(prompts.every(prompt => prompt.includes('只用当前页面同源数据'))).toBe(true)
+  const sourceQuestion = [...ai.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '当前来源与缺口')!
+  expect(sourceQuestion.getAttribute('data-prompt')).toContain('已登记问题')
+  expect(getResearchContext()).toMatchObject({ page_id: 'asset.fund.research', action_ids: [] })
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === '同步当前资料')).toBe(true)
+})
+
+it('shows an empty fund NAV conclusion with a sync entry instead of a zero change', async () => {
+  const symbol = '000002.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '空净值基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 1, summary: {}, rows: [],
+  }))
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '样本', reason: '该区间没有共同有效观察日' })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&start=2026-01-01&end=2026-01-02`)
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  expect(conclusion.textContent).toContain('该区间没有共同有效观察日')
+  expect(conclusion.textContent).not.toMatch(/区间变化\s*0(?:\.0+)?%/)
+  expect(conclusion.textContent).not.toContain('0.00%')
+  expect([...conclusion.querySelectorAll('button')].some(button => button.textContent === '同步当前资料')).toBe(true)
+})
+
+it('requires a disclosed share class in the fund NAV conclusion and AI question', async () => {
+  const symbol = '370010.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '同码基金', market: 'CN', asset_type: 'fund', category: '货币型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'csrc_eid', generation: 1, summary: {},
+    rows: dataset === 'fund_money_yield' ? [
+      { date: '2026-12-07', source_share_class: 'A', source_share_name: '样本A', income_per_10000: 0.4123, seven_day_annualized_yield: 0.01913 },
+      { date: '2026-12-07', source_share_class: 'B', source_share_name: '样本B', income_per_10000: 0.5279, seven_day_annualized_yield: 0.02021 },
+    ] : [],
+  }))
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '样本', reason: '样本无净值' })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav`)
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  const question = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '净值区间如何变化') as HTMLButtonElement
+  expect(conclusion.textContent).toContain('请选择披露份额')
+  expect(question.disabled).toBe(true)
+  expect(question.getAttribute('data-prompt')).toContain('份额类别 未选择')
+  expect(question.getAttribute('data-prompt')).toContain('复权')
+  expect(host.textContent).not.toContain('0.5279')
+
+  const chooser = host.querySelector<HTMLSelectElement>('[aria-label="货币基金收益"] select')!
+  await act(async () => {
+    chooser.value = 'B'
+    chooser.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+
+  expect(conclusion.textContent).toContain('样本B')
+  expect(question.disabled).toBe(false)
+  expect(question.getAttribute('data-prompt')).toContain('份额类别 样本B')
+  expect(host.querySelector('[aria-label="货币基金收益"]')?.textContent).toContain('0.5279')
+})
+
+it('keeps manager identity separate in the fund page AI prompt', async () => {
+  const symbol = '000003.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '经理基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'csrc_eid', generation: 1,
+    summary: dataset === 'fund_managers' ? { as_of: '2026-12-08' } : {},
+    rows: dataset === 'fund_managers' ? [{ name: '现任甲', begin_date: '2025-01-01', appointment_state: 'current' }] : [],
+  }))
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=managers`)
+
+  const question = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '现任经理是谁') as HTMLButtonElement
+  expect(question.disabled).toBe(false)
+  expect(question.getAttribute('data-prompt')).toContain('观察日 2026-12-08')
+  expect(question.getAttribute('data-prompt')).toContain('不把不同公司的同名经理合并')
+  const prompts = [...host.querySelectorAll('[aria-label="页面 AI"] button[data-prompt]')]
+  expect(prompts.length).toBeGreaterThanOrEqual(2)
+  expect(prompts.length).toBeLessThanOrEqual(4)
+})
+
+it('retries a failed fund view query without clearing the other published modules', async () => {
+  const symbol = '000008.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '恢复查询基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => {
+    if (dataset === 'fund_managers') throw new Error('manager query unavailable')
+    return { symbol, dataset, source: 'tushare', generation: 1, summary: {}, rows: [] }
+  })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=managers`)
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  expect(conclusion.textContent).toContain('基金经理查询')
+  const retry = [...conclusion.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试基金经理')!
+  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => button.disabled)).toBe(true)
+
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'csrc_eid', generation: 2,
+    summary: dataset === 'fund_managers' ? { as_of: '2026-12-08' } : {},
+    rows: dataset === 'fund_managers' ? [{ name: '恢复后经理', begin_date: '2026-01-01', appointment_state: 'current' }] : [],
+  }))
+  await act(async () => retry.click())
+
+  await vi.waitFor(() => expect(host.textContent).toContain('恢复后经理'))
+  expect(host.querySelector('[aria-label="当前结论"]')?.textContent).not.toContain('基金经理查询')
+  expect(host.textContent).toContain('恢复查询基金')
+  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => !button.disabled)).toBe(true)
+})
+
+it('keeps the fund NAV benchmark question on shared days without claiming a formal benchmark', async () => {
+  const symbol = '000007.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '比较基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 6,
+    summary: {},
+    rows: dataset === 'fund_nav' ? [
+      { date: '2026-12-01', unit_nav: 1.10 },
+      { date: '2026-12-08', unit_nav: 1.15 },
+    ] : [],
+  }))
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '共同有效日', reason: '' })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&benchmark=000300.SH&start=2026-12-01&end=2026-12-08`)
+
+  const question = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '与参考指数如何比较') as HTMLButtonElement
+  expect(question.disabled).toBe(false)
+  expect(question.getAttribute('data-prompt')).toContain('份额类别 未披露份额类别')
+  expect(question.getAttribute('data-prompt')).toContain('参考指数不是产品正式业绩基准')
+  expect(question.getAttribute('data-prompt')).toContain('分红与复权因子未匹配时不下超额结论')
+  expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('参考指数不是产品正式业绩基准')
+})
+
+it('states both holding weight denominators and avoids inferring announcement timing', async () => {
+  const symbol = '000004.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '持仓基金', market: 'CN', asset_type: 'fund', category: '股票型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'eastmoney', generation: 2,
+    summary: dataset === 'fund_holdings' ? { by_period: { '2026-09-30': { count: 1, nav_weight_sum: 0.2, stock_assets_weight_sum: 0.2 } } } : {},
+    rows: dataset === 'fund_holdings' ? [{ period_end: '2026-09-30', holding_name: '样本证券', weight_nav_ratio: 0.2 }] : [],
+  }))
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=holdings&report_period=2026-09-30`)
+
+  const question = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '最近披露持仓是什么') as HTMLButtonElement
+  expect(question.disabled).toBe(false)
+  expect(question.getAttribute('data-prompt')).toContain('权重分母（占净值或占股票资产）')
+  expect(question.getAttribute('data-prompt')).toContain('不推断公告时点')
+})
+
+it('keeps fund results when source status fails and retries that module independently', async () => {
+  const symbol = '000005.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '局部失败基金', market: 'CN', asset_type: 'fund', category: '股票型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'eastmoney', generation: 3,
+    summary: dataset === 'fund_holdings' ? { by_period: { '2026-09-30': { count: 1 } } } : {},
+    rows: dataset === 'fund_holdings' ? [{ period_end: '2026-09-30', holding_name: '仍可见证券', weight_stock_assets_ratio: 0.2 }] : [],
+  }))
+  vi.mocked(api.pbcioSources).mockRejectedValueOnce(new Error('source status unavailable'))
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=holdings&report_period=2026-09-30`)
+
+  expect(host.textContent).toContain('仍可见证券')
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('来源状态')
+  const retry = [...host.querySelectorAll('button')].find(button => button.textContent === '重试来源状态')!
+  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => button.disabled)).toBe(true)
+
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'eastmoney', display_name: '东方财富', datasets: ['fund_holdings'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+  await act(async () => retry.click())
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('东方财富'))
+  expect(host.textContent).toContain('仍可见证券')
+  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => !button.disabled)).toBe(true)
+})
+
+it('shows fund AI previews without a model and keeps them disabled with a configuration entry', async () => {
+  assistantClient.status = { configured: false, provider: '', model: '', supports_tools: false }
+  const symbol = '000006.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '无模型基金', market: 'CN', asset_type: 'fund', category: '债券型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 1, summary: {},
+    rows: dataset === 'fund_profiles' ? [{ symbol, name: '无模型基金', announcement_date: '2026-12-01' }] : [],
+  }))
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=profile`)
+
+  const ai = host.querySelector('[aria-label="页面 AI"]')!
+  const questions = [...ai.querySelectorAll<HTMLButtonElement>('button[data-prompt]')]
+  expect(questions.length).toBeGreaterThanOrEqual(2)
+  expect(questions.every(button => button.disabled)).toBe(true)
+  expect(ai.textContent).toContain('配置模型后可运行下方问题')
+  expect(ai.querySelector('a[href="/settings?tab=ai"]')).not.toBeNull()
+})
+
 it('resolves the legacy policy-bond code and keeps spread benchmarks in the same compiler', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [
     { symbol: 'CFETS_CDB.CN', name: 'CFETS 国开债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },

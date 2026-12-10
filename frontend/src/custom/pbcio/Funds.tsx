@@ -1,10 +1,16 @@
 import { useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import type { ResearchRow } from '@/lib/pbcioTypes'
-import { Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, Metrics, actionError, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, Tabs, displayValue, formatNumber, signedNumber, useSelection } from './ui'
+import { useResearchContext } from '@/lib/researchContext'
+import type { ResearchRow, ResearchSource } from '@/lib/pbcioTypes'
+import {
+  ActionableError, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, Metrics,
+  actionError, buttonClass, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader,
+  Tabs, displayValue, formatNumber, openPageAssistant, signedNumber, useAssistantAvailability,
+  useSelection,
+} from './ui'
 
 const PROFILE_FIELDS: readonly (readonly [string, string])[] = [
   ['name', '基金名称'], ['symbol', '份额代码'], ['fund_type', '投资类型'], ['invest_type', '投资风格'],
@@ -15,8 +21,217 @@ const PROFILE_FIELDS: readonly (readonly [string, string])[] = [
 
 const DATASETS: Record<string, string> = { profile: 'fund_profiles', nav: 'fund_nav', managers: 'fund_managers', dividends: 'fund_dividends', holdings: 'fund_holdings', assets: 'fund_assets', filings: 'fund_filings' }
 
+type FundQuestion = { id: string; title: string; prompt: string; disabledReason?: string }
+type FundQueryIssue = { title: string; error: unknown; retry: () => void }
+
+const VIEW_LABELS: Record<string, string> = {
+  profile: '基金档案',
+  nav: '净值与收益',
+  managers: '基金经理',
+  dividends: '基金分红',
+  holdings: '披露持仓',
+  assets: '披露规模',
+  filings: '基金公告',
+}
+
+const DATASET_LABELS: Record<string, string> = {
+  fund_profiles: '基金档案',
+  fund_nav: '基金份额净值',
+  fund_money_yield: '货币基金收益',
+  fund_managers: '基金经理',
+  fund_dividends: '基金分红',
+  fund_holdings: '披露持仓',
+  fund_assets: '披露规模',
+  fund_filings: '基金公告',
+}
+
+function formatFundFrequency(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '—'
+  return (({ daily: '日频', weekly: '周频', monthly: '月频' } as Record<string, string>)[String(value)] || String(value))
+}
+
+function fundSourceLabel(sources: ResearchSource[] | undefined, source: unknown): string {
+  const key = String(source || '')
+  return sources?.find(item => item.name === key)?.display_name || key || '未返回'
+}
+
+function fundSourceLink(dataset: string, source: string, symbol: string, start: string, end: string) {
+  return '/research/sources?' + new URLSearchParams({
+    dataset, ...(source ? { source } : {}), symbol, start_date: start, end_date: end,
+  })
+}
+
+function FundQueryErrors({ errors }: { errors: FundQueryIssue[] }) {
+  return <>{errors.filter(item => item.error).map(item => (
+    <div key={item.title} className="space-y-2">
+      <ActionableError title={item.title} action="可单独重试当前查询，已成功的模块不会被清空。" error={item.error} />
+      <Button onClick={item.retry}>重试{item.title}</Button>
+    </div>
+  ))}</>
+}
+
+function FundSourceCoverage({ dataset, source, sourceLabel, latestDate, frequency, generation, coverage, issues = [], errors = [], loading = false, empty, symbol, start, end }: {
+  dataset: string
+  source?: string
+  sourceLabel: string
+  latestDate?: string
+  frequency?: string
+  generation?: unknown
+  coverage?: { rows?: number; first_date?: string | null; last_date?: string | null }
+  issues?: ResearchRow[]
+  errors?: FundQueryIssue[]
+  loading?: boolean
+  empty?: string
+  symbol: string
+  start: string
+  end: string
+}) {
+  const hasError = errors.some(item => item.error)
+  return (
+    <section aria-label="来源与覆盖" className="space-y-3 rounded-lg border border-border p-3">
+      <h2 className="font-medium">来源与覆盖</h2>
+      <Metrics items={[
+        { label: '数据集', value: DATASET_LABELS[dataset] || dataset },
+        { label: '来源', value: sourceLabel },
+        { label: '最新发布日期', value: latestDate || '—' },
+        { label: '频率', value: frequency || '—' },
+        { label: '数据版本', value: generation === undefined || generation === null ? '—' : String(generation) },
+      ]} />
+      {coverage?.rows ? (
+        <p className="text-xs text-secondary">
+          当前已发布覆盖 {coverage.rows} 条 · {coverage.first_date || '—'} 至 {coverage.last_date || '—'}。仅报告已发布数据，不代表全市场。
+        </p>
+      ) : (
+        <p className="text-xs text-secondary">当前已发布覆盖未返回，不代表该数据集没有数据。</p>
+      )}
+      {issues.map(issue => <Notice key={String(issue.id || issue.symbol || issue.message)} error={String(issue.message || '该来源存在已登记数据问题，请查看数据源管理。')} />)}
+      <FundQueryErrors errors={errors} />
+      {!hasError && <Notice loading={loading} empty={empty} />}
+      <div className="flex flex-wrap gap-3 text-sm">
+        <Link className="text-accent underline" to={fundSourceLink(dataset, source || '', symbol, start, end)}>来源与更新</Link>
+        <Link className="text-accent underline" to={'/research/sources?dataset=' + encodeURIComponent(dataset)}>查看缺口与补数</Link>
+      </div>
+    </section>
+  )
+}
+
+function FundPageAi({ questions, contextReady, loading = false, error, sourceLoading = false, sourceError }: {
+  questions: FundQuestion[]
+  contextReady: boolean
+  loading?: boolean
+  error?: unknown
+  sourceLoading?: boolean
+  sourceError?: unknown
+}) {
+  const assistant = useAssistantAvailability()
+  const assistantReady = assistant.data?.configured === true
+  const commonReason = !assistantReady
+    ? '配置模型后可运行下方问题；问题预览仍可查看。'
+    : !contextReady
+      ? '正在同步当前页面的 AI 上下文…'
+      : loading
+        ? '当前数据仍在读取，问题暂不可发送。'
+        : error
+          ? '当前查询失败，修复或重试后再发送问题。'
+          : sourceLoading
+            ? '来源状态仍在读取，问题暂不可发送。'
+            : sourceError
+              ? '来源状态读取失败，重试后再发送问题。'
+              : undefined
+  return (
+    <section aria-label="页面 AI" className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-medium">页面 AI</h2>
+        <span className="text-xs text-secondary">{commonReason || '基于当前对象、日期和已发布数据提问'}</span>
+      </div>
+      <div aria-label="页面 AI 问题" className="grid gap-2">
+        {questions.map(question => {
+          const disabledReason = commonReason || question.disabledReason
+          return (
+            <button
+              key={question.id}
+              type="button"
+              data-prompt={question.prompt}
+              className={`${buttonClass} min-h-11 w-full justify-start whitespace-normal text-left`}
+              disabled={!!disabledReason}
+              title={disabledReason}
+              onClick={() => !disabledReason && openPageAssistant(question.prompt)}
+            >
+              {question.title}
+            </button>
+          )
+        })}
+      </div>
+      {!assistantReady && (
+        <Link className="text-sm text-accent underline" to="/settings?tab=ai">去配置模型</Link>
+      )}
+    </section>
+  )
+}
+
+function FundConclusion({ view, rows, reason, loading, error, retry, shareLabel, shareRequired, holdingPeriod, managerAsOf, emptyText, onSync, syncDisabled, benchmark }: {
+  view: string
+  rows: ResearchRow[]
+  reason?: string
+  loading: boolean
+  error?: unknown
+  retry: () => void
+  shareLabel: string
+  shareRequired: boolean
+  holdingPeriod: string
+  managerAsOf: string
+  emptyText: string
+  onSync: () => void
+  syncDisabled: boolean
+  benchmark: string
+}) {
+  const latest = rows.at(-1)
+  const first = rows[0]
+  const latestDate = String(latest?.date ?? latest?.announcement_date ?? latest?.ex_date ?? latest?.period_end ?? '')
+  const firstDate = String(first?.date ?? first?.announcement_date ?? first?.ex_date ?? first?.period_end ?? '')
+  const change = view === 'nav' && typeof first?.value === 'number' && typeof latest?.value === 'number' && first.value !== 0
+    ? ((latest.value - first.value) / first.value) : null
+  return (
+    <section aria-label="当前结论" className="space-y-3 rounded-lg border border-border p-3">
+      <h2 className="font-medium">当前结论</h2>
+      {loading && <Notice loading />}
+      {!loading && error != null && (
+        <div className="space-y-2">
+          <ActionableError title={`${VIEW_LABELS[view] || view}查询`} action="可重试当前模块，其它已发布结果保持不变。" error={error} />
+          <Button onClick={retry}>重试{VIEW_LABELS[view] || view}</Button>
+        </div>
+      )}
+      {!loading && !error && (() => {
+        if (shareRequired) return <p className="text-sm text-secondary">{shareLabel === '未选择' ? '请选择披露份额：同一代码存在多个已披露份额，选择份额后再查看收益或净值结论。' : `份额类别 ${shareLabel}：${emptyText}`}</p>
+        if (!rows.length) return (
+          <div className="space-y-2">
+            <p className="text-sm text-secondary">份额类别 {shareLabel} · {reason || emptyText}</p>
+            <Button disabled={syncDisabled} onClick={onSync}>同步当前资料</Button>
+          </div>
+        )
+        if (view === 'nav') return (
+          <div className="space-y-1 text-sm">
+            <p>份额类别 {shareLabel} · 最新净值日 {latestDate || '—'} · 来源记录 {rows.length} 条</p>
+            {change !== null && <p>区间变化 {(change * 100).toFixed(2)}%</p>}
+            <p className="text-xs text-secondary">{firstDate} 至 {latestDate}，仅按当前已发布记录计算。</p>
+          </div>
+        )
+        if (view === 'managers') return <p className="text-sm">份额类别 {shareLabel} · {managerAsOf ? `观察日 ${managerAsOf} · 现任与历任任期按来源公告分列。` : '经理任期按来源公告分列。'}</p>
+        if (view === 'holdings') return <p className="text-sm">份额类别 {shareLabel} · 报告期 {holdingPeriod || latestDate || '—'} · 已披露 {rows.length} 项，按来源分母分别列示。</p>
+        if (view === 'dividends') return <p className="text-sm">份额类别 {shareLabel} · 最新除息日 {latestDate || '—'} · 已发布分红记录 {rows.length} 条。</p>
+        if (view === 'assets') return <p className="text-sm">份额类别 {shareLabel} · 最新披露报告期 {latestDate || '—'} · 已发布规模记录 {rows.length} 条。</p>
+        if (view === 'filings') return <p className="text-sm">份额类别 {shareLabel} · 最新公告日 {latestDate || '—'} · 已发布公告 {rows.length} 条。</p>
+        return <p className="text-sm">份额类别 {shareLabel} · {latest?.name ? `${latest.name} · ` : ''}最新档案发布日 {latestDate || '—'} · 当前对象 {rows.length ? '已有已发布档案' : ''}</p>
+      })()}
+      {view === 'nav' && <p className="text-xs text-secondary">参考指数不是产品正式业绩基准，仅用于共同有效日比较；当前参考指数 {benchmark}。</p>}
+    </section>
+  )
+}
+
 export function Funds() {
   const { params, update } = useSelection()
+  const location = useLocation()
+  const liveResearchContext = useResearchContext()
   const defaults = initialDates()
   const q = params.get('q') || ''
   const category = params.get('category') || ''
@@ -40,6 +255,8 @@ export function Funds() {
   const profile = useQuery({ queryKey: QK.pbcioObservations('fund_profiles', selectedQuery), queryFn: () => api.pbcioObservations('fund_profiles', selectedQuery), enabled: !!symbol })
   const managers = useQuery({ queryKey: QK.pbcioObservations('fund_managers', selectedQuery), queryFn: () => api.pbcioObservations('fund_managers', selectedQuery), enabled: !!symbol })
   const classification = useQuery({ queryKey: QK.pbcioObservations('fund_classifications', selectedQuery), queryFn: () => api.pbcioObservations('fund_classifications', selectedQuery), enabled: !!symbol })
+  const sourceStatus = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, staleTime: 30000, retry: false })
+  const coverage = useQuery({ queryKey: QK.pbcioCoverage, queryFn: api.pbcioCoverage, staleTime: 30000, retry: false })
   const latest = profile.data?.rows.at(-1)
   const known = identity.data?.items.find(item => item.symbol === symbol) || catalog.data?.items.find(item => item.symbol === symbol)
   const fineClass = classification.data?.rows.at(-1)
@@ -50,7 +267,7 @@ export function Funds() {
   const earnings = useQuery({ queryKey: QK.pbcioObservations('fund_money_yield', navQuery), queryFn: () => api.pbcioObservations('fund_money_yield', navQuery),
     enabled: !!symbol && view === 'nav' && (moneyMarket || !registeredType || registeredType === '待分类'), refetchInterval: 60000 })
   const yields = earnings.data?.rows ?? []
-  const shareClasses = new Map(yields.filter(row => row.source_share_class).map(row =>
+  const shareClasses = new Map([...(nav.data?.rows ?? []), ...yields].filter(row => row.source_share_class).map(row =>
     [String(row.source_share_class), String(row.source_share_name || row.source_share_class)]))
   const requestedShare = params.get('share_class') || ''
   const shareClass = shareClasses.has(requestedShare) ? requestedShare : shareClasses.size === 1 ? [...shareClasses.keys()][0] : ''
@@ -103,7 +320,10 @@ export function Funds() {
         : latest?.[key] ?? known?.[key],
     })),
   ]
-  const navRows: ResearchRow[] = (nav.data?.rows ?? []).map(row => ({ ...row, value: row.unit_nav ?? row.net_asset_value ?? row.nav ?? row.value }))
+  const rawNavRows: ResearchRow[] = (nav.data?.rows ?? []).map(row => ({ ...row, value: row.unit_nav ?? row.net_asset_value ?? row.nav ?? row.value }))
+  const navRows: ResearchRow[] = shareClasses.size
+    ? (shareClass ? rawNavRows.filter(row => String(row.source_share_class || '') === shareClass) : [])
+    : rawNavRows
   const linkedNav = navRows.filter(row => !!row.nav_canonical_symbol).at(-1)
   const navEvidence = linkedNav?.nav_registration_evidence as ResearchRow | undefined
   const navEvidenceUrl = String(navEvidence?.evidence_url ?? '')
@@ -111,13 +331,135 @@ export function Funds() {
   const holdingPeriod = params.get('report_period') || holdingPeriods[0] || ''
   const holdingRows = (extra.data?.rows ?? []).filter(row => String(row.period_end || '') === holdingPeriod)
   const holdingSummary = ((extra.data?.summary.by_period || {}) as Record<string, ResearchRow>)[holdingPeriod] || {}
+  const activeObservation = view === 'nav'
+    ? (showEarnings ? earnings : nav)
+    : view === 'profile'
+      ? profile
+      : view === 'managers'
+        ? managers
+        : view === 'dividends'
+          ? dividends
+          : extra
+  const activeRows: ResearchRow[] = view === 'nav'
+    ? (showEarnings ? earningsRows : navRows)
+    : view === 'profile'
+      ? (profile.data?.rows ?? [])
+      : view === 'managers'
+        ? (managers.data?.rows ?? [])
+        : view === 'dividends'
+          ? (dividends.data?.rows ?? [])
+          : view === 'holdings'
+            ? holdingRows
+            : (extra.data?.rows ?? [])
+  const activeError = activeObservation.error
+  const activeLoading = activeObservation.isLoading
+  const activeReason = activeObservation.data?.reason || (view === 'nav' && !showEarnings ? performance.data?.reason : undefined)
+  const activeLatest = activeRows.at(-1)
+  const activeDataset = extraDataset
+  const activeSource = ['holdings', 'assets', 'filings'].includes(view)
+    ? extra.data?.source
+    : view === 'nav'
+      ? navSource
+      : view === 'managers'
+        ? managers.data?.source
+        : profile.data?.source
+  const activeSourceLabel = fundSourceLabel(sourceStatus.data?.sources, activeSource)
+  const activeLatestDate = String(activeLatest?.date ?? activeLatest?.announcement_date ?? activeLatest?.ex_date ?? activeLatest?.period_end ?? '')
+  const activeFrequency = formatFundFrequency(activeLatest?.frequency)
+  const activeGeneration = activeObservation.data?.generation
+  const coverageRow = coverage.data?.datasets.find(item => item.dataset === activeDataset && (!activeSource || item.source === activeSource))
+    || coverage.data?.datasets.find(item => item.dataset === activeDataset)
+  const currentSource = sourceStatus.data?.sources.find(item => item.name === String(activeSource || ''))
+  const sourceIssues = currentSource?.issues?.filter(issue => issue.status === 'open' && (!issue.symbol || issue.symbol === symbol)) || []
+  const managerAsOf = String(managers.data?.summary.as_of || defaults.end)
+  const shareLabel = shareClass
+    ? shareClasses.get(shareClass) || shareClass
+    : shareClasses.size
+      ? '未选择'
+      : showEarnings
+        ? '货币基金份额收益口径'
+        : '未披露份额类别'
+  const shareRequired = view === 'nav' && shareClasses.size > 0 && !shareClass
+  const syncDisabled = chooseNavSource || sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')
+  const contextReady = liveResearchContext?.route === location.pathname && liveResearchContext.page_id === 'asset.fund.research'
+  const activeQueryIssue: FundQueryIssue = { title: VIEW_LABELS[view] || '当前视图', error: activeError, retry: () => { void activeObservation.refetch() } }
+  const sourceIssue: FundQueryIssue = { title: '来源状态', error: sourceStatus.error, retry: () => { void sourceStatus.refetch() } }
+  const coverageIssue: FundQueryIssue = { title: '覆盖状态', error: coverage.error, retry: () => { void coverage.refetch() } }
+  const fundQueryErrors = [activeQueryIssue, sourceIssue, coverageIssue]
+  const sourcePrompt = `检查当前视图 ${view}、份额类别 ${shareLabel} 的数据集 ${activeDataset}、来源 ${activeSourceLabel}、最新发布日期 ${activeLatestDate || '未返回'}、当前已发布覆盖 ${coverageRow?.rows ?? '未返回'}、generation ${activeGeneration ?? '未返回'} 与已登记问题 ${sourceIssues.length}，说明缺口和补数入口；只用当前页面同源数据。`
+  const questions: FundQuestion[] = [
+    ...(view === 'nav' ? [
+      {
+        id: 'nav-range',
+        title: '净值区间如何变化',
+        prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel}、区间 ${start} 至 ${end} 的已发布净值与复权口径，说明区间变化、最大回撤、最新净值日和来源；货币基金使用收益口径，不套用净值复权；缺复权值的日期单独列出。`,
+        disabledReason: shareRequired
+          ? '请选择已披露份额后再发送净值问题。'
+          : !activeRows.length
+            ? '当前区间没有已发布净值或收益，问题暂不可发送。'
+            : undefined,
+      },
+      {
+        id: 'nav-benchmark',
+        title: '与参考指数如何比较',
+        prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel} 与参考指数 ${benchmark} 的共同有效观察日，说明双方区间变化与口径差异；参考指数不是产品正式业绩基准，分红与复权因子未匹配时不下超额结论。`,
+        disabledReason: shareRequired
+          ? '请选择已披露份额后再发送比较问题。'
+          : !activeRows.length
+            ? '当前区间没有共同有效观察日，问题暂不可发送。'
+            : undefined,
+      },
+    ] : []),
+    ...(view === 'managers' ? [{
+      id: 'manager-current',
+      title: '现任经理是谁',
+      prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel} 的经理档案与观察日 ${managerAsOf}，说明现任经理任职起始与来源公告日；不把不同公司的同名经理合并。`,
+      disabledReason: !activeRows.length ? '当前尚无已发布的经理任期，问题暂不可发送。' : undefined,
+    }] : []),
+    ...(view === 'holdings' ? [{
+      id: 'holdings-latest',
+      title: '最近披露持仓是什么',
+      prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel} 的已披露持仓报告期 ${holdingPeriod || activeLatestDate || '未返回'} 与来源，说明披露口径和权重分母（占净值或占股票资产），不推断公告时点。`,
+      disabledReason: !holdingPeriod ? '当前尚无已发布持仓报告期，问题暂不可发送。' : undefined,
+    }] : []),
+    ...(view === 'profile' ? [{
+      id: 'profile-published',
+      title: '当前档案有哪些已发布字段',
+      prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel} 的已发布基金档案、最新发布日期 ${activeLatestDate || '未返回'}、来源 ${activeSourceLabel} 与数据版本 ${activeGeneration ?? '未返回'}，说明字段依据和缺口；只用当前页面同源数据。`,
+      disabledReason: !activeRows.length ? '当前尚无已发布基金档案，问题暂不可发送。' : undefined,
+    }] : []),
+    ...(view === 'dividends' ? [{
+      id: 'dividends-published',
+      title: '当前区间有哪些已发布分红',
+      prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel}、区间 ${start} 至 ${end} 的已发布分红记录，说明除息日、实施进度、来源与缺口；只用当前页面同源数据。`,
+      disabledReason: !activeRows.length ? '当前区间尚无已发布分红，问题暂不可发送。' : undefined,
+    }] : []),
+    ...(view === 'assets' ? [{
+      id: 'assets-published',
+      title: '当前披露规模有哪些记录',
+      prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel} 的已披露规模报告期、来源与缺口，说明净资产字段口径；只用当前页面同源数据。`,
+      disabledReason: !activeRows.length ? '当前尚无已发布规模记录，问题暂不可发送。' : undefined,
+    }] : []),
+    ...(view === 'filings' ? [{
+      id: 'filings-published',
+      title: '当前区间有哪些已发布公告',
+      prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel}、区间 ${start} 至 ${end} 的已发布公告，说明公告日、标题、原文入口与缺口；只用当前页面同源数据。`,
+      disabledReason: !activeRows.length ? '当前区间尚无已发布公告，问题暂不可发送。' : undefined,
+    }] : []),
+    {
+      id: 'source-gaps',
+      title: '当前来源与缺口',
+      prompt: sourcePrompt,
+    },
+  ]
   return <>
     <ResearchHeader title="公募基金" path={'资产研究 / 公募基金' + (symbol ? ' / ' + symbol : '')} context={{
       page_id: 'asset.fund.research', action_ids: [],
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',
-      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: defaults.end, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? navSource : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare',
+      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: managerAsOf, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? navSource : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare',
+        share_class: shareClass, share_class_label: shareLabel,
         ...(view === 'nav' && shareClass ? { source_share_class: shareClass } : {}) },
     }} />
     <div className="pbcio-body space-y-5">
@@ -145,8 +487,38 @@ export function Funds() {
             <div className="text-sm text-secondary">现任基金经理 {managerNames || (managers.data?.reason ? '读取来源待选择' : '任职记录待核实')}</div>
             {managers.data?.reason && <p className="text-xs text-secondary">{managers.data.reason}</p>}
             <Tabs value={view} choices={[['profile', '基金档案'], ['nav', showEarnings ? '净值与收益' : '净值'], ['managers', '基金经理'], ['dividends', '分红'], ['holdings', '披露持仓'], ['assets', '披露规模'], ['filings', '基金公告']]} onChange={value => update({ view: value })} />
+            <FundConclusion
+              view={view}
+              rows={activeRows}
+              reason={activeReason}
+              loading={activeLoading}
+              error={activeError}
+              retry={() => { void activeObservation.refetch() }}
+              shareLabel={shareLabel}
+              shareRequired={shareRequired}
+              holdingPeriod={holdingPeriod}
+              managerAsOf={managerAsOf}
+              emptyText={
+                view === 'nav'
+                  ? '所选区间没有已发布净值或收益。'
+                  : view === 'managers'
+                    ? '当前尚无已发布的经理任期。'
+                    : view === 'dividends'
+                      ? '所选区间没有已发布分红。'
+                      : view === 'holdings'
+                        ? '当前尚无已发布持仓报告。'
+                        : view === 'assets'
+                          ? '当前尚无已发布规模记录。'
+                          : view === 'filings'
+                            ? '所选区间没有已发布公告。'
+                            : '当前尚无已发布基金档案。'
+              }
+              onSync={() => sync.mutate()}
+              syncDisabled={syncDisabled}
+              benchmark={benchmark}
+            />
             <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
-              <Button disabled={chooseNavSource || sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')} onClick={() => sync.mutate()}>同步当前资料</Button>
+              <Button disabled={syncDisabled} onClick={() => sync.mutate()}>同步当前资料</Button>
               {chooseNavSource && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ dataset: 'fund_nav', symbol })}>选择净值来源</Link>}
               {view === 'nav' && nav.data?.source && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: nav.data.source, dataset: 'fund_nav', symbol })}>管理净值来源</Link>}
               {view === 'filings' && <Link className="text-accent underline" to={'/research/sources?' + new URLSearchParams({ source: 'csrc_eid', dataset: 'fund_filings', symbol, start_date: start, end_date: end })}>管理证监会公告来源</Link>}
@@ -250,7 +622,7 @@ export function Funds() {
               {view === 'holdings' && <>
                 <div className="pbcio-controls"><label>披露报告期 <select aria-label="披露报告期" className={inputClass} value={holdingPeriod} onChange={event => update({ report_period: event.target.value })}>{holdingPeriods.map(period => <option key={period}>{period}</option>)}</select></label></div>
                 <Metrics items={[
-                  { label: '已披露证券', value: String(holdingSummary.count ?? holdingRows.length) + ' 项', note: holdingPeriod },
+                  { label: '已披露证券', value: (Number(holdingSummary.count ?? holdingRows.length) || 0) > 0 ? String(holdingSummary.count ?? holdingRows.length) + ' 项' : '—', note: holdingPeriod },
                   ...(typeof holdingSummary.nav_weight_sum === 'number' ? [{ label: '披露权重合计／净值', value: formatNumber(holdingSummary.nav_weight_sum * 100) + '%', note: '仅合计已披露、分母为基金净值的记录' }] : []),
                   ...(typeof holdingSummary.stock_assets_weight_sum === 'number' ? [{ label: '披露权重合计／股票资产', value: formatNumber(holdingSummary.stock_assets_weight_sum * 100) + '%', note: '与净值分母分别列示' }] : []),
                 ]} />
@@ -260,6 +632,30 @@ export function Funds() {
               {view === 'assets' && <Records rows={extra.data?.rows ?? []} columns={[['period_end', '报告期'], ['net_asset', '披露净资产（元）'], ['currency', '币种'], ['source_url', '来源']]} />}
               {view === 'filings' && <><p className="text-xs text-secondary">{extra.data?.source === 'csrc_eid' ? '公告日期为原文送出日。份额代码和任职日期以各公告原文为准。' : '现任和历任经理可在任职表查阅。'}</p><Records rows={[...(extra.data?.rows ?? [])].sort((a, b) => String(b.announcement_date).localeCompare(String(a.announcement_date)))} columns={[['announcement_date', '公告日'], ['title', '公告'], ['source_url', '原文']]} /></>}
             </>}
+            <FundSourceCoverage
+              dataset={activeDataset}
+              source={activeSource}
+              sourceLabel={activeSourceLabel}
+              latestDate={activeLatestDate}
+              frequency={activeFrequency}
+              generation={activeGeneration}
+              coverage={coverageRow}
+              issues={sourceIssues}
+              errors={fundQueryErrors}
+              loading={activeLoading || sourceStatus.isLoading || coverage.isLoading}
+              empty={!activeLoading && !activeError && !activeRows.length ? activeReason || '当前区间没有已发布记录。' : undefined}
+              symbol={symbol}
+              start={start}
+              end={end}
+            />
+            <FundPageAi
+              questions={questions}
+              contextReady={contextReady}
+              loading={activeLoading}
+              error={activeError}
+              sourceLoading={sourceStatus.isLoading || coverage.isLoading}
+              sourceError={sourceStatus.error || coverage.error}
+            />
           </>}
         </section>
       </CatalogLayout>
