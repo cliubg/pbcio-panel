@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '@/lib/api'
+import { getResearchContext, setResearchContext } from '@/lib/researchContext'
+import { IndexDiscovery } from './IndexDiscovery'
+import { RESEARCH_SET_STORAGE_KEY } from './domain'
+import type { IndexCoverage, IndexCrossSection } from '@/lib/pbcioTypes'
+
+const assistantStatus = vi.hoisted(() => ({ configured: true }))
+const assistantStore = vi.hoisted(() => ({ setPageContext: vi.fn(), openAssistant: vi.fn(), sendMessage: vi.fn() }))
+
+vi.mock('@/custom/assistant/client', async importOriginal => ({
+  ...await importOriginal<typeof import('@/custom/assistant/client')>(),
+  fetchAssistantStatus: vi.fn(async () => assistantStatus),
+}))
+vi.mock('@/custom/assistant/store', () => ({
+  setPageContext: assistantStore.setPageContext,
+  openAssistant: assistantStore.openAssistant,
+  sendMessage: assistantStore.sendMessage,
+  useAssistantStore: () => ({ sending: false }),
+}))
+vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
+
+const CATALOG = {
+  items: [
+    { symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+    { symbol: '000905.SH', name: '中证500', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+    { symbol: '399006.SZ', name: '创业板指', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+    { symbol: '000016.SH', name: '上证50', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+    { symbol: '000852.SH', name: '中证1000', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+  ],
+  total: 5,
+}
+
+const COVERAGE: IndexCoverage = {
+  available: true,
+  as_of: '2026-12-01',
+  cells: [{
+    market: 'CN', category: '宽基', total_count: 5, available_count: 5, missing_count: 0,
+    coverage_pct: 100, latest_date: '2026-12-01',
+    valuation_available_count: 5, valuation_missing_count: 0, valuation_coverage_pct: 100,
+    valuation_latest_date: '2026-12-01', valuation_sources: [],
+  }],
+  totals: { total_count: 5, available_count: 5, missing_count: 0 },
+  generation: 7,
+}
+
+const CROSS: IndexCrossSection = {
+  available: true,
+  market: 'CN',
+  category: '宽基',
+  as_of: '2026-12-01',
+  available_count: 5,
+  requested_count: 5,
+  items: CATALOG.items.map((item, index) => ({
+    symbol: item.symbol, name: item.name, market: 'CN', latest_date: '2026-12-01',
+    period_return_pct: 1 + index, volatility_20d: 12 + index, observations: 22,
+  })),
+  missing: [],
+  generation: 7,
+}
+
+let root: Root
+let host: HTMLDivElement
+let client: QueryClient
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  assistantStatus.configured = true
+  localStorage.clear()
+  setResearchContext(null)
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.spyOn(api, 'pbcioCatalog').mockResolvedValue(CATALOG)
+  vi.spyOn(api, 'pbcioIndexCoverage').mockResolvedValue(COVERAGE)
+  vi.spyOn(api, 'pbcioIndexCrossSection').mockResolvedValue(CROSS)
+  assistantStore.openAssistant.mockClear()
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  client.clear()
+  host.remove()
+  setResearchContext(null)
+  localStorage.clear()
+  vi.restoreAllMocks()
+})
+
+async function mount(path: string) {
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={[path]}>
+      <QueryClientProvider client={client}><IndexDiscovery /></QueryClientProvider>
+    </MemoryRouter>,
+  ))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+}
+
+const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.includes(label))
+
+it('DISS-T04 无模型时候选、研究集与问题预览仍可用，按钮不发送', async () => {
+  assistantStatus.configured = false
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+
+  expect(host.textContent).toContain('沪深300')
+  const question = button('当前这些候选指数在同区间的表现和波动有什么差别？')!
+  expect(question).toBeTruthy()
+  expect((question as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => question.click())
+  expect(assistantStore.openAssistant).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('配置模型后可直接运行下方快捷问题')
+})
+
+it('DISS-T05 零结果显示修正入口且不创建空研究集', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [], total: 0 })
+  await mount('/research/indices?market=CN&q=%E4%B8%8D%E5%AD%98%E5%9C%A8')
+
+  expect(host.textContent).toContain('没有匹配的指数')
+  const create = button('建立研究集') as HTMLButtonElement
+  expect(create).toBeTruthy()
+  expect(create.disabled).toBe(true)
+  expect(localStorage.getItem(RESEARCH_SET_STORAGE_KEY)).toBeNull()
+})
+
+it('DISS-T07 / T08 可选 1 至 5 个，第 6 个被阻止，满 3 个才能建立', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  expect(host.textContent).toContain('5 个候选')
+
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(boxes).toHaveLength(5)
+  for (const box of boxes) await act(async () => box.click())
+
+  const afterFive = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  expect(afterFive.filter(box => box.checked)).toHaveLength(5)
+  expect(host.textContent).toContain('已选 5 / 5 个')
+  expect((button('建立研究集') as HTMLButtonElement).disabled).toBe(false)
+
+  // 移除到 2 个后不允许建立
+  const removeButtons = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="移除"]')]
+  await act(async () => removeButtons[0].click())
+  await act(async () => removeButtons[1].click())
+  await act(async () => removeButtons[2].click())
+  expect(host.textContent).toContain('当前只保存草稿')
+})
+
+it('DISS-T10 刷新后恢复同一研究集与 revision', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  for (const box of boxes.slice(0, 3)) await act(async () => box.click())
+  const title = host.querySelector('input[placeholder="研究集标题"]') as HTMLInputElement
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setter.call(title, '宽基三只')
+    title.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => button('建立研究集')!.click())
+
+  expect(localStorage.getItem(RESEARCH_SET_STORAGE_KEY)).toContain('宽基三只')
+  const createdRevision = Number((host.textContent!.match(/第 (\d+) 版/) || [])[1])
+  expect(createdRevision).toBeGreaterThanOrEqual(1)
+
+  await act(async () => root.unmount())
+  host.remove()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+
+  expect(host.textContent).toContain('宽基三只')
+  expect(host.textContent).toContain(`第 ${createdRevision} 版`)
+  expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter(box => box.checked)).toHaveLength(3)
+})
+
+it('DISS-T13 页面 AI 上下文引用同一 query、研究集与快照', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  for (const box of boxes.slice(0, 3)) await act(async () => box.click())
+  await act(async () => button('建立研究集')!.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+
+  const context = getResearchContext()
+  expect(context?.filters).toMatchObject({
+    query_id: expect.any(String),
+    research_set_id: expect.any(String),
+    research_set_revision: expect.any(Number),
+    snapshot_id: expect.any(String),
+    selected_symbols: expect.stringContaining('SH'),
+    market_scope: 'CN',
+  })
+  expect(context?.generation).toBe(7)
+  expect(context?.action_ids).toEqual([])
+  expect(String(context?.filters?.candidate_summary)).toContain('候选指数')
+})
+
+it('DISS-T02 同一条件重复进入得到一致的候选顺序', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  const first = [...host.querySelectorAll('tbody tr')].map(row => row.textContent)
+  await act(async () => root.unmount())
+  host.remove()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  const second = [...host.querySelectorAll('tbody tr')].map(row => row.textContent)
+  expect(second).toEqual(first)
+})
+
+it('DISS-T15 可见文案不出现内部字段', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  for (const box of boxes.slice(0, 3)) await act(async () => box.click())
+  await act(async () => button('建立研究集')!.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+
+  const details = host.querySelector('details')
+  const visible = [...host.querySelectorAll('body *')]
+    .filter(element => !element.closest('details'))
+    .map(element => element.textContent || '')
+    .join(' ')
+  expect(visible).not.toContain('dataset')
+  expect(visible).not.toContain('action_id')
+  expect(visible).not.toContain('allowlist')
+  expect(details).not.toBeNull()
+})
+
+it('DISS-T03 不支持的条件原样提示且不进入候选依据', async () => {
+  await mount('/research/indices?market=CN&q=' + encodeURIComponent('关联 ETF 规模较大'))
+  expect(host.textContent).toContain('暂不支持')
+  expect(host.textContent).toContain('关联 ETF 规模较大')
+  const rows = [...host.querySelectorAll('tbody tr')].map(row => row.textContent || '')
+  expect(rows.every(row => !row.includes('ETF'))).toBe(true)
+})

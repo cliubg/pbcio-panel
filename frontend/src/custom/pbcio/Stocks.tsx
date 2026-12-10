@@ -22,6 +22,7 @@ import {
   ActionableError, AskAI, Button, CatalogEntries, CatalogLayout, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader, securityTypeLabel,
   Tabs, Metrics, actionError, basisLabel, displayValue, formatNumber, openPageAssistant, signedNumber, useAssistantAvailability, usePageContext, useSelection,
 } from './ui'
+import { IndexDiscovery } from './index-research/IndexDiscovery'
 
 const VIEWS = [['overview', '市场概览（A股）'], ['stock', '个股研究'], ['index', '指数'], ['sector', '行业与主题']] as const
 const FINANCIAL_VIEWS = [['metrics', '核心指标'], ['income', '利润表'], ['balance_sheet', '资产负债表'], ['cash_flow', '现金流量表'], ['shares', '股本'], ['filings', '披露原文']] as const
@@ -1154,6 +1155,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
         {tab === 'index' && <Tabs value={scope} choices={[['common', '常看指数'], ['all', '全部指数目录']]} onChange={value => update({ scope: value, offset: '', category: '' })} />}
         {focus === 'index' && !symbol && <MarketEnvironmentPanel asOf={end} />}
         {focus === 'index' && !symbol && <IndexMarketOverview />}
+        {focus === 'index' && !symbol && <IndexDiscovery />}
         <div className="flex flex-wrap items-center gap-3">
           {focus !== 'index' && <label className="text-sm">市场 <select aria-label="研究市场" value={market} className={inputClass} onChange={event => update({ market: event.target.value, symbol: '', offset: '', exchange: '', security_type: '' })}>
             <option value="CN">A 股</option>{(tab === 'index' || tab === 'sector') && <option value="HK">港股</option>}<option value="US">美股</option>
