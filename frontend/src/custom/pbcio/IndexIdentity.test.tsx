@@ -96,11 +96,24 @@ async function render(
       </MemoryRouter>,
     ),
   )
+  // Flush the initial render and effect pass before tests inspect query/context state.
+  await act(async () => {})
+}
+
+async function waitForCanonicalPage() {
+  await vi.waitFor(() =>
+    expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL)
+  )
+  await vi.waitFor(() => expect(context()?.symbol).toBe(OFFICIAL))
+  await vi.waitFor(() => expect(button('加入比较')).toBeTruthy())
 }
 
 async function click(text: string) {
-  const target = button(text)
-  expect(target).toBeTruthy()
+  let target: HTMLButtonElement | undefined
+  await vi.waitFor(() => {
+    target = button(text)
+    expect(target).toBeTruthy()
+  })
   await act(async () => target!.click())
 }
 
@@ -158,7 +171,7 @@ it('keeps no hardcoded alias mapping in the Stocks source', () => {
 
 it('replaces the legacy URL only after the backend returns the canonical symbol', async () => {
   await render(`/research/indices?tab=index&market=CN&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`, undefined, 'index')
-  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  await waitForCanonicalPage()
   const params = new URLSearchParams(search)
   expect(params.get('tab')).toBe('index')
   expect(params.get('view')).toBe('price')
@@ -228,7 +241,7 @@ it('fails closed when the catalog returns an empty result', async () => {
 
 it('accepts selections and publishes AI context only after the backend confirms the official symbol', async () => {
   await render()
-  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  await waitForCanonicalPage()
   expect((button('加入比较') as HTMLButtonElement).disabled).toBe(false)
 
   await click('加入比较')
@@ -238,7 +251,7 @@ it('accepts selections and publishes AI context only after the backend confirms 
 
 it('sends the raw selection and adopts the official symbols returned by the backend', async () => {
   await render()
-  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  await waitForCanonicalPage()
   await click('加入比较')
   await selectFromCatalog(OTHER)
   // 等后端目录按新代码确认身份（fail closed：确认前按钮禁用）
@@ -259,7 +272,7 @@ it('sends the raw selection and adopts the official symbols returned by the back
 it('clears the compare set when the backend returns an empty result', async () => {
   mocks.compare.mockResolvedValue({ series: [], reason: '没有共同的有效交易日' })
   await render()
-  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  await waitForCanonicalPage()
   await click('加入比较')
   await selectFromCatalog(OTHER)
   // 等后端目录按新代码确认身份（fail closed：确认前按钮禁用）
@@ -277,7 +290,7 @@ it('clears the compare set when the backend returns an empty result', async () =
 it('keeps only backend-confirmed objects when the compare request fails', async () => {
   mocks.compare.mockRejectedValue(new Error('比较服务暂时不可用'))
   await render()
-  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
+  await waitForCanonicalPage()
   await click('加入比较')
   await selectFromCatalog(OTHER)
   // 等后端目录按新代码确认身份（fail closed：确认前按钮禁用）
