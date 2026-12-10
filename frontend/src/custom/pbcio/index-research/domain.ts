@@ -35,6 +35,8 @@ export interface CandidateQuery {
   created_at: string
 }
 
+export type CandidateSort = 'match' | 'common' | 'return' | 'volatility' | 'valuation' | 'date'
+
 export interface IndexCandidate {
   symbol: string
   name: string
@@ -42,6 +44,9 @@ export interface IndexCandidate {
   category: string
   currency?: string
   source?: string
+  compiler?: string
+  scale?: number | null
+  is_common: boolean
   match_reasons: string[]
   match_score: number
   latest_daily_date: string | null
@@ -98,6 +103,7 @@ export interface CandidateSources {
   coverage?: IndexCoverage | null
   crossSections?: IndexCrossSection[]
   marketScope: MarketScope[]
+  commonSymbols?: Set<string>
 }
 
 /** 短稳定哈希：只用于本地 id 与快照指纹，不求密码学强度。 */
@@ -120,6 +126,7 @@ const MARKET_MARKERS: Record<string, MarketScope> = {
   美股: 'US', US: 'US', '美国': 'US',
 }
 const CATEGORY_MARKERS = ['宽基', '行业', '主题']
+const COMMON_MARKERS = ['常看指数', '常看', '常用指数', '常用']
 
 function conditionId(field: CandidateField, value: string): string {
   return `${field}:${stableHash(value)}`
@@ -172,6 +179,20 @@ export function parseCandidateQuery(rawText: string, now = new Date()): Candidat
         field: 'market',
         operator: 'eq',
         value: market,
+        support_status: 'supported',
+        confidence: 1,
+      })
+      continue
+    }
+
+    const common = COMMON_MARKERS.find(item => phrase.includes(item))
+    if (common) {
+      conditions.push({
+        condition_id: conditionId('common_only', 'true'),
+        source_phrase: phrase,
+        field: 'common_only',
+        operator: 'eq',
+        value: true,
         support_status: 'supported',
         confidence: 1,
       })
@@ -257,12 +278,18 @@ function scoreCandidate(candidate: IndexCandidate, query: CandidateQuery): { sco
     } else if (condition.field === 'keyword' && name.includes(value)) {
       score = Math.max(score, 55)
       reasons.push(`名称包含 ${condition.source_phrase}`)
+    } else if (condition.field === 'name' && candidate.name === String(condition.value)) {
+      score = Math.max(score, 95)
+      reasons.push(`名称精确匹配 ${condition.source_phrase}`)
     } else if (condition.field === 'category' && candidate.category === String(condition.value)) {
       score = Math.max(score, 40)
       reasons.push(`分类为 ${condition.source_phrase}`)
     } else if (condition.field === 'market' && candidate.market === String(condition.value)) {
       score = Math.max(score, 30)
       reasons.push(`市场为 ${condition.source_phrase}`)
+    } else if (condition.field === 'common_only' && condition.value === true && candidate.is_common) {
+      score = Math.max(score, 20)
+      reasons.push('属于常看指数')
     }
   }
 
@@ -281,8 +308,10 @@ function matchesQuery(candidate: IndexCandidate, query: CandidateQuery): boolean
     const value = String(condition.value).toLowerCase()
     if (condition.field === 'symbol') return candidate.symbol.toLowerCase().includes(value)
     if (condition.field === 'keyword') return candidate.name.toLowerCase().includes(value)
+    if (condition.field === 'name') return candidate.name === String(condition.value)
     if (condition.field === 'category') return candidate.category === String(condition.value)
     if (condition.field === 'market') return candidate.market === String(condition.value)
+    if (condition.field === 'common_only') return condition.value !== true || candidate.is_common
     return true
   })
 }
@@ -296,6 +325,17 @@ export function buildCandidateResponse(
   sources: CandidateSources,
 ): CandidateResponse {
   const rejected = query.conditions.filter(condition => condition.support_status === 'unsupported')
+
+  // 目录里存在同名对象时，把关键词条件升级成名称精确条件，保留原 query_id。
+  const exactNames = new Set(sources.catalog.map(row => String(row.name || '')))
+  const effectiveConditions = query.conditions.map(condition =>
+    condition.support_status === 'supported'
+      && condition.field === 'keyword'
+      && exactNames.has(String(condition.value))
+      ? { ...condition, field: 'name' as const, operator: 'eq' as const, confidence: 1 }
+      : condition,
+  )
+  const effectiveQuery: CandidateQuery = { ...query, conditions: effectiveConditions }
 
   const crossBySymbol = new Map<string, IndexCrossSection['items'][number]>()
   for (const section of sources.crossSections ?? []) {
@@ -311,7 +351,11 @@ export function buildCandidateResponse(
     const category = String(row.category || '')
     const cell = coverageCell(sources.coverage, market, category)
     const cross = crossBySymbol.get(`${market}:${String(row.symbol)}`)
-    const latest = cross?.latest_date || cell?.latest_date || null
+    // 横截面最具体，其次目录行自身的有效日期，最后才是市场+分类的覆盖单元。
+    const latest = cross?.latest_date
+      || (row.latest_date ? String(row.latest_date) : '')
+      || cell?.latest_date
+      || null
 
     const daily = latest ? 'available' : 'missing'
     const valuation: CoverageLevel = cell
@@ -338,6 +382,11 @@ export function buildCandidateResponse(
       category,
       currency: row.currency ? String(row.currency) : undefined,
       source: row.source ? String(row.source) : undefined,
+      compiler: row.compiler ? String(row.compiler) : row.publisher ? String(row.publisher) : undefined,
+      scale: typeof row.constituent_count === 'number' ? row.constituent_count
+        : typeof row.scale === 'number' ? row.scale
+        : null,
+      is_common: sources.commonSymbols?.has(String(row.symbol)) ?? false,
       match_reasons: [],
       match_score: 0,
       latest_daily_date: latest,
@@ -349,8 +398,8 @@ export function buildCandidateResponse(
       volatility_20d: cross?.volatility_20d ?? null,
     }
 
-    if (!matchesQuery(candidate, query)) continue
-    const scored = scoreCandidate(candidate, query)
+    if (!matchesQuery(candidate, effectiveQuery)) continue
+    const scored = scoreCandidate(candidate, effectiveQuery)
     candidate.match_score = scored.score
     candidate.match_reasons = scored.reasons
     candidates.push(candidate)
@@ -366,11 +415,45 @@ export function buildCandidateResponse(
   })
 
   const next_actions: CandidateResponse['next_actions'] = []
-  if (query.conditions.some(condition => condition.support_status === 'unsupported')) next_actions.push('edit_conditions')
+  if (effectiveQuery.conditions.some(condition => condition.support_status === 'unsupported')) next_actions.push('edit_conditions')
   if (candidates.length) next_actions.push('add_to_research_set')
   if (candidates.length >= 2) next_actions.push('compare')
 
-  return { query_id: query.query_id, query, candidates, rejected_conditions: rejected, next_actions }
+  return { query_id: query.query_id, query: effectiveQuery, candidates, rejected_conditions: rejected, next_actions }
+}
+
+const SORT_LABELS: Record<CandidateSort, string> = {
+  match: '匹配质量', common: '常看优先', return: '区间收益', volatility: '年化波动', valuation: '估值覆盖', date: '日线截止',
+}
+
+export function candidateSortLabel(sort: CandidateSort): string {
+  return SORT_LABELS[sort]
+}
+
+/** 显式排序：字段名、日期与来源始终在界面上可见。 */
+export function sortCandidates(candidates: IndexCandidate[], sort: CandidateSort): IndexCandidate[] {
+  const rows = candidates.slice()
+  const bySymbol = (left: IndexCandidate, right: IndexCandidate) => left.symbol.localeCompare(right.symbol)
+  rows.sort((left, right) => {
+    switch (sort) {
+      case 'common':
+        if (left.is_common !== right.is_common) return left.is_common ? -1 : 1
+        return bySymbol(left, right)
+      case 'return':
+        return (right.period_return_pct ?? -Infinity) - (left.period_return_pct ?? -Infinity) || bySymbol(left, right)
+      case 'volatility':
+        return (left.volatility_20d ?? Infinity) - (right.volatility_20d ?? Infinity) || bySymbol(left, right)
+      case 'valuation':
+        return String(left.valuation_coverage).localeCompare(String(right.valuation_coverage)) || bySymbol(left, right)
+      case 'date':
+        return String(right.latest_daily_date || '').localeCompare(String(left.latest_daily_date || '')) || bySymbol(left, right)
+      case 'match':
+      default:
+        if (left.match_score !== right.match_score) return right.match_score - left.match_score
+        return bySymbol(left, right)
+    }
+  })
+  return rows
 }
 
 /** 收集本次响应的 generation；不一致时上层据此把快照标成 stale。 */
