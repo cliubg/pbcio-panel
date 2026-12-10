@@ -40,8 +40,9 @@ const LABELS: Record<string, string> = {
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  tsp: 'Tushare',
+  tsp: '本机原生历史',
   tushare: 'Tushare',
+  tickflow: 'TickFlow',
   yahoo: 'Yahoo Finance',
   sec: 'SEC',
   csi: '中证指数',
@@ -427,7 +428,10 @@ function CnStockResearch({
   const priceBasis = String(quote?.price_basis || latest?.price_basis || '')
   const sourceName = String(quote?.source || history.data?.source || latest?.source || entity?.source || '')
   const source = sources.data?.sources.find(item => item.name === sourceName)
-  const sourceDisplayName = source?.display_name || sourceLabel(sourceName)
+  // tsp 是本机原生仓库身份；注册来源里的旧 display_name 不得把它重新显示为 Tushare。
+  const sourceDisplayName = sourceName.toLowerCase() === 'tsp'
+    ? '本机原生历史'
+    : source?.display_name || sourceLabel(sourceName)
   const currency = String(quote?.currency || latest?.currency || entity?.currency || 'CNY')
   const generation = history.data?.generation
   const favorited = favorites.isSuccess ? favorites.data.symbols.includes(symbol) : undefined

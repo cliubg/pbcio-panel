@@ -654,14 +654,45 @@ it('keeps user-visible stock copy free of implementation identifiers and prompt 
 
   const visible = visibleText(host)
   expect(visible).not.toMatch(/只读|动作 ·|daily|generation|SnapshotRef|revision|GET|fail closed|action[_ ]?id|research_favorite|Q-\d+|(^|\W)tsp(\W|$)/i)
-  expect(visible).toContain('Tushare')
+  expect(visible).toContain('本机原生历史')
+  expect(visible).not.toContain('Tushare')
   expect(host.textContent).not.toMatch(/(^|\W)tsp(\W|$)/i)
+  expect(host.querySelector('[aria-label="来源与覆盖"] a')?.getAttribute('href')).toContain('source=tsp')
 
   const prompts = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')]
   for (const button of prompts) await act(async () => button.click())
   for (const [prompt] of assistantStore.sendMessage.mock.calls) {
     expect(prompt).not.toMatch(/generation|dataset|SnapshotRef|revision/i)
   }
+})
+
+it('keeps published Tushare rows and native history rows labeled separately', async () => {
+  const { symbol } = installCnStockFixture()
+  const original = vi.mocked(api.pbcioObservations).getMockImplementation()!
+  vi.mocked(api.pbcioObservations).mockImplementation(async (dataset, params = {}) => {
+    const result = await original(dataset, params)
+    if (dataset !== 'daily') return result
+    return {
+      ...result,
+      source: 'tsp',
+      rows: result.rows.map((row, index) => ({ ...row, source: params.start_date && index === 0 ? 'tushare' : 'tsp' })),
+    }
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [
+      { name: 'tsp', display_name: 'Tushare', datasets: ['daily'], config_fields: [], config: {}, enabled: true, configured: true },
+      { name: 'tushare', display_name: 'Tushare', datasets: ['daily'], config_fields: [], config: {}, enabled: true, configured: true },
+    ],
+    routes: { daily: 'tsp' }, schedules: [], generation: 87,
+  })
+
+  await mount(<Stocks />, `/research/stocks?tab=stock&market=CN&symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+  const visible = visibleText(host)
+
+  expect(visible).toContain('本机原生历史')
+  expect(host.textContent).toContain('Tushare')
+  expect(host.textContent).not.toMatch(/(^|\W)tsp(\W|$)/i)
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('本机原生历史')
 })
 
 it('uses business copy in the stock header and page AI while retaining technical context internally', async () => {
