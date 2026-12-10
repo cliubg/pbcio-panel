@@ -1,13 +1,22 @@
 // @vitest-environment jsdom
-// IDX-ALIAS-01 前端矩阵：旧 URL 归一、页面/比较集/AI 上下文只出现官方代码。
-// 研究集（ResearchSet）在当前 main 尚不存在，其读取合并随 IDX-DISS-01 落地后按同一契约补测。
+// IDX-ALIAS-01 successor 前端矩阵：前端不持有任何别名映射。
+// 1) Stocks.tsx 源码无硬编码 alias 常量；2) 旧 URL 由后端 observations 的
+// canonical 回读驱动 replace；3) 后端无 canonical 回应时不猜测映射；
+// 4) 比较请求原样交后端归一，比较集与 AI 上下文以返回的官方 symbol 为准。
+// 研究集（ResearchSet）在当前 main 尚不存在，随 IDX-DISS-01 落地后补测。
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Stocks, canStartNormalizedComparison, canonicalEntrySymbol, normalizeCompareSymbols } from './Stocks'
+import { Stocks } from './Stocks'
 import { getResearchContext } from '@/lib/researchContext'
+
+// jsdom 无 canvas：比较图用桩组件渲染，避免 lightweight-charts 未实现错误
+vi.mock('@/components/charts/FinancialPlot', () => ({
+  FinancialPlot: () => <div data-testid="comparison-plot" />,
+}))
 
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
@@ -40,6 +49,9 @@ const CATALOG_RESULT = {
   canonical_gaps: [],
 }
 
+/** 后端是否对别名请求回读出官方 symbol（successor 的唯一归一信号）。 */
+let echoCanonical = true
+
 let search = ''
 function Probe() {
   const location = useLocation()
@@ -54,12 +66,12 @@ document.body.appendChild(node)
 
 const button = (text: string) => [...node.querySelectorAll('button')].find((el) => el.textContent?.trim() === text)
 
-async function render() {
+async function render(url = `/research/stocks?tab=index&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`) {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   root = createRoot(node)
   await act(async () =>
     root!.render(
-      <MemoryRouter initialEntries={[`/research/stocks?tab=index&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`]}>
+      <MemoryRouter initialEntries={[url]}>
         <Probe />
         <QueryClientProvider client={qc}>
           <Stocks />
@@ -69,16 +81,28 @@ async function render() {
   )
 }
 
+async function click(text: string) {
+  const target = button(text)
+  expect(target).toBeTruthy()
+  await act(async () => target!.click())
+}
+
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   Object.values(mocks).forEach((fn) => fn.mockReset())
+  echoCanonical = true
   mocks.catalog.mockResolvedValue(CATALOG_RESULT)
-  mocks.observations.mockResolvedValue({ rows: [], summary: {}, generation: 1 })
+  mocks.observations.mockImplementation((_dataset: string, params: { symbol?: string } = {}) =>
+    Promise.resolve({
+      symbol: echoCanonical && params.symbol === ALIAS ? OFFICIAL : params.symbol,
+      rows: [], summary: {}, generation: 1,
+    }))
   mocks.technical.mockResolvedValue({ levels: {}, summary: '', series: {}, dates: [] })
-  mocks.compare.mockResolvedValue({ series: [], reason: '没有共同的有效交易日' })
+  mocks.compare.mockResolvedValue({
+    series: [{ symbol: OFFICIAL, points: [{ date: '2025-11-03', value: 100 }, { date: '2025-11-04', value: 101 }] }],
+  })
   mocks.coverage.mockResolvedValue({ generation: 1 })
   mocks.favorite.mockResolvedValue({})
-  // 无模型场景：助手状态返回未配置，归一化必须照常生效
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
     new Response(JSON.stringify({ configured: false }), { status: 200, headers: { 'content-type': 'application/json' } }),
   ))
@@ -93,59 +117,63 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('replaces the legacy symbol query param in place and keeps the other params', async () => {
+it('keeps no hardcoded alias mapping in the Stocks source', () => {
+  const source = readFileSync('src/custom/pbcio/Stocks.tsx', 'utf8')
+  expect(source).not.toContain('399300.SZ')
+  expect(source).not.toContain('canonicalEntrySymbol')
+  expect(source).not.toContain('normalizeCompareSymbols')
+  expect(source).not.toContain('LEGACY_INDEX_SYMBOL_ALIASES')
+})
+
+it('replaces the legacy URL only after the backend returns the canonical symbol', async () => {
   await render()
+  await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
   const params = new URLSearchParams(search)
-  expect(params.get('symbol')).toBe(OFFICIAL)
   expect(params.get('tab')).toBe('index')
   expect(params.get('view')).toBe('price')
   expect(params.get('start')).toBe('2026-01-01')
   expect(params.get('end')).toBe('2026-02-01')
   expect(search).not.toContain(ALIAS)
-  // canonical 入参不再触发替换 → 无重定向循环
-  expect(canonicalEntrySymbol(OFFICIAL)).toBe(OFFICIAL)
-})
-
-it('keeps the visible page, comparison set and AI context on the official symbol only', async () => {
-  await render()
   expect(node.textContent).not.toContain(ALIAS)
   expect(node.textContent).toContain(OFFICIAL)
-
-  const context = getResearchContext()
-  expect(context?.symbol).toBe(OFFICIAL)
-  expect(normalizeCompareSymbols(context?.symbols ?? [])).not.toContain(ALIAS)
-
-  await act(async () => button('加入比较')!.click())
-  expect(node.textContent).toContain(OFFICIAL)
-  expect(node.textContent).not.toContain(ALIAS)
-})
-
-it('applies normalization while no model is configured', async () => {
-  await render()
-  expect(button('配置模型后分析')).toBeTruthy()
-  expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL)
   expect(getResearchContext()?.symbol).toBe(OFFICIAL)
 })
 
-it('deduplicates compare selections that contain both historical codes', () => {
-  expect(normalizeCompareSymbols([ALIAS, OFFICIAL])).toEqual([OFFICIAL])
-  expect(normalizeCompareSymbols([OFFICIAL, ALIAS])).toEqual([OFFICIAL])
-  expect(normalizeCompareSymbols([ALIAS, '000905.SH', OFFICIAL])).toEqual([OFFICIAL, '000905.SH'])
-  expect(canonicalEntrySymbol(ALIAS)).toBe(OFFICIAL)
-  expect(canonicalEntrySymbol('000905.SH')).toBe('000905.SH')
+it('keeps the URL untouched when the backend does not return a canonical symbol', async () => {
+  echoCanonical = false
+  await render()
+  await act(async () => Promise.resolve())
+  expect(new URLSearchParams(search).get('symbol')).toBe(ALIAS)
+  expect(button('配置模型后分析')).toBeTruthy()
 })
 
-it('keeps the comparison button disabled when the selection dedupes to one object', async () => {
-  // 边界：原始选择含别名+官方（长度 2），归一后只剩一个对象 → 不得发起双对象比较
-  expect(normalizeCompareSymbols([ALIAS, OFFICIAL])).toEqual([OFFICIAL])
-  expect(canStartNormalizedComparison([ALIAS, OFFICIAL])).toBe(false)
-  expect(canStartNormalizedComparison([OFFICIAL, '000905.SH'])).toBe(true)
-
+it('lets the backend dedupe the compare request and rewrites the set from its official symbols', async () => {
+  echoCanonical = false
   await render()
-  await act(async () => button('加入比较')!.click())
-  const compareButton = button('比较共同区间')!
-  expect(compareButton).toBeTruthy()
-  expect((compareButton as HTMLButtonElement).disabled).toBe(true)
-  expect(mocks.compare).not.toHaveBeenCalled()
-  expect(node.textContent).not.toContain(ALIAS)
+
+  // 别名先进比较集（后端尚未给出 canonical 回应 → 不猜测）
+  await click('加入比较')
+  expect((button('比较共同区间') as HTMLButtonElement).disabled).toBe(true)
+
+  // 展开目录（jsdom 无宽度 → 移动端折叠态），再选择官方对象（目录由后端返回官方行）
+  await click('展开标的目录')
+  let officialRow: HTMLButtonElement | undefined
+  await vi.waitFor(() => {
+    officialRow = [...node.querySelectorAll<HTMLButtonElement>('button')]
+      .find(el => el.textContent?.includes(OFFICIAL) && String(el.className).includes('pbcio-catalog-item'))
+    expect(officialRow).toBeTruthy()
+  })
+  await act(async () => officialRow!.click())
+  await click('加入比较')
+
+  // 原始比较集同时含两个代码，长度 2 放行；请求原样交给后端归一
+  expect((button('比较共同区间') as HTMLButtonElement).disabled).toBe(false)
+  await click('比较共同区间')
+  await vi.waitFor(() => expect(mocks.compare).toHaveBeenCalledTimes(1))
+  expect(mocks.compare.mock.calls[0][0]).toEqual([ALIAS, OFFICIAL])
+
+  // 成功后比较集与 AI 上下文只保留后端返回的官方对象，且不重复
+  await vi.waitFor(() => expect(node.textContent).not.toContain(ALIAS))
+  expect(node.textContent).toContain(OFFICIAL)
+  expect(getResearchContext()?.symbols).toEqual([OFFICIAL])
 })
