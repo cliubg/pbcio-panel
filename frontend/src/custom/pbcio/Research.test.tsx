@@ -2077,3 +2077,32 @@ it('passes a non-default sample bundle from the URL into the request and query k
   })
   expect(spy).toHaveBeenCalledTimes(1)
 })
+
+it('指数根页挂载找指数模块并与页面共用同一候选与研究集', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [
+      { symbol: '000300.SH', name: '沪深300', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+      { symbol: '000905.SH', name: '中证500', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+      { symbol: '399006.SZ', name: '创业板指', market: 'CN', asset_type: 'index', category: '宽基', currency: 'CNY' },
+    ],
+    total: 3,
+  })
+
+  await mount(<IndexResearch />, '/research/indices?market=CN&q=' + encodeURIComponent('宽基'))
+  await vi.waitFor(() => expect(host.textContent).toContain('找指数'))
+
+  expect(host.querySelector('[aria-label="找指数"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="检索条件"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="研究集"]')).not.toBeNull()
+  expect(host.textContent).toContain('3 个候选')
+  expect(host.textContent).toContain('沪深300')
+  expect(host.textContent).toContain('已选 0 / 5 个')
+  expect(host.textContent).toContain('选满 3 个即可建立研究集')
+
+  // 页面 AI 上下文与页面搜索共用同一 query_id
+  const context = getResearchContext()
+  expect(String(context?.filters?.query_id || '')).not.toBe('')
+  expect(context?.asset_type).toBe('index')
+  expect(context?.action_ids).toEqual([])
+  expect(String(context?.filters?.candidate_summary)).toContain('候选指数')
+})
