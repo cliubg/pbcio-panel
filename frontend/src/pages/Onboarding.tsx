@@ -26,7 +26,7 @@ import {
   ExternalLink,
   ChevronDown,
 } from 'lucide-react'
-import { api, type ProviderField } from '@/lib/api'
+import { api, pbcioFirstSuccessUrl, type ProviderField } from '@/lib/api'
 import { getNavigationEntries } from '@/lib/navigation'
 import { pbcioAvailable } from '@/lib/pbcioNavigation'
 import { PBCIO_REPOSITORY_URL } from '@/lib/updateCheck'
@@ -65,23 +65,26 @@ export function Onboarding() {
 
   // 完成向导 —— 写后端标记,使守卫放行
   const complete = useMutation({
-    mutationFn: api.completeOnboarding,
-    onSuccess: (data) => {
+    mutationFn: async (destination: string) => ({
+      destination,
+      settings: await api.completeOnboarding(),
+    }),
+    onSuccess: ({ destination, settings }) => {
       // 用接口返回值同步更新缓存,确保跳转时守卫立即看到 onboarding_completed: true
       // (避免 invalidate 后台重取未返回时, 守卫用旧缓存 false 误重定向回引导页)
       qc.setQueryData(QK.settings, (old: any) =>
-        old ? { ...old, onboarding_completed: data.onboarding_completed } : old,
+        old ? { ...old, onboarding_completed: settings.onboarding_completed } : old,
       )
       qc.invalidateQueries({ queryKey: QK.settings })
-      navigate('/', { replace: true })
+      navigate(destination, { replace: true })
     },
-    onError: () => {
+    onError: (_error, destination) => {
       // 标记失败不应阻塞用户进入面板,仍放行
-      navigate('/', { replace: true })
+      navigate(destination, { replace: true })
     },
   })
 
-  const finish = () => complete.mutate()
+  const finish = (destination = '/') => complete.mutate(destination)
 
   return (
     <div className="relative min-h-full bg-base overflow-hidden flex flex-col">
@@ -145,12 +148,12 @@ export function Onboarding() {
               transition={{ duration: reduceMotion ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
             >
               {step === 0 && <DisclaimerStep isPBCIO={isPBCIO} onNext={() => setStep(1)} />}
-              {step === 1 && <WelcomeStep isPBCIO={isPBCIO} onNext={() => setStep(2)} onSkip={finish} />}
+              {step === 1 && <WelcomeStep isPBCIO={isPBCIO} onNext={() => setStep(2)} onSkip={() => finish()} />}
               {step === 2 && (
                 <DataSourceStep onNext={() => setStep(3)} onBack={() => setStep(1)} />
               )}
               {step === 3 && <ResultStep onNext={() => setStep(4)} onBack={() => setStep(2)} />}
-              {step === 4 && <FinishStep isPBCIO={isPBCIO} onNext={finish} onBack={() => setStep(3)} pending={complete.isPending} />}
+              {step === 4 && <FinishStep isPBCIO={isPBCIO} onNext={() => finish()} onSample={() => finish(pbcioFirstSuccessUrl())} onBack={() => setStep(3)} pending={complete.isPending} />}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -879,7 +882,7 @@ function LinkMark() {
 
 // ===== Step 4: 完成 =====
 
-function FinishStep({ onNext, onBack, pending, isPBCIO }: { onNext: () => void; onBack: () => void; pending: boolean; isPBCIO: boolean }) {
+export function FinishStep({ onNext, onSample, onBack, pending, isPBCIO }: { onNext: () => void; onSample: () => void; onBack: () => void; pending: boolean; isPBCIO: boolean }) {
   const settings = useSettings()
   // 是否已配置 Key(free 或 api_key 都算,None 档算未配置)
   const hasKey = settings.data?.mode === 'free' || settings.data?.mode === 'api_key'
@@ -962,7 +965,7 @@ function FinishStep({ onNext, onBack, pending, isPBCIO }: { onNext: () => void; 
       </div>
 
       {/* 底部操作 */}
-      <div className="mt-8 flex items-center justify-between">
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
         <button
           onClick={onBack}
           className="inline-flex items-center gap-1.5 px-3 h-10 rounded-btn text-sm text-secondary hover:text-foreground transition-colors"
@@ -970,7 +973,15 @@ function FinishStep({ onNext, onBack, pending, isPBCIO }: { onNext: () => void; 
           <ArrowLeft className="h-4 w-4" />
           上一步
         </button>
-        <button
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            onClick={onSample}
+            disabled={pending}
+            className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-accent/40 bg-accent/10 text-sm font-medium text-accent hover:bg-accent/15 disabled:opacity-60 transition-all"
+          >
+            先看离线样本研究
+          </button>
+          <button
           onClick={onNext}
           disabled={pending}
           className="inline-flex items-center gap-2 px-6 h-10 rounded-xl bg-accent text-white text-sm font-semibold shadow-lg shadow-accent/20 hover:bg-accent/90 hover:shadow-accent/30 disabled:opacity-60 transition-all"
@@ -978,6 +989,7 @@ function FinishStep({ onNext, onBack, pending, isPBCIO }: { onNext: () => void; 
           {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
           {pending ? '正在进入…' : '进入面板'}
         </button>
+        </div>
       </div>
     </div>
   )

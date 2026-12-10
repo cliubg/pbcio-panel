@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { EndpointTestDialog } from '@/components/EndpointTestDialog'
-import { api, type ExtDataConfig } from '@/lib/api'
+import { api, pbcioFirstSuccessUrl, type ExtDataConfig } from '@/lib/api'
 import {
   useCapabilities,
   useCapabilityMatrix,
@@ -613,6 +613,12 @@ export function Data() {
         subtitle="数据同步 · 自动更新 · 历史记录"
         right={
           <div className="flex items-center gap-3">
+            <Link
+              to={pbcioFirstSuccessUrl()}
+              className="inline-flex items-center gap-1 rounded-btn border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-xs font-medium text-accent hover:bg-accent/15"
+            >
+              离线样本研究
+            </Link>
             <button
               onClick={() => adjGate.guard(() => startSync.mutate())}
               disabled={isStarting}

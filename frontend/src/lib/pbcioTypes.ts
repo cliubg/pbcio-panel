@@ -71,6 +71,62 @@ export interface ResearchJob {
   child_jobs?: ResearchRow[]
 }
 
+export interface SampleCatalogTask extends ResearchRow {
+  dataset?: string
+  status?: string
+}
+
+export interface SampleCatalog {
+  schema_version: number
+  active_bundle_id: string
+  provider_id: string
+  provider_kind: string
+  data_origin: string
+  as_of: string
+  read_only: boolean
+  network_required: boolean
+  credential_required: boolean
+  tasks: SampleCatalogTask[]
+  health: { status: string }
+}
+
+export interface SampleObservation {
+  schema_version: number
+  data_mode: 'sample'
+  provider_id: string
+  provider_kind: string
+  snapshot_id: string
+  source: string
+  data_origin: 'synthetic'
+  read_only: true
+  dataset: string
+  object: {
+    kind: string
+    id: string
+    market?: string | null
+    currency?: string | null
+  }
+  filters: {
+    asset_type?: string | null
+    symbol?: string | null
+    start_date?: string | null
+    end_date?: string | null
+  }
+  generation: null
+  coverage: {
+    first_date: string | null
+    last_date: string | null
+    rows: number
+    complete: boolean
+  }
+  rows: ResearchRow[]
+  health: {
+    status: string
+    checksum_matched: boolean
+    network_used: boolean
+  }
+}
+
 export interface ResearchObservations {
   symbol: string
   dataset: string

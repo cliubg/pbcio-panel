@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Dashboard } from './Dashboard'
 import { api, type DataStatus } from '@/lib/api'
 
-vi.mock('@/lib/api', () => ({ api: {
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: {
   dataStatus: vi.fn(),
   overviewMarket: vi.fn(async () => ({ emotion: { score: 50, label: '中性' } })),
   dataSources: vi.fn(async () => ({})),
@@ -89,5 +89,8 @@ it('等统计可用后才为真正无数据的新用户弹出引导', async () =
   await tick(5_001)
   expect(host.textContent).toContain('立即获取数据')
   expect(host.textContent).toContain('欢迎首次使用')
+  const sampleLink = host.querySelector('a[aria-label="打开离线样本研究"]')
+  expect(sampleLink).not.toBeNull()
+  expect(sampleLink?.getAttribute('href')).toContain('data_mode=sample')
   expect(sessionStorage.getItem('tf_welcome_shown')).toBe('1')
 })

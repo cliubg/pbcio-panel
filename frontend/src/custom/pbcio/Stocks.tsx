@@ -43,6 +43,7 @@ const SOURCE_LABELS: Record<string, string> = {
   tsp: '本机原生历史',
   tushare: 'Tushare',
   tickflow: 'TickFlow',
+  'pbcio.demo.bundle': '内置演示数据',
   yahoo: 'Yahoo Finance',
   sec: 'SEC',
   csi: '中证指数',
@@ -355,6 +356,114 @@ function comparePointStats(points: { date: string; value: number }[]) {
     returnPct: (values.at(-1)!.value / values[0].value - 1) * 100,
     drawdownPct: drawdownFromValues(values.map(point => point.value)),
   }
+}
+
+function SampleStockResearch({ symbol, start, end }: { symbol: string; start: string; end: string }) {
+  const params = { asset_type: 'stock', symbol, start_date: start, end_date: end }
+  const history = useQuery({
+    queryKey: QK.pbcioSampleObservations('daily', params),
+    queryFn: () => api.pbcioSampleObservations('daily', params),
+    enabled: true,
+  })
+  const rows = history.data?.rows ?? []
+  const closes = rows.map(row => numeric(row.close)).filter((value): value is number => value !== null && value > 0)
+  const periodReturn = closes.length > 1 ? (closes.at(-1)! / closes[0]! - 1) * 100 : null
+  const volatility = annualizedVolatility(rows)
+  const drawdown = drawdownFromValues(closes)
+  const latest = rows.at(-1)
+  const assistant = useAssistantAvailability()
+  const assistantReady = assistant.data?.configured === true
+  const questions = [
+    '这段内置演示日线的区间收益和波动是多少？',
+    '请解释样本数据的来源、截止日和价格口径。',
+    '样本数据能否用于真实投资判断？',
+  ]
+
+  return (
+    <section className="space-y-4" aria-label="离线样本研究">
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-accent/30 bg-accent/[0.06] p-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-semibold text-foreground">{symbol}</h2>
+            <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">sample · synthetic</span>
+          </div>
+          <p className="mt-1 text-xs text-secondary">离线样本研究 · 内置演示数据，不是真实行情；用于无密钥首次研究。</p>
+        </div>
+        <span className="rounded-full bg-elevated px-2.5 py-1 text-xs text-secondary">{history.isLoading ? '读取样本…' : `${rows.length} 行 · 截止 ${history.data?.coverage.last_date || '—'}`}</span>
+      </div>
+
+      <Notice error={history.error} loading={history.isLoading} />
+      {history.error && <Button onClick={() => void history.refetch()}>重试样本</Button>}
+
+      {!!rows.length && <>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">区间收益</div><div className="mt-1 text-base font-semibold">{percent(periodReturn)}</div></div>
+          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">年化波动</div><div className="mt-1 text-base font-semibold">{volatility === null ? '—' : `${volatility.toFixed(2)}%`}</div></div>
+          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">最大回撤</div><div className="mt-1 text-base font-semibold">{percent(drawdown)}</div></div>
+        </div>
+        <LineChart rows={rows} field="close" scope={`pbcio-sample-${symbol}`} unit="内置演示收盘" />
+        <details className="rounded-card border border-border p-3" open>
+          <summary className="cursor-pointer text-sm font-medium text-accent">样本日线与来源</summary>
+          <div className="mt-3"><Records rows={rows.slice().reverse()} columns={[['date', '交易日'], ['close', '收盘价'], ['volume', '成交量'], ['source', '来源'], ['price_basis', '价格口径']]} /></div>
+          <dl className="mt-3 grid gap-1 text-xs text-secondary sm:grid-cols-2">
+            <div>数据模式：sample</div>
+            <div>数据原点：synthetic</div>
+            <div>来源：{sourceLabel(history.data?.source)}</div>
+            <div>截止日：{String(history.data?.coverage.last_date || latest?.date || '—')}</div>
+            <div>Bundle：{history.data?.snapshot_id || 'pbcio-demo-2026-12-01-v1'}</div>
+            <div>只读：是 · 无网络 · 无凭据</div>
+            <div>校验：{history.data?.health.checksum_matched ? '通过' : '待核'}</div>
+            <div>价格口径：{basisLabel(latest?.price_basis)}</div>
+          </dl>
+        </details>
+      </>}
+
+      <section aria-label="页面 AI" className="space-y-3 rounded-card border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-medium text-foreground">页面 AI</h2><span className="text-xs text-secondary">{assistantReady ? '可基于当前样本提问' : '配置模型后可直接运行下方快捷问题'}</span></div>
+        <div className="grid gap-2">
+          {questions.map(question => <Button key={question} disabled={!assistantReady} title={assistantReady ? undefined : '配置模型后方可发送'} onClick={() => assistantReady && openPageAssistant(question)}>{question}</Button>)}
+        </div>
+        {!assistantReady && <Link to="/settings?tab=ai" className="text-sm text-accent underline">去设置页配置</Link>}
+      </section>
+    </section>
+  )
+}
+
+function SampleIndexDiagnostic({ symbol, start, end }: { symbol: string; start: string; end: string }) {
+  const params = { asset_type: 'index', symbol, start_date: start, end_date: end }
+  const history = useQuery({
+    queryKey: QK.pbcioSampleObservations('daily', params),
+    queryFn: () => api.pbcioSampleObservations('daily', params),
+    enabled: true,
+  })
+  const rows = history.data?.rows ?? []
+  const closes = rows.map(row => numeric(row.close)).filter((value): value is number => value !== null && value > 0)
+  const periodReturn = closes.length > 1 ? (closes.at(-1)! / closes[0]! - 1) * 100 : null
+
+  return (
+    <section className="space-y-4" aria-label="指数样本诊断">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-accent/30 bg-accent/[0.06] p-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-semibold text-foreground">{symbol}</h2><span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">sample · synthetic</span></div>
+          <p className="mt-1 text-xs text-secondary">指数样本诊断 · 只读取内置样本日线；不调用恐贪、估值分位、相对强弱或真实来源健康接口。</p>
+        </div>
+        <span className="rounded-full bg-elevated px-2.5 py-1 text-xs text-secondary">{rows.length} 行 · 截止 {history.data?.coverage.last_date || '—'}</span>
+      </div>
+      <Notice error={history.error} loading={history.isLoading} />
+      {history.error && <Button onClick={() => void history.refetch()}>重试样本</Button>}
+      {!!rows.length && <>
+        <div className="rounded-lg border border-border p-3 text-sm text-secondary">
+          样本窗口 {String(history.data?.coverage.first_date || rows[0]?.date || '—')} → {String(history.data?.coverage.last_date || rows.at(-1)?.date || '—')}
+          {periodReturn !== null && <> · 区间收益 {percent(periodReturn)}</>}
+        </div>
+        <LineChart rows={rows} field="close" scope={`pbcio-sample-${symbol}`} unit="内置演示指数点位" />
+        <Records rows={rows.slice().reverse()} columns={[['date', '交易日'], ['close', '收盘点位'], ['source', '来源'], ['price_basis', '价格口径']]} />
+      </>}
+      <div className="rounded-md border border-warning/30 bg-warning/5 p-3 text-xs text-warning">
+        样本不足：22 个交易日不满足恐贪、估值分位和相对强弱的完整历史要求。本页只展示实际样本观察，不显示零值、中性分或伪造结论。
+      </div>
+    </section>
+  )
 }
 
 function useOnlineStatus() {
@@ -883,6 +992,20 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const symbol = params.get('symbol') || ''
   const start = params.get('start') || defaults.start
   const end = params.get('end') || defaults.end
+  const isSample = params.get('data_mode') === 'sample'
+  const bundleId = params.get('bundle_id') || 'pbcio-demo-2026-12-01-v1'
+  const sampleAssetType: 'stock' | 'index' = focus === 'index' || tab === 'index' || tab === 'sector' ? 'index' : 'stock'
+  const sampleParams = {
+    asset_type: sampleAssetType,
+    symbol,
+    start_date: start,
+    end_date: end,
+  }
+  const sampleHistory = useQuery({
+    queryKey: QK.pbcioSampleObservations('daily', sampleParams),
+    queryFn: () => api.pbcioSampleObservations('daily', sampleParams),
+    enabled: isSample && !!symbol,
+  })
   const search = params.get('q') || ''
   const category = params.get('category') || ''
   const exchange = params.get('exchange') || ''
@@ -890,19 +1013,21 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const offset = Number(params.get('offset') || 0)
   const scope = params.get('scope') || 'common'
   const catalogParams = { asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock', market, q: search, category, exchange, security_type: securityType, common_only: tab === 'index' && scope === 'common' && !search && !category ? 1 : 0, offset, limit: 40 }
-  const directory = useQuery({ queryKey: QK.pbcioCatalog(catalogParams), queryFn: () => api.pbcioCatalog(catalogParams), enabled: tab !== 'overview' && tab !== 'basis' })
-  const catalogCoverage = useQuery({ queryKey: QK.pbcioCoverage, queryFn: api.pbcioCoverage, enabled: tab === 'stock' && market === 'CN' && !symbol })
+  const directory = useQuery({ queryKey: QK.pbcioCatalog(catalogParams), queryFn: () => api.pbcioCatalog(catalogParams), enabled: !isSample && tab !== 'overview' && tab !== 'basis' })
+  const catalogCoverage = useQuery({ queryKey: QK.pbcioCoverage, queryFn: api.pbcioCoverage, enabled: !isSample && tab === 'stock' && market === 'CN' && !symbol })
   const selectedQuery = { q: symbol, limit: 20 }
-  const selected = useQuery({ queryKey: QK.pbcioCatalog(selectedQuery), queryFn: () => api.pbcioCatalog(selectedQuery), enabled: !!symbol })
+  const selected = useQuery({ queryKey: QK.pbcioCatalog(selectedQuery), queryFn: () => api.pbcioCatalog(selectedQuery), enabled: !!symbol && !isSample })
   const entity = selected.data?.items.find(row => row.symbol === symbol)
   const directoryEntity = (directory.data?.items ?? []).find(row => row.symbol === symbol)
   const issuerCoverage = directory.data?.issuer_classification
   const quoteParams = { symbol, limit: 2 }
-  const latestQuote = useQuery({ queryKey: QK.pbcioObservations('daily', quoteParams), queryFn: () => api.pbcioObservations('daily', quoteParams), enabled: !!symbol, refetchInterval: 60000 })
+  const latestQuote = useQuery({ queryKey: QK.pbcioObservations('daily', quoteParams), queryFn: () => api.pbcioObservations('daily', quoteParams), enabled: !!symbol && !isSample, refetchInterval: isSample ? false : 60000 })
   // IDX-ALIAS-01 successor：前端不猜映射。旧 URL 先原样请求，只有当后端
   // observations 对同一请求回读出不同的官方 symbol 时，才用 replace 更新地址；
   // 后端没有 canonical 回应时 URL 保持原样。
-  const quotedSymbol = typeof latestQuote.data?.symbol === 'string' ? latestQuote.data.symbol : ''
+  const quotedSymbol = isSample
+    ? String(sampleHistory.data?.object.id || sampleHistory.data?.rows[0]?.symbol || '')
+    : typeof latestQuote.data?.symbol === 'string' ? latestQuote.data.symbol : ''
   useEffect(() => {
     const current = locationParams.get('symbol') || ''
     if (current && quotedSymbol && quotedSymbol !== current) {
@@ -916,7 +1041,10 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   // fail closed：只有后端目录按当前代码返回了同码对象（entity）才视为身份已确认，
   // 才允许把 symbol 写入比较集与页面 AI 上下文；别名查询会命中官方行、find 失败，
   // 因此确认前一律不发布，前端不参与任何判断。
-  const identityConfirmed = Boolean(entity)
+  const sampleIdentityConfirmed = isSample && (
+    sampleHistory.data?.object.id === symbol || sampleHistory.data?.rows[0]?.symbol === symbol
+  )
+  const identityConfirmed = Boolean(entity) || sampleIdentityConfirmed
   const isIndexDetailRoute = focus === 'index' || tab === 'index'
   // 指数详情必须先由后端目录确认同码对象；加载、失败、空目录和非同码响应都 fail closed。
   const identityBlocked = isIndexDetailRoute && !identityConfirmed
@@ -924,7 +1052,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   useEffect(() => {
     if (identityConfirmed && symbol) setConfirmedSymbols(prev => new Set(prev).add(symbol))
   }, [identityConfirmed, symbol])
-  const quote = latestQuote.data?.rows.at(-1)
+  const quote = (isSample ? sampleHistory.data?.rows.at(-1) : latestQuote.data?.rows.at(-1))
   const directoryLatestDate = typeof entity?.latest_date === 'string' && entity.latest_date
     ? entity.latest_date
     : typeof directoryEntity?.latest_date === 'string' && directoryEntity.latest_date
@@ -932,14 +1060,19 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
       : undefined
   const latestPublishedDate = typeof quote?.date === 'string' ? quote.date : directoryLatestDate
   const latestPublishedPending = !latestPublishedDate && (
-    selected.isLoading || selected.isFetching && !selected.data ||
-    latestQuote.isLoading || latestQuote.isFetching && !latestQuote.data
+    isSample
+      ? sampleHistory.isLoading || sampleHistory.isFetching && !sampleHistory.data
+      : selected.isLoading || selected.isFetching && !selected.data ||
+        latestQuote.isLoading || latestQuote.isFetching && !latestQuote.data
   )
-  const latestPublishedError = !latestPublishedDate ? latestQuote.error ?? selected.error : undefined
+  const latestPublishedError = !latestPublishedDate
+    ? isSample ? sampleHistory.error : latestQuote.error ?? selected.error
+    : undefined
   const [benchmark, setBenchmark] = useState('')
   const benchmarkSymbol = benchmark || (market === 'US' ? 'SPX.US' : '000300.SH')
   const [compareSymbols, setCompareSymbols] = useState<string[]>([])
   const isCnStockReference = tab === 'stock' && market === 'CN' && /\.(SH|SZ|BJ)$/.test(symbol)
+  const dataMode = isSample ? 'sample' : 'published'
   const catalogUiState = directory.isLoading ? 'loading' : directory.error ? 'error' : (directory.data?.items.length ?? 0) > 0 ? 'ready' : 'empty'
   const pagePath = tab === 'stock' && market === 'CN'
     ? symbol
@@ -954,11 +1087,13 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
           page_id: 'asset.stock.detail', page: pagePath, domain: '资产研究', asset_type: 'stock', market: 'CN',
           symbol: identityConfirmed ? symbol : undefined,
           symbols: [benchmarkSymbol], start_date: start, end_date: end, currency: String(quote?.currency || entity?.currency || 'CNY'),
-          dataset: 'daily', generation: latestQuote.data?.generation, action_ids: [],
+          dataset: 'daily', generation: isSample ? undefined : latestQuote.data?.generation, action_ids: [],
           filters: {
             tab: 'stock', view: params.get('view') || 'price', price_basis: String(quote?.price_basis || ''),
             source: String(quote?.source || entity?.source || ''), benchmark_symbol: benchmarkSymbol,
-            data_mode: 'published', ui_state: latestQuote.isLoading ? 'loading' : quote ? 'ready' : 'empty',
+            data_mode: dataMode, bundle_id: bundleId, provider_id: isSample ? sampleHistory.data?.provider_id || '' : '',
+            data_origin: isSample ? sampleHistory.data?.data_origin || '' : '', network_required: false, credential_required: false,
+            ui_state: isSample ? (sampleHistory.isLoading ? 'loading' : quote ? 'ready' : 'empty') : (latestQuote.isLoading ? 'loading' : quote ? 'ready' : 'empty'),
           },
         }
       : {
@@ -978,11 +1113,15 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
         filters: {
           tab, category, exchange, security_type: securityType, common_only: !!catalogParams.common_only,
           statement: params.get('statement') || '', source: String(quote?.source || ''),
+          ...(isSample ? {
+            data_mode: 'sample', bundle_id: bundleId, provider_id: sampleHistory.data?.provider_id || '',
+            data_origin: sampleHistory.data?.data_origin || '', network_required: false, credential_required: false,
+          } : {}),
         },
       }
   const stockComparison = useMutation({ mutationFn: () => api.pbcioCompare([symbol, benchmarkSymbol], start, end), onError: actionError })
   const memberQuery = { symbol, end_date: end, limit: 10000 }
-  const members = useQuery({ queryKey: QK.pbcioObservations('index_constituents', memberQuery), queryFn: () => api.pbcioObservations('index_constituents', memberQuery), enabled: !!symbol && params.get('view') === 'members' })
+  const members = useQuery({ queryKey: QK.pbcioObservations('index_constituents', memberQuery), queryFn: () => api.pbcioObservations('index_constituents', memberQuery), enabled: !isSample && !!symbol && params.get('view') === 'members' })
   const favorites = useMutation({ mutationFn: () => api.pbcioFavorite(symbol, true), onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioFavorites }), onError: actionError })
   // 比较请求原样发出，由后端做身份归一与去重；成功后用返回的官方 symbol
   // 回写比较集与页面 AI 上下文，前端不维护任何别名映射。
@@ -1049,7 +1188,15 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
                         : '当前地址对应的研究对象尚未确认，详情已暂停展示。'}</p>
                   {selected.isError && <div className="mt-3"><Button onClick={() => void selected.refetch()}>重试确认</Button></div>}
                 </div>
-              ) : isCnStockReference ? <CnStockResearch
+              ) : isSample && tab === 'stock' && market === 'CN' ? <SampleStockResearch
+                symbol={symbol}
+                start={start}
+                end={end}
+              /> : isSample && (tab === 'index' || tab === 'sector') ? <SampleIndexDiagnostic
+                symbol={symbol}
+                start={start}
+                end={end}
+              /> : isCnStockReference ? <CnStockResearch
               symbol={symbol}
               name={entity?.name || symbol}
               entity={entity}
@@ -1077,7 +1224,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
                   latestAvailableDate={latestPublishedDate}
                   latestAvailableLoading={latestPublishedPending}
                   latestAvailableError={latestPublishedError} />}
-              {focus === 'index' && <IndexAnalysisPanel symbol={symbol} name={entity?.name} start={start} end={end} />}
+              {focus === 'index' && !isSample && <IndexAnalysisPanel symbol={symbol} name={entity?.name} start={start} end={end} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
               {(tab === 'index' || tab === 'sector') && <>

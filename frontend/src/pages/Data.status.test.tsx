@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Data } from './Data'
 import type { DataStatus } from '@/lib/api'
 
-vi.mock('@/lib/api', () => ({ api: {
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: {
   dataStatus: vi.fn(),
   regimeCoverage: vi.fn(async () => ({ rows: 0, earliest_date: null, latest_date: null })),
   pipelineJobs: vi.fn(async () => ({ active_id: null, jobs: [] })),
@@ -109,6 +109,9 @@ it('非 busy 的空库 (stats_pending=false + 统计 null) 判为无数据, 显�
 
   await renderPage()
   expect(host.querySelector('.animate-breath-sync')).not.toBeNull()
+  const sampleLink = host.querySelector('a[href*="data_mode=sample"]')
+  expect(sampleLink).not.toBeNull()
+  expect(sampleLink?.textContent).toContain('离线样本研究')
 })
 
 it('统计后台刷新时每 2 秒重查, 完成后恢复正常轮询间隔', async () => {
