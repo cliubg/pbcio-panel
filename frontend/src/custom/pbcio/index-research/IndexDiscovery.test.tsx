@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import { IndexDiscovery } from './IndexDiscovery'
-import { RESEARCH_SET_STORAGE_KEY } from './domain'
+import { IndexResearch } from '../Stocks'
+import { RESEARCH_SET_STORAGE_KEY, resolveEffectiveWindow } from './domain'
 import type { IndexCoverage, IndexCrossSection } from '@/lib/pbcioTypes'
 
 const assistantStatus = vi.hoisted(() => ({ configured: true }))
@@ -101,7 +102,33 @@ async function mount(path: string) {
   await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
 }
 
+async function mountIndexResearchJourney(path: string) {
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={[path]}>
+      <QueryClientProvider client={client}><IndexResearchJourney /></QueryClientProvider>
+    </MemoryRouter>,
+  ))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+}
+
 const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.includes(label))
+
+function IndexResearchJourney() {
+  const [, setParams] = useSearchParams()
+  const patch = (next: Record<string, string>) => setParams(previous => {
+    const updated = new URLSearchParams(previous)
+    Object.entries(next).forEach(([key, value]) => updated.set(key, value))
+    return updated
+  })
+  return (
+    <>
+      <button type="button" data-testid="switch-index-market" onClick={() => patch({ market: 'HK' })}>切换市场</button>
+      <button type="button" data-testid="switch-index-category" onClick={() => patch({ category: '行业' })}>切换分类</button>
+      <button type="button" data-testid="switch-index-dates" onClick={() => patch({ start: '2026-01-01', end: '2026-06-30' })}>切换日期</button>
+      <IndexResearch />
+    </>
+  )
+}
 
 /** 本模块的目录请求固定 limit=60，用它和页面目录请求区分开。 */
 function discoveryCatalogCalls(): Record<string, string | number>[] {
@@ -137,6 +164,41 @@ it('DISS-T05 零结果显示修正入口且不创建空研究集', async () => {
     action_ids: [],
     filters: { ui_state: 'empty' },
   })
+})
+
+it('架构第四轮：父级切换市场、分类和日期后保留发现态 query filters', async () => {
+  await mountIndexResearchJourney('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  await vi.waitFor(() => expect(host.textContent).toContain('5 个候选'))
+
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  for (const box of boxes.slice(0, 3)) await act(async () => box.click())
+  await act(async () => button('建立研究集')!.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+
+  const before = getResearchContext()
+  expect(before?.page_id).toBe('asset.index.detail')
+  expect(before?.action_ids).toEqual([])
+  const queryId = before?.filters?.query_id
+  const researchSetId = before?.filters?.research_set_id
+  expect(queryId).toBeTruthy()
+  expect(researchSetId).toBeTruthy()
+
+  for (const testId of ['switch-index-market', 'switch-index-category', 'switch-index-dates']) {
+    await act(async () => host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!.click())
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+  }
+
+  const after = getResearchContext()
+  expect(after?.page_id).toBe('asset.index.detail')
+  expect(after?.action_ids).toEqual([])
+  expect(after?.filters?.query_id).toBe(queryId)
+  expect(after?.filters?.research_set_id).toBe(researchSetId)
+  expect(after?.filters?.snapshot_id).toBeTruthy()
+  expect(String(after?.filters?.candidate_summary)).toContain('当前条件')
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
+  const effective = resolveEffectiveWindow('2026-01-01', '2026-06-30', today)
+  expect(after?.start_date).toBe(effective.start)
+  expect(after?.end_date).toBe(effective.end)
 })
 
 it('架构第四轮：查询失败与恢复都保留指数发现页身份和 query filters', async () => {

@@ -9,7 +9,20 @@ import type { ResearchJob } from '@/lib/pbcioTypes'
 import { QK } from '@/lib/queryKeys'
 import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import { NativeResearchSourceDetail, SourceDetail } from './SourceDetail'
+import { Sources } from './SourceManagement'
+import { Settings } from '@/pages/Settings'
 
+const sourceDetailParent = vi.hoisted(() => ({
+  source: null as ManagedDataSourceItem | null,
+  probe: null as { dataset: string; status: 'received'; rows: number; testedAt: string } | null,
+  render: null as (() => unknown) | null,
+}))
+
+vi.mock('@/pages/settings/DataSources', () => ({
+  SettingsDataSourcesPanel: () => typeof sourceDetailParent.render === 'function'
+    ? sourceDetailParent.render()
+    : null,
+}))
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => null }))
 vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssistant: vi.fn(), sendMessage: vi.fn(), useAssistantStore: () => ({ sending: false }) }))
@@ -17,6 +30,9 @@ vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssist
 afterEach(() => {
   vi.restoreAllMocks()
   setResearchContext(null)
+  sourceDetailParent.source = null
+  sourceDetailParent.probe = null
+  sourceDetailParent.render = null
 })
 
 it('gives the assistant the scoped receipt from the original TongdaXin source card', async () => {
@@ -119,6 +135,91 @@ it('keeps data.sources on a high-priority multi-dataset source detail', async ()
   } finally {
     await act(async () => root.unmount())
     client.clear(); host.remove(); setResearchContext(null)
+  }
+})
+
+it('keeps single-dataset source detail filters under the full Settings parent', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:single', source_name: 'single', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '单数据集来源', datasets: ['daily'], dataset_labels: { daily: '日线' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+  }
+  sourceDetailParent.source = source
+  sourceDetailParent.probe = { dataset: 'daily', status: 'received', rows: 2, testedAt: '2026-12-11T03:00:00Z' }
+  sourceDetailParent.render = () => <SourceDetail source={source} refresh={() => {}} nativeProbe={sourceDetailParent.probe ?? undefined} />
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/settings?tab=data-sources&source=single']}>
+        <QueryClientProvider client={client}><Settings /></QueryClientProvider>
+      </MemoryRouter>,
+    ))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+    expect(getResearchContext()).toMatchObject({
+      route: '/settings',
+      page_id: 'settings.workspace',
+      action_ids: [],
+      dataset: 'sources',
+      filters: {
+        source: 'single',
+        test_dataset: 'daily',
+        test_status: 'received',
+        test_sample_rows: 2,
+        tested_at: '2026-12-11T03:00:00Z',
+      },
+    })
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove(); setResearchContext(null)
+    sourceDetailParent.source = null
+    sourceDetailParent.probe = null
+    sourceDetailParent.render = null
+  }
+})
+
+it('keeps three-dataset source detail filters under the full Sources parent', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:triple', source_name: 'triple', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '三数据集来源', datasets: ['daily', 'fund_nav', 'index_valuation'],
+    dataset_labels: { daily: '日线', fund_nav: '基金净值', index_valuation: '指数估值' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+  }
+  sourceDetailParent.source = source
+  sourceDetailParent.probe = { dataset: 'fund_nav', status: 'received', rows: 5, testedAt: '2026-12-11T04:00:00Z' }
+  sourceDetailParent.render = () => <SourceDetail source={source} refresh={() => {}} nativeProbe={sourceDetailParent.probe ?? undefined} />
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/research/sources?source=triple']}>
+        <QueryClientProvider client={client}><Sources /></QueryClientProvider>
+      </MemoryRouter>,
+    ))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+    expect(getResearchContext()).toMatchObject({
+      route: '/research/sources',
+      page_id: 'data.sources',
+      action_ids: [],
+      dataset: 'sources',
+      filters: {
+        source: 'triple',
+        test_dataset: 'fund_nav',
+        test_status: 'received',
+        test_sample_rows: 5,
+        tested_at: '2026-12-11T04:00:00Z',
+      },
+    })
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove(); setResearchContext(null)
+    sourceDetailParent.source = null
+    sourceDetailParent.probe = null
+    sourceDetailParent.render = null
   }
 })
 

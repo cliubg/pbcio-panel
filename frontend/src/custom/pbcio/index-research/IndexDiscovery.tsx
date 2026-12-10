@@ -293,7 +293,7 @@ export function IndexDiscovery() {
       candidate_summary: summary.join(' '),
       ui_state: catalog.isLoading ? 'loading' : catalog.error ? 'error' : response?.candidates.length ? 'ready' : 'empty',
     },
-  }, hasQuery, 3)
+  }, hasQuery, 4)
 
   const questions = [
     '当前这些候选指数在同区间的表现和波动有什么差别？',
