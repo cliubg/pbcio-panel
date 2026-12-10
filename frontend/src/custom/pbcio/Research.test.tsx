@@ -1578,6 +1578,222 @@ it('shows a matched individual-bond reference and clears it when the selected be
   expect(getResearchContext()).toMatchObject({ filters: { benchmark_symbol: 'CFETS_CDB.CN' } })
 })
 
+function installBondCurveFixture({ configured = true }: { configured?: boolean } = {}) {
+  assistantClient.status = { configured, provider: configured ? 'test' : '', model: configured ? 'test' : '', supports_tools: configured }
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [
+      { symbol: 'CFETS_CGB.CN', name: '中国国债（CFETS）', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },
+      { symbol: 'MTN_AAA.CN', name: 'AAA 中短期票据（中债）', type: 'yield', source: 'chinabond', currency: 'CNY', market: 'CN', asset_type: 'series' },
+      { symbol: 'CGB.CN', name: '中国国债（中债）', type: 'yield', source: 'chinabond', currency: 'CNY', market: 'CN', asset_type: 'series' },
+    ],
+    total: 3,
+  })
+  vi.mocked(api.pbcioObservations).mockImplementation(async (dataset, params = {}) => {
+    if (dataset !== 'yield_curve') return { symbol: String(params.symbol || ''), dataset, rows: [], summary: {}, generation: 9 }
+    const rows = [
+      { date: '2026-12-03', term_years: 3, value: 0.0178, definition: 'CGB 3Y', source: 'chinabond', frequency: 'daily' },
+      { date: '2026-12-04', term_years: 3, value: 0.0181, definition: 'CGB 3Y', source: 'chinabond', frequency: 'daily' },
+      { date: '2026-12-04', term_years: 5, value: 0.0192, definition: 'CGB 5Y', source: 'chinabond', frequency: 'daily' },
+    ]
+    const filtered = params.term_years === undefined ? rows : rows.filter(row => row.term_years === Number(params.term_years))
+    return {
+      symbol: String(params.symbol || 'CFETS_CGB.CN'), dataset, rows: filtered, source: 'chinabond', generation: 9,
+      summary: {
+        count: filtered.length, start_date: filtered[0]?.date || '', end_date: filtered.at(-1)?.date || '',
+        last: filtered.at(-1)?.value, change: filtered.length > 1 ? Number(filtered.at(-1)?.value) - Number(filtered[0]?.value) : 0,
+      },
+    }
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{
+      name: 'chinabond', display_name: '中债估值', datasets: ['yield_curve'], config_fields: [], config: {},
+      enabled: true, configured: true,
+      issues: [{ id: 'yield-gap', status: 'open', symbol: 'CFETS_CGB.CN', message: '曲线文件尚未同步' }],
+    }],
+    routes: { yield_curve: 'chinabond' }, schedules: [], generation: 9,
+  })
+}
+
+function bondAiButton(title: string) {
+  return [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI 问题"] button')]
+    .find(button => button.textContent === title)
+}
+
+it('renders the bond reference structure in order with an empty action allowlist', async () => {
+  installBondCurveFixture()
+  await mount(<Assets />, '/research/bonds?term=3&start=2026-12-01&end=2026-12-07')
+
+  const labels = ['研究对象与条件', '当前结论', '主图与证据', '来源与覆盖', '页面 AI', '页面动作']
+  const sections = labels.map(label => host.querySelector(`section[aria-label="${label}"]`))
+  expect(sections.every(Boolean)).toBe(true)
+  const positions = sections.map(section => [...host.querySelectorAll('section')].indexOf(section as HTMLElement))
+  expect(positions).toEqual([...positions].sort((left, right) => left - right))
+
+  expect(getResearchContext()).toMatchObject({ action_ids: [] })
+  expect(getResearchContext()).not.toHaveProperty('page_id')
+  const coverage = host.querySelector('section[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('中债估值')
+  expect(coverage.textContent).toContain('2026-12-04')
+  expect(coverage.textContent).toContain('日频')
+  expect(coverage.textContent).toContain('数据版本')
+  expect(coverage.textContent).toContain('9')
+  expect(coverage.textContent).toContain('曲线文件尚未同步')
+  expect(host.querySelector('section[aria-label="页面动作"]')?.textContent).toContain('本页无写入动作')
+  expect(host.querySelectorAll('[aria-label="页面 AI 问题"] button')).toHaveLength(2)
+})
+
+it('keeps BQ2 prompt on the current credit, benchmark, term and explicit same-basis words', async () => {
+  installBondCurveFixture()
+  vi.spyOn(api, 'pbcioSpread').mockResolvedValue({
+    rows: [{
+      date: '2026-02-20', value: 42, credit_yield: 0.024, benchmark_yield: 0.0198,
+      curve_provider: '中债估值', source: 'chinabond',
+    }],
+    summary: { count: 1, start_date: '2026-02-20', end_date: '2026-02-20', last: 42, change: 0 },
+    generation: 11,
+  })
+  await mount(<Assets />, '/research/bonds?tab=spread&credit=MTN_AAA.CN&benchmark=CGB.CN&term=5&base_term=5&start=2026-01-01&end=2026-03-01')
+
+  const prompt = bondAiButton('同口径利差如何变化')?.getAttribute('data-prompt') || ''
+  expect(prompt).toContain('同日期')
+  expect(prompt).toContain('同编制方')
+  expect(prompt).toContain('同期限')
+  expect(prompt).toContain('MTN_AAA.CN')
+  expect(prompt).toContain('CGB.CN')
+  expect(prompt).toContain('5 年')
+  expect(prompt).toContain('2026-01-01')
+  expect(prompt).toContain('2026-03-01')
+  expect(host.textContent).not.toContain('债券市场怎么看')
+  expect(host.textContent).not.toContain('未来利率会怎样')
+})
+
+it('keeps BQ4 prompt on the selected bond, benchmark, term and explicit same-basis words', async () => {
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol: 'SAMPLE.IB', dataset, generation: 3, summary: {}, source: 'ifind',
+    rows: dataset === 'bond_profiles'
+      ? [{ name: '合成中票', issuer: '合成发行人', type: '中期票据', coupon_rate_ratio: 0.023, rating: 'AAA' }]
+      : dataset === 'bond_valuation'
+        ? [{ date: '2026-01-05', value: 0.021, unit: 'ratio', valuation_kind: 'valuation', valuation_provider: 'ChinaBond', source: 'ifind' }]
+        : [],
+  }))
+  vi.spyOn(api, 'pbcioBondSpread').mockResolvedValue({
+    symbol: 'SAMPLE.IB', benchmark_symbol: 'CGB.CN', generation: 4, summary: { count: 1 },
+    rows: [{
+      date: '2026-01-05', value: 40, bond_yield: 0.021, benchmark_yield: 0.017,
+      remaining_years: 2, lower_term: 1, upper_term: 3, lower_yield: 0.016, upper_yield: 0.018,
+      source: 'ifind', benchmark_source: 'chinabond', curve_provider: 'ChinaBond',
+    }],
+    gaps: [],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [
+      { name: 'ifind', display_name: '同花顺 iFinD', datasets: ['bond_valuation'], config_fields: [], config: {}, enabled: true, configured: true },
+      { name: 'chinabond', display_name: '中债估值', datasets: ['yield_curve'], config_fields: [], config: {}, enabled: true, configured: true },
+    ],
+    routes: {}, schedules: [], generation: 4,
+  })
+  await mount(<Assets />, '/research/bonds?tab=bond&bond=SAMPLE.IB&start=2026-01-05&end=2026-01-07')
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+
+  const prompt = bondAiButton('个券参考利差依据')?.getAttribute('data-prompt') || ''
+  expect(prompt).toContain('同日期')
+  expect(prompt).toContain('同编制方')
+  expect(prompt).toContain('同期限')
+  expect(prompt).toContain('SAMPLE.IB')
+  expect(prompt).toContain('CGB.CN')
+  expect(prompt).toContain('2 年')
+  expect(prompt).toContain('2026-01-05')
+  expect(prompt).toContain('2026-01-07')
+  expect(host.querySelectorAll('[aria-label="页面 AI 问题"] button')).toHaveLength(2)
+})
+
+it('shows bond AI previews without a model and keeps them disabled with a configuration entry', async () => {
+  installBondCurveFixture({ configured: false })
+  await mount(<Assets />, '/research/bonds?term=3&start=2026-12-01&end=2026-12-07')
+
+  const questions = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI 问题"] button')]
+  expect(questions).toHaveLength(2)
+  expect(questions.every(button => button.disabled)).toBe(true)
+  expect(questions.every(button => button.className.includes('w-full') && button.className.includes('whitespace-normal'))).toBe(true)
+  expect(host.querySelector('a[href="/settings?tab=ai"]')?.textContent).toBe('去配置模型')
+  expect(host.textContent).toContain('配置模型后可运行下方问题')
+  expect(host.textContent).toContain('中债估值')
+})
+
+it('disables bond AI questions while the published page context is switching tabs', async () => {
+  installBondCurveFixture()
+  await mount(<Assets />, '/research/bonds?term=3')
+  const question = bondAiButton('当前期限收益率如何变化')!
+  expect(question.disabled).toBe(false)
+
+  await act(async () => setResearchContext({
+    route: '/research/bonds', page: '资产研究 / 债券', domain: '资产研究', asset_type: 'bond',
+    symbol: 'OTHER.CN', filters: { tab: 'spread' },
+  }))
+  expect(question.disabled).toBe(true)
+  expect(host.textContent).toContain('正在同步当前页面的 AI 上下文')
+})
+
+it('does not request or display cross-compiler spread when the benchmark is incompatible', async () => {
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({
+    items: [
+      { symbol: 'MTN_AAA.CN', name: 'AAA 中票', type: 'yield', source: 'chinabond', currency: 'CNY', market: 'CN', asset_type: 'series' },
+      { symbol: 'CFETS_CGB.CN', name: 'CFETS 国债', type: 'yield', source: 'chinamoney', currency: 'CNY', market: 'CN', asset_type: 'series' },
+    ],
+    total: 2,
+  })
+  const spread = vi.spyOn(api, 'pbcioSpread').mockResolvedValue({ rows: [{ date: '2026-01-05', value: 99 }] })
+  await mount(<Assets />, '/research/bonds?tab=spread&credit=MTN_AAA.CN&benchmark=CFETS_CGB.CN&start=2026-01-01&end=2026-01-07')
+
+  expect(spread).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('当前两端口径不兼容')
+  expect(host.textContent).toContain('未计算或展示跨编制方利差')
+  expect(bondAiButton('同口径利差如何变化')?.disabled).toBe(true)
+})
+
+it('retries only the failed bond module while preserving successful curve evidence', async () => {
+  let tenorCalls = 0
+  vi.mocked(api.pbcioObservations).mockImplementation(async (dataset, params = {}) => {
+    if (dataset === 'yield_curve' && Number(params.term_years) === 3 && tenorCalls++ === 0) {
+      throw new Error('期限历史暂不可用')
+    }
+    const rows = [
+      { date: '2026-12-04', term_years: 3, value: 0.0181, definition: 'CGB 3Y', source: 'chinabond', frequency: 'daily' },
+      { date: '2026-12-04', term_years: 5, value: 0.0192, definition: 'CGB 5Y', source: 'chinabond', frequency: 'daily' },
+    ]
+    return {
+      symbol: String(params.symbol || 'CFETS_CGB.CN'), dataset, rows, source: 'chinabond', generation: 9,
+      summary: { count: rows.length, start_date: rows[0].date, end_date: rows.at(-1)!.date, last: rows.at(-1)!.value, change: 0 },
+    }
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'chinabond', display_name: '中债估值', datasets: ['yield_curve'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 9,
+  })
+  await mount(<Assets />, '/research/bonds?term=3&start=2026-12-01&end=2026-12-07')
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+
+  expect(host.textContent).toContain('期限历史暂不可用')
+  expect(host.querySelector('section[aria-label="主图与证据"]')?.textContent).toContain('收益率')
+  const retry = [...host.querySelectorAll('button')].find(button => button.textContent === '重试所选期限历史')!
+  expect(retry).toBeTruthy()
+  const before = tenorCalls
+  await act(async () => retry.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  expect(tenorCalls).toBeGreaterThan(before)
+  expect(host.textContent).not.toContain('期限历史暂不可用')
+})
+
+it.each(['/research/fx?symbol=DEXCHUS', '/research/commodities?symbol=DCOILWTICO'])(
+  'keeps the new bond reference sections out of %s',
+  async path => {
+    await mount(<Assets />, path)
+    for (const label of ['研究对象与条件', '当前结论', '主图与证据', '来源与覆盖', '页面 AI', '页面动作']) {
+      expect(host.querySelector(`section[aria-label="${label}"]`)).toBeNull()
+    }
+  },
+)
+
 it.each([null, 10])('keeps weekly quantity unknown when an observation has no standardized volume (%s)', async quantity => {
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })
   vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({ symbol: 'AAPL.US', dataset, summary: {}, generation: 1, rows: dataset === 'daily' ? [

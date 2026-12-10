@@ -3,11 +3,13 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import type { ResearchSource } from '@/lib/pbcioTypes'
+import { useResearchContext } from '@/lib/researchContext'
+import type { ResearchRow, ResearchSource } from '@/lib/pbcioTypes'
 import { canonicalCurve, curveCompiler, curveFamily, formatCurveTerm, isCurve } from './curveChoices'
 import {
-  Button, ComparisonChart, DateRange, inputClass, initialDates, LineChart, Notice, Records, ResearchHeader,
-  Tabs, WindowSummary, YieldCurveChart, actionError, displayValue, usePageContext, useSelection,
+  ActionableError, Button, ComparisonChart, DateRange, Metrics, buttonClass, inputClass, initialDates, LineChart,
+  Notice, Records, ResearchHeader, Tabs, WindowSummary, YieldCurveChart, actionError, displayValue,
+  openPageAssistant, useAssistantAvailability, usePageContext, useSelection,
 } from './ui'
 
 const CURVES = [
@@ -18,6 +20,138 @@ const CURVES = [
 const BOND_BENCHMARKS = CURVES.filter(([symbol]) => ['CGB.CN', 'CFETS_CGB.CN', 'CFETS_CDB.CN', 'CHINABOND_CDB.CN'].includes(symbol))
 const COMMODITIES = [['DCOILWTICO', 'WTI 库欣现货'], ['DCOILBRENTEU', 'Brent 现货'], ['XAUUSD.FXCM', '黄金现货买入报价'], ['XAGUSD.FXCM', '白银现货买入报价']] as const
 const FX = [['DEXCHUS', '美元兑人民币（纽约时点）'], ['CFETS_USDCNY.CN', '美元兑人民币中间价'], ['CFETS_RMB.CN', 'CFETS 人民币汇率指数'], ['DXY', 'ICE 美元指数']] as const
+
+type BondQuestion = { id: string; title: string; prompt: string }
+type BondQueryError = { title: string; error: unknown; retry: () => void }
+
+function sourceLinkFor(dataset: string, source: string, symbol: string, start: string, end: string) {
+  return '/research/sources?' + new URLSearchParams({
+    dataset, ...(source ? { source } : {}), ...(symbol ? { symbol } : {}), start_date: start, end_date: end,
+  })
+}
+
+function sourceQuestion(dataset: string, objectLabel: string, sourceLabel: string, generation: unknown, start: string, end: string): BondQuestion {
+  return {
+    id: 'source',
+    title: '当前来源与缺口',
+    prompt: `检查当前数据集 ${dataset}（对象 ${objectLabel}，区间 ${start} 至 ${end}，来源 ${sourceLabel || '未返回'}，数据版本 ${generation ?? '未返回'}）的来源、最新发布日期、覆盖与已登记问题，说明缺口和补数入口；只用当前页面同源数据，不调用其他资产页面或旧报告路径。`,
+  }
+}
+
+function BondQueryErrors({ errors }: { errors: BondQueryError[] }) {
+  return <>{errors.filter(item => item.error).map(item => (
+    <div key={item.title} className="space-y-2">
+      <ActionableError title={item.title} action="可单独重试当前查询，已成功的模块不会被清空。" error={item.error} />
+      <Button onClick={item.retry}>重试{item.title}</Button>
+    </div>
+  ))}</>
+}
+
+function BondSourceCoverage({ dataset, datasetLabel, sourceLabel, latestDate, frequency, definition, generation, issues = [], gaps = [], errors = [], loading = false, empty, source, symbol, start, end }: {
+  dataset: string
+  datasetLabel?: string
+  sourceLabel: string
+  latestDate?: string
+  frequency?: string
+  definition?: string
+  generation?: unknown
+  issues?: ResearchRow[]
+  gaps?: ResearchRow[]
+  errors?: BondQueryError[]
+  loading?: boolean
+  empty?: string
+  source?: string
+  symbol?: string
+  start: string
+  end: string
+}) {
+  const hasError = errors.some(item => item.error)
+  return (
+    <section aria-label="来源与覆盖" className="space-y-3 rounded-lg border border-border p-3">
+      <h2 className="font-medium">来源与覆盖</h2>
+      <Metrics items={[
+        { label: '数据集', value: datasetLabel || dataset },
+        { label: '来源', value: sourceLabel || '未返回' },
+        { label: '最新实际观察日', value: latestDate || '—' },
+        { label: '频率', value: frequency || '—' },
+        { label: '数据版本', value: generation === undefined || generation === null ? '—' : String(generation) },
+      ]} />
+      {definition && <p className="text-xs text-secondary">口径 {definition}</p>}
+      {issues.map(issue => <Notice key={String(issue.id || issue.symbol)} error={String(issue.message || '该来源存在已登记数据问题，请查看数据源管理。')} />)}
+      {!!gaps.length && (
+        <details className="rounded-md border border-border p-3" open={!latestDate}>
+          <summary className="cursor-pointer text-sm font-medium">{gaps.length} 日无法计算</summary>
+          <div className="mt-3"><Records rows={gaps.slice(-30).reverse()} columns={[['date', '观测日'], ['reason', '缺失原因']]} /></div>
+        </details>
+      )}
+      <BondQueryErrors errors={errors} />
+      {!hasError && <Notice loading={loading} empty={empty} />}
+      <div className="flex flex-wrap gap-3 text-sm">
+        <Link className="text-accent underline" to={sourceLinkFor(dataset, source || '', symbol || '', start, end)}>来源与更新</Link>
+        <Link className="text-accent underline" to={'/research/sources?dataset=' + encodeURIComponent(dataset)}>查看缺口与补数</Link>
+      </div>
+    </section>
+  )
+}
+
+function BondPageAi({ questions, contextReady, loading = false, error, blockedReason }: {
+  questions: BondQuestion[]
+  contextReady: boolean
+  loading?: boolean
+  error?: unknown
+  blockedReason?: string
+}) {
+  const assistant = useAssistantAvailability()
+  const assistantReady = assistant.data?.configured === true
+  const blocked = blockedReason || (!assistantReady
+    ? '配置模型后可运行下方问题；问题预览仍可查看。'
+    : !contextReady
+      ? '正在同步当前页面的 AI 上下文…'
+      : loading
+        ? '当前数据仍在读取，问题暂不可发送。'
+        : error
+          ? '当前查询失败，修复或重试后再发送问题。'
+          : '基于当前对象、日期和已发布数据提问')
+  return (
+    <section aria-label="页面 AI" className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-medium">页面 AI</h2>
+        <span className="text-xs text-secondary">{blocked}</span>
+      </div>
+      <div aria-label="页面 AI 问题" className="grid gap-2">
+        {questions.map(question => (
+          <button
+            key={question.id}
+            type="button"
+            data-prompt={question.prompt}
+            className={`${buttonClass} min-h-11 w-full justify-start whitespace-normal text-left`}
+            disabled={!assistantReady || !contextReady || loading || !!error || !!blockedReason}
+            title={blockedReason || (!assistantReady ? '配置模型后方可发送' : !contextReady ? '正在同步当前页面 AI 上下文' : loading ? '当前数据仍在读取' : error ? '当前查询失败' : undefined)}
+            onClick={() => assistantReady && contextReady && !loading && !error && openPageAssistant(question.prompt)}
+          >
+            {question.title}
+          </button>
+        ))}
+      </div>
+      {!assistantReady && (
+        <Link className="text-sm text-accent underline" to="/settings?tab=ai">去配置模型</Link>
+      )}
+    </section>
+  )
+}
+
+function BondActions({ source, dataset, symbol, start, end }: { source?: string; dataset: string; symbol?: string; start: string; end: string }) {
+  return (
+    <section aria-label="页面动作" className="space-y-2 rounded-lg border border-border p-3 text-sm">
+      <h2 className="font-medium">可以继续</h2>
+      <p className="text-secondary">本页无写入动作。可查看来源与更新，或前往数据管理处理缺口。</p>
+      <div className="flex flex-wrap gap-3">
+        <Link className="text-accent underline" to={sourceLinkFor(dataset, source || '', symbol || '', start, end)}>来源与更新</Link>
+        <Link className="text-accent underline" to={'/research/sources?dataset=' + encodeURIComponent(dataset)}>补数入口</Link>
+      </div>
+    </section>
+  )
+}
 
 export function Assets() {
   const location = useLocation()
@@ -60,7 +194,12 @@ export function Assets() {
   const tenorQuery = { ...lookup, term_years: term }
   const tenorHistory = useQuery({ queryKey: QK.pbcioObservations('yield_curve', tenorQuery), queryFn: () => api.pbcioObservations('yield_curve', tenorQuery), enabled: kind === 'bonds' && tab === 'curve', refetchInterval: 60000 })
   const spreadParams = { credit_symbol: credit, benchmark_symbol: spreadKind === 'term' ? credit : benchmark, term_years: term, benchmark_term_years: baseTerm, start_date: start, end_date: end }
-  const spread = useQuery({ queryKey: QK.pbcioSpread(spreadParams), queryFn: () => api.pbcioSpread(spreadParams), enabled: kind === 'bonds' && tab === 'spread', refetchInterval: 60000 })
+  const spread = useQuery({
+    queryKey: QK.pbcioSpread(spreadParams),
+    queryFn: () => api.pbcioSpread(spreadParams),
+    enabled: kind === 'bonds' && tab === 'spread' && (spreadKind === 'term' || benchmarkCompatible),
+    refetchInterval: 60000,
+  })
   const all = observations.data?.rows ?? []
   const dates = [...new Set(all.map(row => String(row.date)))].sort().reverse()
   const curveDate = params.get('date') || dates[0] || ''
@@ -77,62 +216,180 @@ export function Assets() {
   const currentSource = sourceStatus.data?.sources.find(source => source.name === observationSource)
   const issues = currentSource?.issues?.filter(issue => issue.status === 'open' && (!issue.symbol || issue.symbol === symbol)) || []
   const provenance = <div className="space-y-2 text-xs leading-6 text-secondary"><p>来源 {currentSource?.display_name || displayValue(observationSource)} · 实际观察日 {displayValue(latestObservation?.date)}{latestObservation?.frequency ? ' · ' + (({ daily: '日频', weekly: '周频', monthly: '月频' } as Record<string, string>)[String(latestObservation.frequency)] || String(latestObservation.frequency)) : ''}</p>{Boolean(latestObservation?.definition ?? latestObservation?.name) && <p>口径 {displayValue(latestObservation?.definition ?? latestObservation?.name)}</p>}{kind === 'bonds' && !tenor.length && <p>所选期限尚无已发布历史</p>}{issues.map(issue => <Notice key={String(issue.id || issue.symbol)} error={String(issue.message || '该来源存在已登记数据问题，请查看数据源管理。')} />)}</div>
+  const liveResearchContext = useResearchContext()
+  const expectedContextSymbol = tab === 'spread' ? credit : tab === 'bond' ? params.get('bond') || '' : symbol
+  const contextReady = liveResearchContext?.route === location.pathname
+    && liveResearchContext?.filters?.tab === tab
+    && (!expectedContextSymbol || liveResearchContext?.symbol === expectedContextSymbol)
+  const curveLabel = curves.find(([id]) => id === symbol)?.[1] || symbol
+  const creditLabel = curves.find(([id]) => id === credit)?.[1] || credit
+  const benchmarkLabel = curves.find(([id]) => id === benchmark)?.[1] || benchmark
+  const sourceLabel = currentSource?.display_name || displayValue(observationSource)
+  const frequencyLabel = latestObservation?.frequency
+    ? (({ daily: '日频', weekly: '周频', monthly: '月频' } as Record<string, string>)[String(latestObservation.frequency)] || String(latestObservation.frequency))
+    : ''
+  const spreadLatest = spread.data?.rows.at(-1)
+  const curveErrors: BondQueryError[] = [
+    { title: '收益率曲线', error: observations.error, retry: () => { void observations.refetch() } },
+    { title: '所选期限历史', error: tenorHistory.error, retry: () => { void tenorHistory.refetch() } },
+  ]
+  const spreadErrors: BondQueryError[] = [
+    { title: '信用利差', error: spread.error, retry: () => { void spread.refetch() } },
+  ]
+  const curveQuestion: BondQuestion = {
+    id: 'curve',
+    title: '当前期限收益率如何变化',
+    prompt: `仅使用当前页面所选曲线 ${curveLabel}（${symbol}，编制方 ${String(latestObservation?.source || currentSource?.name || '未返回')}）与期限 ${term} 年、区间 ${start} 至 ${end} 的已发布数据，说明该期限收益率的区间变化、最新观察日 ${latestObservation?.date || '未返回'} 与数据版本 ${tenorHistory.data?.generation ?? observations.data?.generation ?? '未返回'}；不得跨曲线、跨期限补数，缺口单独列出。`,
+  }
+  const spreadQuestion: BondQuestion = {
+    id: 'spread',
+    title: '同口径利差如何变化',
+    prompt: `仅比较当前 ${creditLabel}（${credit}）与 ${benchmarkLabel}（${benchmark}）在同日期、同编制方、同期限 ${term} 年（基准期限 ${baseTerm} 年）的已发布收益率，区间 ${start} 至 ${end}，说明利差区间变化与最新共同观察日 ${spreadLatest?.date || '未返回'}；两端任一缺失的日期列为不可计算并给原因，不做跨编制方或跨日期对齐。`,
+  }
+  const sourceBondQuestion = sourceQuestion(
+    tab === 'spread' ? 'credit_spread' : 'yield_curve',
+    tab === 'spread' ? `${creditLabel} 对 ${benchmarkLabel}` : curveLabel,
+    sourceLabel,
+    tab === 'spread' ? spread.data?.generation : tenorHistory.data?.generation ?? observations.data?.generation,
+    start,
+    end,
+  )
+  const spreadCompatible = spreadKind === 'term' || benchmarkCompatible
+
   return <>
     <ResearchHeader title={title} path={'资产研究 / ' + title} context={{
       domain: '资产研究', asset_type: kind, symbol: tab === 'spread' ? credit : symbol, start_date: start, end_date: end,
       symbols: compareSymbols, dataset: kind === 'bonds' ? 'yield_curve' : 'series', filters: { tab, term_years: term, curve_date: curveDate, benchmark_symbol: spreadParams.benchmark_symbol, benchmark_term_years: baseTerm, spread_kind: spreadKind, source: String((tab === 'spread' ? spread.data?.rows.at(-1)?.source : latestObservation?.source) || '') },
       generation: tab === 'spread' ? spread.data?.generation : observations.data?.generation,
+      action_ids: [],
     }} />
     <div className="pbcio-body space-y-5">
-      {kind === 'bonds' && <Tabs value={tab} choices={[['curve', '利率曲线'], ['spread', '信用利差'], ['bond', '个券查询']]} onChange={value => update({ tab: value })} />}
-      <DateRange start={start} end={end} onChange={update} />
-      {kind === 'bonds' && tab === 'spread' ? <>
-        <Tabs value={spreadKind} choices={[['credit', '信用与政策债利差'], ['rating', '等级差'], ['term', '期限差']]} onChange={value => update({ spread_kind: value, ...(value === 'rating' ? { credit: 'CFETS_MTN_AA.CN', benchmark: 'CFETS_MTN_AAA.CN' } : value === 'term' ? { credit: 'CFETS_MTN_AAA.CN' } : { credit: 'CFETS_MTN_AAA.CN', benchmark: 'CFETS_CGB.CN' }) })} />
-        <div className="pbcio-controls pbcio-spread-controls">
-          <label>研究曲线 <select aria-label="研究曲线" className={inputClass} value={credit} onChange={event => {
-            const next = event.target.value
-            const source = curveCompiler(next, directory.data?.items ?? [])
-            const candidates = curves.filter(([id]) => curveCompiler(id, directory.data?.items ?? []) === source && id !== 'UST.US' && (spreadKind !== 'rating' || curveFamily(id, directory.data?.items ?? []) === curveFamily(next, directory.data?.items ?? [])))
-            update({ credit: next, benchmark: spreadKind === 'rating' ? candidates.find(([id]) => id !== next)?.[0] || next : source === 'chinamoney' ? 'CFETS_CGB.CN' : 'CGB.CN' })
-          }}>
-            {curves.filter(([id]) => id !== 'UST.US' && !/CGB/.test(id) && (spreadKind !== 'rating' || /AAA|AA/.test(id))).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select></label>
-          {spreadKind !== 'term' && <label className="text-sm">基准 <select className={inputClass} value={benchmark} onChange={event => update({ benchmark: event.target.value })}>
-            {!benchmarkCompatible && <option value={benchmark}>当前基准（编制方或曲线族不兼容）</option>}{benchmarks.map(([id, label]) => <option value={id} key={id}>{label}</option>)}
-          </select></label>}
-          <TermSelect term={term} onChange={value => update({ term: value })} />
-          {spreadKind === 'term' && <label className="text-sm">基准期限 <select className={inputClass} value={baseTerm} onChange={event => update({ base_term: event.target.value })}>{[1, 2, 3, 5, 7, 10].map(value => <option key={value} value={value}>{value}年</option>)}</select></label>}
-        </div>
-        {spreadKind !== 'term' && !benchmarkCompatible && <div className="flex flex-wrap items-center gap-3 text-sm text-secondary"><span>当前两端口径不兼容，请选择同编制方、同币种的基准。</span><Button onClick={() => update({ benchmark: spreadKind === 'rating' ? benchmarks.find(([id]) => id !== credit)?.[0] || credit : defaultBenchmark })}>使用同源基准</Button></div>}
-        <WindowSummary summary={spread.data?.summary} unit="bp" />
-        <Notice error={spread.error} loading={spread.isLoading} empty={!spread.isLoading && !spread.data?.rows.length ? spread.data?.reason || '当前曲线、基准和期限尚无共同的已发布数据。' : undefined} />
-        <LineChart rows={spread.data?.rows ?? []} scope={credit + benchmark + term} unit="利差（bp）" />
-        <Records rows={(spread.data?.rows ?? []).slice(-30).reverse().map(row => ({ ...row, credit_pct: typeof row.credit_yield === 'number' ? (row.credit_yield * 100).toFixed(4) + '%' : '—', benchmark_pct: typeof row.benchmark_yield === 'number' ? (row.benchmark_yield * 100).toFixed(4) + '%' : '—' }))} columns={[['date', '日期'], ['value', '利差（bp）'], ['credit_pct', '研究收益率'], ['benchmark_pct', '基准收益率'], ['curve_provider', '编制方']]} />
-      </> : kind === 'bonds' && tab === 'bond' ? <BondSearch start={start} end={end} sources={sourceStatus.data?.sources ?? []} /> : <>
+      {kind === 'bonds' ? (
+        tab === 'bond' ? <>
+          <BondSearch start={start} end={end} term={term} sources={sourceStatus.data?.sources ?? []} />
+          <BondActions source="" dataset="bond_valuation" symbol={params.get('bond') || ''} start={start} end={end} />
+        </> : <>
+          <section aria-label="研究对象与条件" className="space-y-3 rounded-lg border border-border p-3">
+            <h2 className="font-medium">研究对象与条件</h2>
+            <Tabs value={tab} choices={[['curve', '利率曲线'], ['spread', '信用利差'], ['bond', '个券查询']]} onChange={value => update({ tab: value })} />
+            <DateRange start={start} end={end} onChange={update} />
+            {tab === 'spread' ? <>
+              <Tabs value={spreadKind} choices={[['credit', '信用与政策债利差'], ['rating', '等级差'], ['term', '期限差']]} onChange={value => update({ spread_kind: value, ...(value === 'rating' ? { credit: 'CFETS_MTN_AA.CN', benchmark: 'CFETS_MTN_AAA.CN' } : value === 'term' ? { credit: 'CFETS_MTN_AAA.CN' } : { credit: 'CFETS_MTN_AAA.CN', benchmark: 'CFETS_CGB.CN' }) })} />
+              <div className="pbcio-controls pbcio-spread-controls">
+                <label>研究曲线 <select aria-label="研究曲线" className={inputClass} value={credit} onChange={event => {
+                  const next = event.target.value
+                  const source = curveCompiler(next, directory.data?.items ?? [])
+                  const candidates = curves.filter(([id]) => curveCompiler(id, directory.data?.items ?? []) === source && id !== 'UST.US' && (spreadKind !== 'rating' || curveFamily(id, directory.data?.items ?? []) === curveFamily(next, directory.data?.items ?? [])))
+                  update({ credit: next, benchmark: spreadKind === 'rating' ? candidates.find(([id]) => id !== next)?.[0] || next : source === 'chinamoney' ? 'CFETS_CGB.CN' : 'CGB.CN' })
+                }}>
+                  {curves.filter(([id]) => id !== 'UST.US' && !/CGB/.test(id) && (spreadKind !== 'rating' || /AAA|AA/.test(id))).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select></label>
+                {spreadKind !== 'term' && <label className="text-sm">基准 <select className={inputClass} value={benchmark} onChange={event => update({ benchmark: event.target.value })}>
+                  {!benchmarkCompatible && <option value={benchmark}>当前基准（编制方或曲线族不兼容）</option>}{benchmarks.map(([id, label]) => <option value={id} key={id}>{label}</option>)}
+                </select></label>}
+                <TermSelect term={term} onChange={value => update({ term: value })} />
+                {spreadKind === 'term' && <label className="text-sm">基准期限 <select className={inputClass} value={baseTerm} onChange={event => update({ base_term: event.target.value })}>{[1, 2, 3, 5, 7, 10].map(value => <option key={value} value={value}>{value}年</option>)}</select></label>}
+              </div>
+              {spreadKind !== 'term' && !benchmarkCompatible && <div className="flex flex-wrap items-center gap-3 text-sm text-secondary"><span>当前两端口径不兼容，请选择同编制方、同币种的基准。</span><Button onClick={() => update({ benchmark: spreadKind === 'rating' ? benchmarks.find(([id]) => id !== credit)?.[0] || credit : defaultBenchmark })}>使用同源基准</Button></div>}
+            </> : <>
+              <div className="pbcio-controls"><label>研究序列 <select className={inputClass} value={symbol} onChange={event => update({ symbol: event.target.value, date: '' })}>
+                {curves.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select></label></div>
+              <div className="pbcio-controls">
+                <TermSelect term={term} terms={availableTerms} onChange={value => update({ term: value })} />
+                <label className="text-sm">曲线日期 <select className={inputClass} value={curveDate} onChange={event => update({ date: event.target.value })}>
+                  {dates.map(day => <option key={day}>{day}</option>)}
+                </select></label>
+              </div>
+            </>}
+          </section>
+
+          {tab === 'spread' ? <>
+            <section aria-label="当前结论" className="space-y-3 rounded-lg border border-border p-3">
+              <h2 className="font-medium">当前结论</h2>
+              {!spreadCompatible ? (
+                <p className="text-sm text-secondary">当前两端口径不兼容，未计算或展示跨编制方利差。请选择同编制方、同币种的基准。</p>
+              ) : <>
+                <Notice error={spread.error} loading={spread.isLoading} empty={!spread.isLoading && !(spread.data?.rows.length) ? spread.data?.reason || '当前曲线、基准和期限尚无共同的已发布数据。' : undefined} />
+                <WindowSummary summary={spread.data?.summary} unit="bp" />
+                {spreadLatest && <p className="text-xs text-secondary">最新共同观察日 {displayValue(spreadLatest.date)} · 来源 {displayValue(spreadLatest.source)} · 编制方 {displayValue(spreadLatest.curve_provider)} · 数据版本 {spread.data?.generation ?? '—'}</p>}
+              </>}
+            </section>
+            <section aria-label="主图与证据" className="space-y-3 rounded-lg border border-border p-3">
+              <h2 className="font-medium">主图与证据</h2>
+              {spreadCompatible && <>
+                <LineChart rows={spread.data?.rows ?? []} scope={credit + benchmark + term} unit="利差（bp）" />
+                {!!(spread.data?.rows.length) && <Records rows={spread.data.rows.slice(-30).reverse().map(row => ({ ...row, credit_pct: typeof row.credit_yield === 'number' ? (row.credit_yield * 100).toFixed(4) + '%' : '—', benchmark_pct: typeof row.benchmark_yield === 'number' ? (row.benchmark_yield * 100).toFixed(4) + '%' : '—' }))} columns={[['date', '日期'], ['value', '利差（bp）'], ['credit_pct', '研究收益率'], ['benchmark_pct', '基准收益率'], ['curve_provider', '编制方']]} />}
+              </>}
+            </section>
+            <BondSourceCoverage
+              dataset="credit_spread"
+              datasetLabel="信用利差"
+              sourceLabel={currentSource?.display_name || displayValue(spreadLatest?.source)}
+              latestDate={String(spreadLatest?.date || '')}
+              frequency="共同观察日"
+              definition={`${creditLabel} 对 ${benchmarkLabel}，${term} 年`}
+              generation={spread.data?.generation}
+              issues={currentSource?.issues?.filter(issue => issue.status === 'open' && (!issue.symbol || issue.symbol === credit)) || []}
+              errors={spreadErrors}
+              loading={spread.isLoading}
+              empty={!spread.isLoading && !spreadCompatible ? '当前基准口径不兼容，未产生利差结果。' : !spread.isLoading && !(spread.data?.rows.length) ? spread.data?.reason || '当前曲线、基准和期限尚无共同的已发布数据。' : undefined}
+              source={String(spreadLatest?.source || '')}
+              symbol={credit}
+              start={start}
+              end={end}
+            />
+            <BondPageAi questions={[spreadQuestion, sourceBondQuestion]} contextReady={contextReady} loading={spread.isLoading} error={spread.error} blockedReason={spreadCompatible ? undefined : '当前基准口径不兼容，问题暂不可发送。'} />
+          </> : <>
+            <section aria-label="当前结论" className="space-y-3 rounded-lg border border-border p-3">
+              <h2 className="font-medium">当前结论</h2>
+              <Notice error={observations.error ?? tenorHistory.error} loading={observations.isLoading || tenorHistory.isLoading} empty={!observations.isLoading && !tenor.length ? tenorHistory.data?.reason || observations.data?.reason || '所选期限尚无已发布历史。' : undefined} />
+              <WindowSummary summary={tenorHistory.data?.summary} rate unit="%" />
+              {latestObservation && <p className="text-xs text-secondary">最新有效观察日 {displayValue(latestObservation.date)} · 来源 {sourceLabel} · 数据版本 {tenorHistory.data?.generation ?? observations.data?.generation ?? '—'}</p>}
+            </section>
+            <section aria-label="主图与证据" className="space-y-3 rounded-lg border border-border p-3">
+              <h2 className="font-medium">主图与证据</h2>
+              {curveDate && <section className="rounded-lg border border-border p-3"><h2 className="text-sm font-medium">{curveDate} · 期限曲线</h2><YieldCurveChart rows={chosen.filter(row => row.term_years !== 0)} onSelect={value => update({ term: String(value) })} /></section>}
+              <LineChart rows={seriesRows} scope={symbol + term} unit={unit} />
+              {!!chosen.length && <Records rows={chosen.map(row => ({
+                ...row, term_label: row.term_years === 0 && row.tenor === '0d' ? '0 日（曲线起点）' : formatCurveTerm(Number(row.term_years)),
+                yield_pct: typeof row.value === 'number' ? (row.value * 100).toFixed(4) + '%' : '—',
+              }))} columns={[['term_label', '期限'], ['yield_pct', '收益率'], ['source', '来源']]} />}
+            </section>
+            <BondSourceCoverage
+              dataset="yield_curve"
+              datasetLabel="收益率曲线"
+              sourceLabel={sourceLabel}
+              latestDate={String(latestObservation?.date || '')}
+              frequency={frequencyLabel}
+              definition={String(latestObservation?.definition ?? latestObservation?.name ?? '')}
+              generation={tenorHistory.data?.generation ?? observations.data?.generation}
+              issues={issues}
+              errors={curveErrors}
+              loading={observations.isLoading || tenorHistory.isLoading}
+              empty={!observations.isLoading && !tenor.length ? tenorHistory.data?.reason || observations.data?.reason || '所选期限尚无已发布历史。' : undefined}
+              source={String(observationSource || '')}
+              symbol={symbol}
+              start={start}
+              end={end}
+            />
+            <BondPageAi questions={[curveQuestion, sourceBondQuestion]} contextReady={contextReady} loading={observations.isLoading || tenorHistory.isLoading} error={observations.error ?? tenorHistory.error} />
+          </>}
+          <BondActions source={String(observationSource || '')} dataset={tab === 'spread' ? 'credit_spread' : 'yield_curve'} symbol={tab === 'spread' ? credit : symbol} start={start} end={end} />
+        </>
+      ) : <>
+        <DateRange start={start} end={end} onChange={update} />
         <div className="pbcio-controls"><label>研究序列 <select className={inputClass} value={symbol} onChange={event => update({ symbol: event.target.value, date: '' })}>
-          {(kind === 'bonds' ? curves : kind === 'fx' ? FX : COMMODITIES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {(kind === 'fx' ? FX : COMMODITIES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select></label></div>
         {provenance}
         <Notice error={observations.error} loading={observations.isLoading} empty={!observations.isLoading && !all.length ? '该序列尚无已发布数据，可在数据管理查看来源或补数。' : undefined} />
-        {kind === 'bonds' && <div className="pbcio-controls">
-          <TermSelect term={term} terms={availableTerms} onChange={value => update({ term: value })} />
-          <label className="text-sm">曲线日期 <select className={inputClass} value={curveDate} onChange={event => update({ date: event.target.value })}>
-            {dates.map(day => <option key={day}>{day}</option>)}
-          </select></label>
-        </div>}
-        <WindowSummary summary={kind === 'bonds' ? tenorHistory.data?.summary : observations.data?.summary} rate={kind === 'bonds'} unit={unit} />
-        {kind === 'bonds' && <section className="rounded-lg border border-border p-3"><h2 className="text-sm font-medium">{curveDate} · 期限曲线</h2><YieldCurveChart rows={chosen.filter(row => row.term_years !== 0)} onSelect={value => update({ term: String(value) })} /></section>}
-        <LineChart rows={seriesRows} scope={symbol + term} unit={unit} />
-        {kind !== 'bonds' && <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate()}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>}
-        <Records rows={kind === 'bonds'
-          ? chosen.map(row => ({
-            ...row, term_label: row.term_years === 0 && row.tenor === '0d' ? '0 日（曲线起点）' : formatCurveTerm(Number(row.term_years)),
-            yield_pct: typeof row.value === 'number' ? (row.value * 100).toFixed(4) + '%' : '—',
-          }))
-          : all.slice(-30).reverse().map(row => ({ ...row, publisher: row.publication_source === 'Federal Reserve Board H.10' ? '美联储 H.10' : row.source === 'eia' ? '美国能源信息署' : row.source === 'fred' ? 'FRED' : row.source }))}
-          columns={kind === 'bonds' ? [['term_label', '期限'], ['yield_pct', '收益率'], ['source', '来源']]
-            : symbol === 'DEXCHUS' ? [['date', '观察日'], ['value', '每美元兑人民币'], ['publisher', '发布渠道'], ['source_url', '原始记录']]
-              : symbol === 'DCOILWTICO' || symbol === 'DCOILBRENTEU' ? [['date', '观察日'], ['value', '每桶美元'], ['publisher', '发布渠道'], ['source_url', '原始记录']]
+        <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate()}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>
+        <WindowSummary summary={observations.data?.summary} />
+        <LineChart rows={all} scope={symbol} unit={String(all.at(-1)?.unit ?? '')} />
+        <Records rows={all.slice(-30).reverse().map(row => ({ ...row, publisher: row.publication_source === 'Federal Reserve Board H.10' ? '美联储 H.10' : row.source === 'eia' ? '美国能源信息署' : row.source === 'fred' ? 'FRED' : row.source }))}
+          columns={symbol === 'DEXCHUS' ? [['date', '观察日'], ['value', '每美元兑人民币'], ['publisher', '发布渠道'], ['source_url', '原始记录']]
+            : symbol === 'DCOILWTICO' || symbol === 'DCOILBRENTEU' ? [['date', '观察日'], ['value', '每桶美元'], ['publisher', '发布渠道'], ['source_url', '原始记录']]
               : [['date', '日期'], ['value', '原始数值'], ['unit', '单位'], ['frequency', '频率']]} />
       </>}
     </div>
@@ -151,8 +408,10 @@ function ratePercent(value: unknown) {
   return typeof value === 'number' ? (value * 100).toFixed(4) + '%' : '—'
 }
 
-function BondSearch({ start, end, sources }: { start: string; end: string; sources: ResearchSource[] }) {
+function BondSearch({ start, end, term, sources }: { start: string; end: string; term: number; sources: ResearchSource[] }) {
+  const location = useLocation()
   const { params, update } = useSelection()
+  const liveResearchContext = useResearchContext()
   const q = params.get('q') || ''
   const selected = params.get('bond') || ''
   const search = { q, asset_type: 'bond', limit: 40 }
@@ -181,77 +440,180 @@ function BondSearch({ start, end, sources }: { start: string; end: string; sourc
   const result = spread.data
   const latest = result?.rows.at(-1)
   const sourceName = (value: unknown) => sources.find(source => source.name === value)?.display_name ?? displayValue(value)
+  const bondSource = String(details.data?.source || newestValuation?.source || '')
+  const bondSourceLabel = sourceName(bondSource)
+  const bondLabel = String(profile?.name ?? newestValuation?.name ?? selected)
+  const benchmarkLabel = BOND_BENCHMARKS.find(([id]) => id === benchmark)?.[1] || benchmark
+  const termLabel = latest && typeof latest.remaining_years === 'number'
+    ? formatCurveTerm(latest.remaining_years)
+    : formatCurveTerm(term)
+  const bondIssues = sources.find(source => source.name === bondSource)?.issues?.filter(issue =>
+    issue.status === 'open' && (!issue.symbol || issue.symbol === selected)) || []
+  const contextReady = liveResearchContext?.route === location.pathname
+    && liveResearchContext?.filters?.tab === 'bond'
+    && (!selected || liveResearchContext?.symbol === selected)
+  const loading = selected
+    ? details.isLoading || profileQuery.isLoading || spread.isLoading
+    : bonds.isLoading
+  const error = selected
+    ? profileQuery.error ?? details.error ?? spread.error
+    : bonds.error
+  const bondQuestion: BondQuestion = {
+    id: 'bond',
+    title: '个券参考利差依据',
+    prompt: `基于当前个券 ${bondLabel}（${selected}）在 ${start} 至 ${end} 的估值或成交口径与所选基准 ${benchmarkLabel}（${benchmark}）的同日期、同编制方、同期限 ${termLabel} 收益率，说明参考利差的期限依据（相邻已发布期限之间线性插值的两端）与不可计算日期原因；不给出买卖判断。`,
+  }
+  const catalogQuestion: BondQuestion = {
+    id: 'catalog',
+    title: '当前债券目录查询',
+    prompt: `检查当前债券目录查询“${q || '全部债券'}”在 ${start} 至 ${end} 的档案、估值来源与可用字段，说明当前结果边界和补数入口；只使用当前页面已发布的个券目录与估值数据，不输出买卖判断。`,
+  }
+  const valuationSourceQuestion = sourceQuestion(
+    selected ? 'bond_valuation' : 'bond_catalog',
+    selected ? bondLabel : (q || '债券目录'),
+    selected ? bondSourceLabel : '债券目录',
+    selected ? details.data?.generation ?? result?.generation : undefined,
+    start,
+    end,
+  )
   usePageContext({
     page: '资产研究 / 债券 / 个券查询', domain: '资产研究', asset_type: 'bond', market: 'CN',
     symbol: selected, dataset: selected ? 'bond_valuation' : 'catalog', start_date: start, end_date: end,
     generation: result?.generation ?? details.data?.generation,
+    action_ids: [],
     filters: {
-      query: q, source: String(details.data?.source || ''), benchmark_symbol: benchmark,
+      tab: 'bond', query: q, source: bondSource, benchmark_symbol: benchmark,
       analysis_kind: 'bond_spread', valuation_kind: String(newestValuation?.valuation_kind || ''),
       ...(typeof latest?.remaining_years === 'number' ? { remaining_years: latest.remaining_years } : {}),
     },
   })
+
   if (!selected) {
     const items = bonds.data?.items ?? []
-    return <section className="min-w-0 space-y-4">
-      <input aria-label="搜索债券" className={inputClass} placeholder="债券代码、名称或发行人" value={q} onChange={event => update({ q: event.target.value })} />
-      <Notice error={bonds.error} loading={bonds.isLoading}
-        empty={!items.length ? '未找到已发布的债券档案。可到数据源同步已有权益的个券资料。' : undefined} />
-      {items.length > 0 && <Records rows={items} columns={[['name', '债券'], ['symbol', '代码'], ['issuer', '发行人'], ['rating', '评级']]}
-        onSelect={row => update({ bond: String(row.symbol), bond_benchmark: '' })} />}
-    </section>
+    return <div className="min-w-0 space-y-5">
+      <section aria-label="研究对象与条件" className="space-y-3 rounded-lg border border-border p-3">
+        <h2 className="font-medium">研究对象与条件</h2>
+        <DateRange start={start} end={end} onChange={update} />
+        <input aria-label="搜索债券" className={inputClass} placeholder="债券代码、名称或发行人" value={q} onChange={event => update({ q: event.target.value })} />
+      </section>
+      <section aria-label="当前结论" className="space-y-3 rounded-lg border border-border p-3">
+        <h2 className="font-medium">当前结论</h2>
+        <Notice error={bonds.error} loading={bonds.isLoading}
+          empty={!bonds.isLoading && !items.length ? '未找到已发布的债券档案。可到数据源同步已有权益的个券资料。' : undefined} />
+        {!bonds.isLoading && !bonds.error && items.length > 0 && <p className="text-sm text-secondary">当前目录返回 {items.length} 个可查看的债券档案。</p>}
+      </section>
+      <section aria-label="主图与证据" className="space-y-3 rounded-lg border border-border p-3">
+        <h2 className="font-medium">主图与证据</h2>
+        {!!items.length && <Records rows={items} columns={[['name', '债券'], ['symbol', '代码'], ['issuer', '发行人'], ['rating', '评级']]}
+          onSelect={row => update({ bond: String(row.symbol), bond_benchmark: '' })} />}
+      </section>
+      <BondSourceCoverage
+        dataset="bond_catalog"
+      datasetLabel="债券目录"
+        sourceLabel="债券目录"
+        frequency="目录查询"
+        definition={q ? `检索词 ${q}` : '全部已发布债券档案'}
+        errors={[{ title: '债券目录', error: bonds.error, retry: () => { void bonds.refetch() } }]}
+        loading={bonds.isLoading}
+        empty={!bonds.isLoading && !bonds.error && !items.length ? '未找到已发布的债券档案。' : undefined}
+        start={start}
+        end={end}
+      />
+      <BondPageAi questions={[catalogQuestion, valuationSourceQuestion]} contextReady={contextReady} loading={loading} error={error} />
+    </div>
   }
 
-  return <section className="min-w-0 space-y-5" aria-label="个券研究">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="font-medium">{displayValue(profile?.name ?? newestValuation?.name ?? selected)}</h2>
-      <Button onClick={() => update({ bond: '', bond_benchmark: '' })}>返回债券目录</Button>
-    </div>
-    <dl className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3 text-sm sm:grid-cols-4">
-      {[['发行人', profile?.issuer ?? newestValuation?.issuer], ['券种', profile?.type],
-        ['票面利率', ratePercent(profile?.coupon_rate_ratio ?? newestValuation?.coupon_rate_ratio)],
-        ['债项评级', newestValuation?.rating ?? profile?.rating]].map(([label, value]) =>
-        <div key={String(label)} className="min-w-0"><dt className="text-xs text-secondary">{String(label)}</dt><dd className="break-words">{displayValue(value)}</dd></div>)}
-    </dl>
-    <Notice error={profileQuery.error ?? details.error} loading={details.isLoading}
-      empty={!valuations.length ? details.data?.reason || '所选区间没有已发布的个券收益率。' : undefined} />
-    <Link className="text-sm text-accent underline" to={'/research/sources?' + new URLSearchParams({
-      dataset: 'bond_valuation', ...valuationWindow, ...(details.data?.source ? { source: details.data.source } : {}),
-    })}>查看估值来源与更新</Link>
-    {valuations.length > 0 && <details className="rounded-lg border border-border p-3">
-      <summary className="cursor-pointer text-sm font-medium">原始收益率观测</summary>
-      <div className="mt-3"><Records rows={valuations.slice(-30).reverse().map(row => ({
-        ...row, measure: row.valuation_kind === 'valuation' ? '估值' : row.valuation_kind === 'transaction' ? '成交' : '来源未注明',
-        yield_display: row.unit === 'ratio' ? ratePercent(row.value) : displayValue(row.value),
-        display_unit: row.unit === 'ratio' ? '%' : row.unit, source_label: sourceName(row.source),
-      }))} columns={[['date', '观测日'], ['measure', '口径'], ['yield_display', '收益率'], ['display_unit', '单位'], ['remaining_years', '剩余年限'], ['source_label', '来源']]} /></div>
-    </details>}
-    <section className="min-w-0 space-y-3" aria-label="个券参考利差">
-      <div className="pbcio-controls">
-        <h3 className="font-medium">个券参考利差</h3>
-        <label className="text-sm">基准曲线 <select className={inputClass} value={benchmark} onChange={event => update({ bond_benchmark: event.target.value })}>
-          {BOND_BENCHMARKS.map(([symbol, label]) => <option key={symbol} value={symbol}>{label}</option>)}
-        </select></label>
+  const bondErrors: BondQueryError[] = [
+    { title: '个券档案', error: profileQuery.error, retry: () => { void profileQuery.refetch() } },
+    { title: '个券估值', error: details.error, retry: () => { void details.refetch() } },
+    { title: '个券参考利差', error: spread.error, retry: () => { void spread.refetch() } },
+  ]
+
+  return <div className="min-w-0 space-y-5">
+    <section aria-label="研究对象与条件" className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-medium">{bondLabel}</h2>
+        <Button onClick={() => update({ bond: '', bond_benchmark: '' })}>返回债券目录</Button>
       </div>
-      <Notice error={spread.error} loading={spread.isFetching && !result} empty={result?.reason} />
-      {latest && <>
-        <WindowSummary summary={result?.summary} unit="bp" />
-        <p className="text-xs text-secondary">编制方 {displayValue(latest.curve_provider)} · 估值来源 {sourceName(latest.source)} · 基准来源 {sourceName(latest.benchmark_source)}</p>
-        <LineChart rows={result?.rows ?? []} scope={selected + benchmark} unit="利差（bp）" />
-        <details className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer text-sm font-medium">逐日利差与期限依据</summary>
-          <div className="mt-3"><Records rows={result?.rows.slice(-30).reverse().map(row => ({
-            ...row, bond_rate: ratePercent(row.bond_yield), benchmark_rate: ratePercent(row.benchmark_yield),
-            bracketing: row.lower_term === row.upper_term ? formatCurveTerm(Number(row.lower_term)) + ' 原发布值' :
-              formatCurveTerm(Number(row.lower_term)) + ' ' + ratePercent(row.lower_yield) + ' 至 ' + formatCurveTerm(Number(row.upper_term)) + ' ' + ratePercent(row.upper_yield),
-          })) ?? []} columns={[['date', '估值日'], ['value', '利差（bp）'], ['bond_rate', '估值到期收益率'],
-            ['benchmark_rate', '基准收益率'], ['remaining_years', '剩余年限'], ['bracketing', '期限依据'], ['terms_profile_date', '档案条款生效日']]} /></div>
-        </details>
-      </>}
-      {!!result?.gaps.length && <details className="rounded-lg border border-border p-3" open={!latest}>
-        <summary className="cursor-pointer text-sm font-medium">{result.gaps.length} 日无法计算</summary>
-        <div className="mt-3"><Records rows={result.gaps.slice(-30).reverse()} columns={[['date', '观测日'], ['reason', '缺失原因']]} /></div>
-      </details>}
+      <DateRange start={start} end={end} onChange={update} />
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        {[['发行人', profile?.issuer ?? newestValuation?.issuer], ['券种', profile?.type],
+          ['票面利率', ratePercent(profile?.coupon_rate_ratio ?? newestValuation?.coupon_rate_ratio)],
+          ['债项评级', newestValuation?.rating ?? profile?.rating]].map(([label, value]) =>
+          <div key={String(label)} className="min-w-0"><dt className="text-xs text-secondary">{String(label)}</dt><dd className="break-words">{displayValue(value)}</dd></div>)}
+      </dl>
     </section>
-  </section>
+
+    <section aria-label="当前结论" className="space-y-3 rounded-lg border border-border p-3">
+      <h2 className="font-medium">当前结论</h2>
+      <Notice error={profileQuery.error ?? details.error} loading={details.isLoading}
+        empty={!details.isLoading && !valuations.length ? details.data?.reason || '所选区间没有已发布的个券收益率。' : undefined} />
+      <WindowSummary summary={result?.summary} unit="bp" />
+      {latest ? (
+        <p className="text-xs text-secondary">最新共同观察日 {displayValue(latest.date)} · 估值/成交来源 {sourceName(latest.source)} · 基准来源 {sourceName(latest.benchmark_source)} · 数据版本 {result?.generation ?? '—'}</p>
+      ) : !loading && !error && (
+        <p className="text-sm text-secondary">{result?.gaps[0]?.reason || '当前区间尚无可计算的个券参考利差。'}</p>
+      )}
+    </section>
+
+    <section aria-label="主图与证据" className="space-y-3 rounded-lg border border-border p-3">
+      <h2 className="font-medium">主图与证据</h2>
+      <Link className="text-sm text-accent underline" to={sourceLinkFor('bond_valuation', bondSource, selected, start, end)}>查看估值来源与更新</Link>
+      {valuations.length > 0 && <details className="rounded-lg border border-border p-3">
+        <summary className="cursor-pointer text-sm font-medium">原始收益率观测</summary>
+        <div className="mt-3"><Records rows={valuations.slice(-30).reverse().map(row => ({
+          ...row, measure: row.valuation_kind === 'valuation' ? '估值' : row.valuation_kind === 'transaction' ? '成交' : '来源未注明',
+          yield_display: row.unit === 'ratio' ? ratePercent(row.value) : displayValue(row.value),
+          display_unit: row.unit === 'ratio' ? '%' : row.unit, source_label: sourceName(row.source),
+        }))} columns={[['date', '观测日'], ['measure', '口径'], ['yield_display', '收益率'], ['display_unit', '单位'], ['remaining_years', '剩余年限'], ['source_label', '来源']]} /></div>
+      </details>}
+      <section className="min-w-0 space-y-3" aria-label="个券参考利差">
+        <div className="pbcio-controls">
+          <h3 className="font-medium">个券参考利差</h3>
+          <label className="text-sm">基准曲线 <select className={inputClass} value={benchmark} onChange={event => update({ bond_benchmark: event.target.value })}>
+            {BOND_BENCHMARKS.map(([symbol, label]) => <option key={symbol} value={symbol}>{label}</option>)}
+          </select></label>
+        </div>
+        <Notice error={spread.error} loading={spread.isFetching && !result} empty={result?.reason} />
+        {result && latest && <>
+          <WindowSummary summary={result.summary} unit="bp" />
+          <p className="text-xs text-secondary">编制方 {displayValue(latest.curve_provider)} · 估值来源 {sourceName(latest.source)} · 基准来源 {sourceName(latest.benchmark_source)}</p>
+          <LineChart rows={result?.rows ?? []} scope={selected + benchmark} unit="利差（bp）" />
+          <details className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer text-sm font-medium">逐日利差与期限依据</summary>
+            <div className="mt-3"><Records rows={result.rows.slice(-30).reverse().map(row => ({
+              ...row, bond_rate: ratePercent(row.bond_yield), benchmark_rate: ratePercent(row.benchmark_yield),
+              bracketing: row.lower_term === row.upper_term ? formatCurveTerm(Number(row.lower_term)) + ' 原发布值' :
+                formatCurveTerm(Number(row.lower_term)) + ' ' + ratePercent(row.lower_yield) + ' 至 ' + formatCurveTerm(Number(row.upper_term)) + ' ' + ratePercent(row.upper_yield),
+            }))} columns={[['date', '估值日'], ['value', '利差（bp）'], ['bond_rate', '估值到期收益率'],
+              ['benchmark_rate', '基准收益率'], ['remaining_years', '剩余年限'], ['bracketing', '期限依据'], ['terms_profile_date', '档案条款生效日']]} /></div>
+          </details>
+        </>}
+        {!!result?.gaps.length && <details className="rounded-lg border border-border p-3" open={!latest}>
+          <summary className="cursor-pointer text-sm font-medium">{result.gaps.length} 日无法计算</summary>
+          <div className="mt-3"><Records rows={result.gaps.slice(-30).reverse()} columns={[['date', '观测日'], ['reason', '缺失原因']]} /></div>
+        </details>}
+      </section>
+    </section>
+
+    <BondSourceCoverage
+      dataset="bond_valuation"
+      datasetLabel="个券估值"
+      sourceLabel={bondSourceLabel}
+      latestDate={String(newestValuation?.date || '')}
+      frequency={newestValuation?.valuation_kind === 'transaction' ? '成交观测' : '估值观测'}
+      definition={String(profile?.type ?? newestValuation?.valuation_kind ?? '')}
+      generation={details.data?.generation ?? result?.generation}
+      issues={bondIssues}
+      gaps={result?.gaps ?? []}
+      errors={bondErrors}
+      loading={loading}
+      empty={!loading && !valuations.length ? details.data?.reason || '所选区间没有已发布的个券收益率。' : undefined}
+      source={bondSource}
+      symbol={selected}
+      start={start}
+      end={end}
+    />
+    <BondPageAi questions={[bondQuestion, valuationSourceQuestion]} contextReady={contextReady} loading={loading} error={error} />
+  </div>
 }
