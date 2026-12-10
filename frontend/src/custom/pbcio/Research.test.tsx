@@ -770,7 +770,7 @@ it('mounts the broad market environment panels on the index root and keeps them 
   expect(host.querySelector('[aria-label="宽基市场环境"]')).toBeNull()
 })
 
-it('shows a three-market broad index overview before drilling into a single index', async () => {
+it('shows a neutral broad index overview before drilling into a single index', async () => {
   vi.mocked(api.pbcioIndexMarketOverview).mockResolvedValue({
     available: true,
     common_start: '2025-12-09',
@@ -803,7 +803,7 @@ it('shows a three-market broad index overview before drilling into a single inde
 
   await mount(<IndexResearch />, '/research/indices?market=CN')
 
-  expect(host.textContent).toContain('三地宽基总览')
+  expect(host.textContent).toContain('宽基总览')
   expect(host.textContent).toContain('沪深300')
   expect(host.textContent).toContain('恒生指数')
   expect(host.textContent).toContain('标普500')
