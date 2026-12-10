@@ -29,6 +29,20 @@ function removePhrase(rawText: string, phrase: string): string {
   return replacePhrase(rawText, phrase, '').replace(/\s+/g, ' ').trim()
 }
 
+function conditionValueLabel(condition: CandidateCondition): string {
+  if (condition.support_status === 'unsupported') return condition.source_phrase
+  if (condition.field === 'market') return MARKET_LABELS[String(condition.value)] ?? String(condition.value)
+  if (condition.field === 'common_only') return condition.value === true ? '常看' : '非常看'
+  return String(condition.value)
+}
+
+function conditionEditValue(condition: CandidateCondition): string {
+  if (condition.support_status === 'unsupported') return String(condition.value)
+  if (condition.field === 'market') return MARKET_LABELS[String(condition.value)] ?? String(condition.value)
+  if (condition.field === 'common_only') return condition.value === true ? '常看' : '非常看'
+  return String(condition.value)
+}
+
 export function ConditionChips({ conditions, rawText, onChange }: {
   conditions: CandidateCondition[]
   rawText: string
@@ -50,7 +64,7 @@ export function ConditionChips({ conditions, rawText, onChange }: {
             <span className="text-secondary">{FIELD_LABELS[condition.field] ?? condition.field}</span>
             <span className="text-muted">{OPERATOR_LABELS[condition.operator] ?? condition.operator}</span>
             <span className={unsupported ? 'text-warning' : 'text-foreground'}>
-              {unsupported ? `${condition.source_phrase}（暂不支持）` : String(condition.value)}
+              {unsupported ? `${condition.source_phrase}（暂不支持）` : conditionValueLabel(condition)}
             </span>
             {editing === condition.condition_id ? (
               <>
@@ -83,7 +97,7 @@ export function ConditionChips({ conditions, rawText, onChange }: {
               <button
                 type="button"
                 className="text-accent hover:underline"
-                onClick={() => { setEditing(condition.condition_id); setDraft(String(condition.value)) }}
+                onClick={() => { setEditing(condition.condition_id); setDraft(conditionEditValue(condition)) }}
               >
                 修改
               </button>
@@ -105,7 +119,7 @@ export function ConditionChips({ conditions, rawText, onChange }: {
 
 const SORT_OPTIONS: CandidateSort[] = ['match', 'common', 'return', 'volatility', 'valuation', 'date']
 
-export function CandidateQueryPanel({ response, loading, error, selectedKeys, onToggle, rawText, onRawTextChange, sort, onSortChange, window: requestedWindow }: {
+export function CandidateQueryPanel({ response, loading, error, selectedKeys, onToggle, rawText, onRawTextChange, sort, onSortChange, window: requestedWindow, windowNote }: {
   response: CandidateResponse | null
   loading: boolean
   error: unknown
@@ -116,6 +130,7 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
   sort: CandidateSort
   onSortChange: (next: CandidateSort) => void
   window: { start: string; end: string }
+  windowNote?: string
 }) {
   const candidates = sortCandidates(response?.candidates ?? [], sort)
   const rejected = response?.rejected_conditions ?? []
@@ -139,6 +154,7 @@ export function CandidateQueryPanel({ response, loading, error, selectedKeys, on
         </select>
         <span className="text-muted">
           指数规模数据尚未接入 · 按 {candidateSortLabel(sort)} · 区间 {requestedWindow.start} → {requestedWindow.end}
+          {windowNote ? ` · ${windowNote}` : ''}
           {candidates[0]?.latest_daily_date ? ` · 日线截止 ${candidates[0].latest_daily_date}` : ''}
           {candidates[0]?.source ? ` · 来源 ${candidates[0].source}` : ''}
         </span>

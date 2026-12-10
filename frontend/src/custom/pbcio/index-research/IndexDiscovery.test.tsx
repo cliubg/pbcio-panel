@@ -342,6 +342,51 @@ it('架构第二轮：市场显示为 A股/港股/美股 而不是内部代码',
   expect(row.textContent).not.toMatch(/\bCN\b/)
 })
 
+it('架构第三轮：条件芯片使用 A股/常看等用户文案', async () => {
+  await mount('/research/indices?market=CN&q=' + encodeURIComponent('A股 常看'))
+  const chips = host.querySelector('[aria-label="检索条件"]')
+  expect(chips?.textContent).toContain('A股')
+  expect(chips?.textContent).toContain('常看')
+  expect(chips?.textContent).not.toMatch(/\bCN\b/)
+  expect(chips?.textContent).not.toContain('true')
+})
+
+it('架构第三轮：同日窗口在界面和上下文都显示同一个有效窗口', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA&start=2026-12-01&end=2026-12-01')
+  await vi.waitFor(() => expect(api.pbcioIndexCrossSection).toHaveBeenCalled())
+
+  expect(vi.mocked(api.pbcioIndexCrossSection).mock.calls.at(-1)![2]).toBe(30)
+  expect(host.textContent).toContain('按后端最小 30 天计算')
+  const context = getResearchContext()
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
+  expect(context?.start_date).not.toBe('2026-12-01')
+  expect(context?.end_date).toBe(today)
+})
+
+it('架构第三轮：研究集降到 2 个对象时清除旧快照', async () => {
+  await mount('/research/indices?market=CN&q=%E5%AE%BD%E5%9F%BA')
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  for (const box of boxes.slice(0, 3)) await act(async () => box.click())
+  await act(async () => button('建立研究集')!.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+
+  const storedBefore = JSON.parse(localStorage.getItem(RESEARCH_SET_STORAGE_KEY) || '{"sets":[]}')
+  const setBefore = storedBefore.sets.at(-1)
+  expect(setBefore.snapshot).toBeTruthy()
+  const snapshotId = setBefore.snapshot.snapshot_id
+
+  const remove = host.querySelector<HTMLButtonElement>('button[aria-label^="移除"]')!
+  await act(async () => remove.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+
+  const storedAfter = JSON.parse(localStorage.getItem(RESEARCH_SET_STORAGE_KEY) || '{"sets":[]}')
+  const setAfter = storedAfter.sets.at(-1)
+  expect(setAfter.objects).toHaveLength(2)
+  expect(setAfter.snapshot).toBeUndefined()
+  expect(host.textContent).toContain('已清除上一次快照')
+  expect(host.textContent).not.toContain(snapshotId)
+})
+
 it('架构第二轮：无分类条件时按目录实际分类逐个取横截面', async () => {
   vi.mocked(api.pbcioCatalog).mockResolvedValue({
     items: [
