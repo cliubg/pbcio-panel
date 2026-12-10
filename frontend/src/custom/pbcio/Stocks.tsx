@@ -869,50 +869,10 @@ function CnStockResearch({
   </>
 }
 
-/** IDX-ALIAS-01 §4 入口兼容：旧链接查询参数与比较集里出现的历史别名折回官方代码。
- *  这是单点入口折算，不是别名表——候选、目录与 AI 对象以后端
- *  app/custom/pbcio/index_identity.py 为唯一权威，本函数不产生、不扩展研究对象映射。 */
-export function canonicalEntrySymbol(symbol: string): string {
-  return symbol === '399300.SZ' ? '000300.SH' : symbol
-}
-
-/** 比较集/研究对象列表归一去重：保持首次出现顺序，最终对象唯一。 */
-/** 比较按钮闸门：按归一去重后的对象数判断。
- *  别名 + 官方只算一个对象（原始长度为 2 也不能发起双对象比较）。 */
-export function canStartNormalizedComparison(symbols: string[]): boolean {
-  return normalizeCompareSymbols(symbols).length >= 2
-}
-
-export function normalizeCompareSymbols(symbols: string[]): string[] {
-  const seen = new Set<string>()
-  const output: string[] = []
-  for (const raw of symbols) {
-    const canonical = canonicalEntrySymbol(raw)
-    if (!seen.has(canonical)) {
-      seen.add(canonical)
-      output.push(canonical)
-    }
-  }
-  return output
-}
-
 export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const { params, update } = useSelection()
   const [locationParams, setLocationParams] = useSearchParams()
   const qc = useQueryClient()
-  // 旧链接 symbol=399300.SZ → 000300.SH：replace 不产生历史记录, 其它参数原样保留。
-  // 归一后条件不再成立, 不会形成重定向循环。
-  useEffect(() => {
-    const legacy = locationParams.get('symbol')
-    const canonical = legacy ? canonicalEntrySymbol(legacy) : ''
-    if (canonical && canonical !== legacy) {
-      setLocationParams(previous => {
-        const next = new URLSearchParams(previous)
-        next.set('symbol', canonical)
-        return next
-      }, { replace: true })
-    }
-  }, [locationParams, setLocationParams])
   const defaults = initialDates()
   const tab = focus === 'index' ? 'index' : (params.get('tab') || 'overview')
   const market = params.get('market') || 'CN'
@@ -935,6 +895,20 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const issuerCoverage = directory.data?.issuer_classification
   const quoteParams = { symbol, limit: 2 }
   const latestQuote = useQuery({ queryKey: QK.pbcioObservations('daily', quoteParams), queryFn: () => api.pbcioObservations('daily', quoteParams), enabled: !!symbol, refetchInterval: 60000 })
+  // IDX-ALIAS-01 successor：前端不猜映射。旧 URL 先原样请求，只有当后端
+  // observations 对同一请求回读出不同的官方 symbol 时，才用 replace 更新地址；
+  // 后端没有 canonical 回应时 URL 保持原样。
+  const quotedSymbol = typeof latestQuote.data?.symbol === 'string' ? latestQuote.data.symbol : ''
+  useEffect(() => {
+    const current = locationParams.get('symbol') || ''
+    if (current && quotedSymbol && quotedSymbol !== current) {
+      setLocationParams(previous => {
+        const next = new URLSearchParams(previous)
+        next.set('symbol', quotedSymbol)
+        return next
+      }, { replace: true })
+    }
+  }, [quotedSymbol, locationParams, setLocationParams])
   const quote = latestQuote.data?.rows.at(-1)
   const directoryLatestDate = typeof entity?.latest_date === 'string' && entity.latest_date
     ? entity.latest_date
@@ -948,9 +922,8 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   )
   const latestPublishedError = !latestPublishedDate ? latestQuote.error ?? selected.error : undefined
   const [benchmark, setBenchmark] = useState('')
-  const benchmarkSymbol = canonicalEntrySymbol(benchmark || (market === 'US' ? 'SPX.US' : '000300.SH'))
+  const benchmarkSymbol = benchmark || (market === 'US' ? 'SPX.US' : '000300.SH')
   const [compareSymbols, setCompareSymbols] = useState<string[]>([])
-  const normalizedCompareSymbols = normalizeCompareSymbols(compareSymbols)
   const isCnStockReference = tab === 'stock' && market === 'CN' && /\.(SH|SZ|BJ)$/.test(symbol)
   const catalogUiState = directory.isLoading ? 'loading' : directory.error ? 'error' : (directory.data?.items.length ?? 0) > 0 ? 'ready' : 'empty'
   const pagePath = tab === 'stock' && market === 'CN'
@@ -980,7 +953,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
         }
     : {
         domain: '资产研究', asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock',
-        market: tab === 'overview' ? 'CN' : market, symbol, symbols: normalizedCompareSymbols,
+        market: tab === 'overview' ? 'CN' : market, symbol, symbols: compareSymbols,
         start_date: start, end_date: end,
         dataset: params.get('view') === 'members' ? 'index_constituents' : params.get('view') === 'financial' ? 'financials' : 'daily',
         report_period: params.get('period') || '',
@@ -993,7 +966,16 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const memberQuery = { symbol, end_date: end, limit: 10000 }
   const members = useQuery({ queryKey: QK.pbcioObservations('index_constituents', memberQuery), queryFn: () => api.pbcioObservations('index_constituents', memberQuery), enabled: !!symbol && params.get('view') === 'members' })
   const favorites = useMutation({ mutationFn: () => api.pbcioFavorite(symbol, true), onSuccess: () => qc.invalidateQueries({ queryKey: QK.pbcioFavorites }), onError: actionError })
-  const comparison = useMutation({ mutationFn: () => api.pbcioCompare(normalizedCompareSymbols, start, end), onError: actionError })
+  // 比较请求原样发出，由后端做身份归一与去重；成功后用返回的官方 symbol
+  // 回写比较集与页面 AI 上下文，前端不维护任何别名映射。
+  const comparison = useMutation({
+    mutationFn: () => api.pbcioCompare(compareSymbols, start, end),
+    onSuccess: (data) => {
+      const official = [...new Set((data.series ?? []).map(row => String(row.symbol || '')).filter(Boolean))]
+      if (official.length) setCompareSymbols(official)
+    },
+    onError: actionError,
+  })
   const select = (row: ResearchRow) => update({ symbol: String(row.symbol), view: 'price', period: '', period_start: '', currency: '', accession: '' })
   return <>
     <ResearchHeader title={focus === 'index' ? '指数研究' : tab === 'stock' ? '股票研究' : '股票'} path={pagePath} context={headerContext} />
@@ -1059,14 +1041,11 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
               {(tab === 'index' || tab === 'sector') && <>
-                <Button onClick={() => setCompareSymbols(old => {
-                  const canonical = canonicalEntrySymbol(symbol)
-                  return old.includes(canonical) ? old.filter(id => id !== canonical) : [...old.slice(-6), canonical]
-                })}>
-                  {normalizedCompareSymbols.includes(canonicalEntrySymbol(symbol)) ? '移出比较' : '加入比较'}
+                <Button onClick={() => setCompareSymbols(old => old.includes(symbol) ? old.filter(id => id !== symbol) : [...old.slice(-6), symbol])}>
+                  {compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}
                 </Button>
-                <div className="text-sm text-secondary">{normalizedCompareSymbols.join(' · ')}</div>
-                <Button disabled={!canStartNormalizedComparison(compareSymbols)} onClick={() => comparison.mutate()}>比较共同区间</Button>
+                <div className="text-sm text-secondary">{compareSymbols.join(' · ')}</div>
+                <Button disabled={compareSymbols.length < 2} onClick={() => comparison.mutate()}>比较共同区间</Button>
                 {comparison.data?.reason && <Notice empty={comparison.data.reason} />}
                 {comparison.data?.warnings?.map(warning => <p key={warning} className="text-xs text-secondary">{warning}</p>)}
                 {comparison.data && <ComparisonChart series={comparison.data.series} scope="index-comparison" />}
