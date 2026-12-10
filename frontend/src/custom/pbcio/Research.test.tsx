@@ -1959,6 +1959,19 @@ it('renders the offline stock sample with explicit synthetic provenance', async 
   expect(host.textContent).toContain('2026-12-01')
   expect(host.textContent).toContain('synthetic')
   expect(host.textContent).toContain('无网络 · 无凭据')
+
+  // 任务卡 3.2：证据详情默认收起，首屏不暴露原始 bundle/provider。
+  const evidence = [...host.querySelectorAll('details')]
+    .find(item => item.querySelector('summary')?.textContent?.includes('样本日线与来源'))
+  expect(evidence).toBeTruthy()
+  expect(evidence!.hasAttribute('open')).toBe(false)
+  expect(visibleText(host)).not.toContain('pbcio.demo.bundle')
+  expect(visibleText(host)).not.toContain('pbcio-demo-2026-12-01-v1')
+
+  evidence!.setAttribute('open', '')
+  expect(visibleText(host)).toContain('pbcio.demo.bundle')
+  expect(visibleText(host)).toContain('pbcio-demo-2026-12-01-v1')
+
   expect(host.textContent).not.toContain('我的已发布数据')
   expect(publishedDaily).not.toHaveBeenCalled()
   expect(api.pbcioFavorite).not.toHaveBeenCalled()

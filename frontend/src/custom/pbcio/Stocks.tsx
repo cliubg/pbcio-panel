@@ -402,7 +402,7 @@ function SampleStockResearch({ symbol, start, end, bundleId }: { symbol: string;
           <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">最大回撤</div><div className="mt-1 text-base font-semibold">{percent(drawdown)}</div></div>
         </div>
         <LineChart rows={rows} field="close" scope={`pbcio-sample-${symbol}`} unit="内置演示收盘" />
-        <details className="rounded-card border border-border p-3" open>
+        <details className="rounded-card border border-border p-3">
           <summary className="cursor-pointer text-sm font-medium text-accent">样本日线与来源</summary>
           <div className="mt-3"><Records rows={rows.slice().reverse()} columns={[['date', '交易日'], ['close', '收盘价'], ['volume', '成交量'], ['source', '来源'], ['price_basis', '价格口径']]} /></div>
           <dl className="mt-3 grid gap-1 text-xs text-secondary sm:grid-cols-2">
