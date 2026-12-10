@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { api } from '@/lib/api'
+import { api, pbcioFirstSuccessUrl } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { ResearchRow } from '@/lib/pbcioTypes'
 import { DailyReminders } from './Reminders'
@@ -276,6 +276,8 @@ export function Overview() {
   const usDirectory = useQuery({ queryKey: QK.pbcioCatalog({ market: 'US', asset_type: 'stock', limit: 1 }), queryFn: () => api.pbcioCatalog({ market: 'US', asset_type: 'stock', limit: 1 }), refetchInterval: 60000 })
   const fundCatalog = useQuery({ queryKey: QK.pbcioCatalog({ market: 'CN', asset_type: 'fund', limit: 1 }), queryFn: () => api.pbcioCatalog({ market: 'CN', asset_type: 'fund', limit: 1 }), refetchInterval: 60000 })
   const jobs = useQuery({ queryKey: QK.pbcioJobs, queryFn: api.pbcioJobs, refetchInterval: 15000 })
+  const samples = useQuery({ queryKey: QK.pbcioSamples, queryFn: api.pbcioSamples })
+  const firstSuccessUrl = pbcioFirstSuccessUrl(samples.data?.active_bundle_id)
   const datasets = coverage.data?.datasets ?? []
   const usDaily = datasets.find(row => row.dataset === 'daily' && row.source === 'yahoo')
   const failures = (jobs.data?.jobs ?? []).filter(row => ['failed', 'partial'].includes(row.status) || !!row.error)
@@ -289,6 +291,17 @@ export function Overview() {
     <ResearchHeader title="总览" path="总览 / 工作总览" context={{ domain: '总览', dataset: 'overview' }} />
     <div className="pbcio-body space-y-5">
       <Tabs value={tab} choices={[['work', '工作总览'], ['watch', '我的关注']]} onChange={value => update({ tab: value })} />
+      <Link
+        to={firstSuccessUrl}
+        aria-label="打开离线样本研究"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-accent/30 bg-accent/[0.06] p-4 hover:bg-accent/[0.10]"
+      >
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-foreground">离线样本研究</div>
+          <p className="mt-1 text-xs text-secondary">无需私人密钥或 AI，先查看内置演示数据中的 600519.SH 日线、来源、截止日和价格口径。</p>
+        </div>
+        <span className="rounded-full bg-accent/15 px-2.5 py-1 text-xs font-medium text-accent">开始研究 ↗</span>
+      </Link>
       <Notice error={coverage.error ?? quant.error} loading={coverage.isLoading} />
       {tab === 'watch' ? <>
         <h2 className="font-medium">跨市场关注</h2>

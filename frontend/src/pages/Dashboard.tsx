@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ArrowUpRight, Check, Database, Gauge, GripVertical, Info, Loader2, Play, RefreshCw, RotateCcw, Sparkles, Timer } from 'lucide-react'
 import { DatePicker } from '@/components/DatePicker'
-import { api, type AlertEvent, type DataStatus } from '@/lib/api'
+import { api, pbcioFirstSuccessUrl, type AlertEvent, type DataStatus } from '@/lib/api'
 import { getFrontendExtensionRoutes } from '@/extensions/registry'
 import { QK } from '@/lib/queryKeys'
 import { DimensionMembersDialog, type DimensionMembersTarget } from '@/components/DimensionMembersDialog'
@@ -222,6 +222,17 @@ export function Dashboard() {
 
   return (
     <div className="min-h-full bg-base p-1.5">
+      {/* 无本地数据时提供离线样本次入口，不把 synthetic 样本写成真实行情 */}
+      {hasNoData && (
+        <Link
+          to={pbcioFirstSuccessUrl()}
+          aria-label="打开离线样本研究"
+          className="mb-1.5 flex flex-wrap items-center justify-between gap-3 rounded-card border border-accent/30 bg-accent/[0.06] px-4 py-3 text-sm hover:bg-accent/[0.10]"
+        >
+          <span className="font-medium text-foreground">离线样本研究</span>
+          <span className="text-xs text-secondary">无需 Key · 内置演示数据 · 查看 600519.SH ↗</span>
+        </Link>
+      )}
       {/* 无本地数据常驻引导卡片 —— 一键触发盘后管道获取数据(无 Key 也可) */}
       {hasNoData && (
         <FetchDataCard

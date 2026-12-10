@@ -34,6 +34,10 @@ export const QK = {
   pbcioRoot: ['pbcio'] as const,
   pbcioCatalog: (params: Record<string, string | number>) => ['pbcio', 'catalog', params] as const,
   pbcioObservations: (dataset: string, params: Record<string, string | number>) => ['pbcio', 'observations', dataset, params] as const,
+  pbcioSamples: ['pbcio', 'samples'] as const,
+  pbcioSampleHealth: (bundleId: string) => ['pbcio', 'sample-health', bundleId] as const,
+  pbcioSampleObservations: (dataset: string, params: Record<string, string | number>) =>
+    ['pbcio', 'sample-observations', dataset, { data_mode: 'sample', ...params }] as const,
   pbcioSources: ['pbcio', 'sources'] as const,
   pbcioCoverage: ['pbcio', 'coverage'] as const,
   pbcioJobs: ['pbcio', 'jobs'] as const,

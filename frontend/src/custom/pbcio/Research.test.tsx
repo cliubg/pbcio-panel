@@ -1915,3 +1915,108 @@ it('reads the configured fund holding source and preserves its weight denominato
   expect(host.textContent).toContain('占股票资产')
   expect(host.textContent).toContain('20.00%')
 })
+
+it('renders the offline stock sample with explicit synthetic provenance', async () => {
+  const rows = Array.from({ length: 22 }, (_, index) => ({
+    symbol: '600519.SH',
+    date: `2026-11-${String(index + 2).padStart(2, '0')}`,
+    close: 1400 + index,
+    volume: 1000 + index,
+    source: 'pbcio.demo.bundle',
+    price_basis: 'synthetic',
+    currency: 'CNY',
+    market: 'CN',
+  }))
+  vi.spyOn(api, 'pbcioSampleObservations').mockResolvedValue({
+    schema_version: 1,
+    data_mode: 'sample',
+    provider_id: 'pbcio.demo.bundle',
+    provider_kind: 'bundled_sample',
+    snapshot_id: 'pbcio-demo-2026-12-01-v1',
+    source: 'pbcio.demo.bundle',
+    data_origin: 'synthetic',
+    read_only: true,
+    dataset: 'daily',
+    object: { kind: 'stock', id: '600519.SH', market: 'CN', currency: 'CNY' },
+    filters: { asset_type: 'stock', symbol: '600519.SH', start_date: '2026-11-02', end_date: '2026-12-01' },
+    generation: null,
+    coverage: { first_date: '2026-11-02', last_date: '2026-12-01', rows: 22, complete: true },
+    rows,
+    health: { status: 'ready', checksum_matched: true, network_used: false },
+  })
+  const publishedDaily = vi.mocked(api.pbcioObservations)
+
+  await mount(<Stocks />, '/research/stocks?tab=stock&market=CN&symbol=600519.SH&data_mode=sample&bundle_id=pbcio-demo-2026-12-01-v1&start=2026-11-02&end=2026-12-01')
+  await vi.waitFor(() => expect(host.textContent).toContain('22 行'))
+  expect(api.pbcioSampleObservations).toHaveBeenCalledWith('daily', {
+    asset_type: 'stock', symbol: '600519.SH', start_date: '2026-11-02', end_date: '2026-12-01',
+  })
+
+  expect(host.textContent).toContain('离线样本研究')
+  expect(host.textContent).toContain('sample · synthetic')
+  expect(host.textContent).toContain('内置演示数据')
+  expect(host.textContent).toContain('2026-12-01')
+  expect(host.textContent).toContain('synthetic')
+  expect(host.textContent).toContain('无网络 · 无凭据')
+  expect(host.textContent).not.toContain('我的已发布数据')
+  expect(publishedDaily).not.toHaveBeenCalled()
+  expect(api.pbcioFavorite).not.toHaveBeenCalled()
+  expect(getResearchContext()?.filters).toMatchObject({
+    data_mode: 'sample',
+    bundle_id: 'pbcio-demo-2026-12-01-v1',
+    data_origin: 'synthetic',
+    network_required: false,
+    credential_required: false,
+  })
+  expect(getResearchContext()?.generation).toBeUndefined()
+})
+
+it('keeps index sample diagnostics read-only and honestly degraded', async () => {
+  const rows = Array.from({ length: 22 }, (_, index) => ({
+    symbol: '000300.SH',
+    date: `2026-11-${String(index + 2).padStart(2, '0')}`,
+    close: 4000 + index,
+    source: 'pbcio.demo.bundle',
+    price_basis: 'synthetic',
+    currency: 'CNY',
+    market: 'CN',
+    asset_type: 'index',
+  }))
+  vi.spyOn(api, 'pbcioSampleObservations').mockResolvedValue({
+    schema_version: 1,
+    data_mode: 'sample',
+    provider_id: 'pbcio.demo.bundle',
+    provider_kind: 'bundled_sample',
+    snapshot_id: 'pbcio-demo-2026-12-01-v1',
+    source: 'pbcio.demo.bundle',
+    data_origin: 'synthetic',
+    read_only: true,
+    dataset: 'daily',
+    object: { kind: 'index', id: '000300.SH', market: 'CN', currency: 'CNY' },
+    filters: { asset_type: 'index', symbol: '000300.SH', start_date: '2026-11-02', end_date: '2026-12-01' },
+    generation: null,
+    coverage: { first_date: '2026-11-02', last_date: '2026-12-01', rows: 22, complete: true },
+    rows,
+    health: { status: 'ready', checksum_matched: true, network_used: false },
+  })
+
+  await mount(<Stocks focus="index" />, '/research/indices?market=CN&symbol=000300.SH&data_mode=sample&bundle_id=pbcio-demo-2026-12-01-v1&start=2026-11-02&end=2026-12-01')
+  await vi.waitFor(() => expect(host.textContent).toContain('指数样本诊断'))
+  expect(api.pbcioSampleObservations).toHaveBeenCalledWith('daily', {
+    asset_type: 'index', symbol: '000300.SH', start_date: '2026-11-02', end_date: '2026-12-01',
+  })
+
+  expect(host.textContent).toContain('sample · synthetic')
+  expect(host.textContent).toContain('22 行')
+  expect(host.textContent).toContain('样本不足')
+  expect(host.textContent).not.toContain('恐贪 50')
+  expect(api.pbcioIndexAnalysis).not.toHaveBeenCalled()
+  expect(api.pbcioIndexRiskMatrix).not.toHaveBeenCalled()
+  expect(api.pbcioIndexRelative).not.toHaveBeenCalled()
+  expect(api.pbcioFavorite).not.toHaveBeenCalled()
+  expect(getResearchContext()?.filters).toMatchObject({
+    data_mode: 'sample',
+    bundle_id: 'pbcio-demo-2026-12-01-v1',
+    data_origin: 'synthetic',
+  })
+})

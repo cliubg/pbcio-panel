@@ -2907,7 +2907,39 @@ export interface LabReport {
 }
 
 // ===== API surface =====
+export const PBCIO_SAMPLE_BUNDLE_ID = 'pbcio-demo-2026-12-01-v1'
+
+export function pbcioFirstSuccessUrl(
+  bundleId = PBCIO_SAMPLE_BUNDLE_ID,
+  symbol = '600519.SH',
+  assetType: 'stock' | 'index' = 'stock',
+  start = assetType === 'index' ? '2026-11-02' : '2026-11-02',
+  end = '2026-12-01',
+): string {
+  const params = new URLSearchParams({
+    tab: assetType === 'index' ? 'index' : 'stock',
+    market: 'CN',
+    symbol,
+    data_mode: 'sample',
+    bundle_id: bundleId,
+    start,
+    end,
+    view: 'price',
+  })
+  return assetType === 'index'
+    ? `/research/indices?${params}`
+    : `/research/stocks?${params}`
+}
+
 export const api = {
+  pbcioSamples: () => request<import('./pbcioTypes').SampleCatalog>('/api/custom/pbcio/samples'),
+  pbcioSampleHealth: (bundleId: string) =>
+    request<Record<string, unknown>>('/api/custom/pbcio/samples/' + encodeURIComponent(bundleId) + '/health'),
+  pbcioSampleObservations: (dataset: string, params: Record<string, string | number> = {}) =>
+    request<import('./pbcioTypes').SampleObservation>(
+      '/api/custom/pbcio/observations/' + encodeURIComponent(dataset) + '?' +
+      new URLSearchParams(Object.entries({ data_mode: 'sample', bundle_id: PBCIO_SAMPLE_BUNDLE_ID, ...params }).map(([key, value]) => [key, String(value)])),
+    ),
   pbcioCatalog: (params: Record<string, string | number> = {}) =>
     request<{ items: import('./pbcioTypes').ResearchEntity[]; total: number; categories?: string[]; exchanges?: string[]; investment_types?: string[]; issuer_classification?: { total: number; profiles_available: number; classification_available: number; sec_reits: number; name_reit_labels: number } }>(
       '/api/custom/pbcio/catalog?' + new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
