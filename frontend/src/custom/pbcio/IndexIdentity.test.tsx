@@ -19,6 +19,9 @@ import { getResearchContext } from '@/lib/researchContext'
 vi.mock('@/components/charts/FinancialPlot', () => ({
   FinancialPlot: () => <div data-testid="comparison-plot" />,
 }))
+vi.mock('./IndexAnalysisPanel', () => ({
+  IndexAnalysisPanel: () => <div data-testid="index-analysis" />,
+}))
 
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
@@ -74,7 +77,7 @@ document.body.appendChild(node)
 const button = (text: string) => [...node.querySelectorAll('button')].find((el) => el.textContent?.trim() === text)
 const context = () => getResearchContext()
 
-async function render(url = `/research/stocks?tab=index&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`) {
+async function render(url = `/research/stocks?tab=index&symbol=${ALIAS}&view=price&start=2026-01-01&end=2026-02-01`, focus?: 'index') {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   root = createRoot(node)
   await act(async () =>
@@ -82,7 +85,7 @@ async function render(url = `/research/stocks?tab=index&symbol=${ALIAS}&view=pri
       <MemoryRouter initialEntries={[url]}>
         <Probe />
         <QueryClientProvider client={qc}>
-          <Stocks />
+          <Stocks focus={focus} />
         </QueryClientProvider>
       </MemoryRouter>,
     ),
@@ -148,7 +151,7 @@ it('keeps no hardcoded alias mapping in the Stocks source', () => {
 })
 
 it('replaces the legacy URL only after the backend returns the canonical symbol', async () => {
-  await render()
+  await render(undefined, 'index')
   await vi.waitFor(() => expect(new URLSearchParams(search).get('symbol')).toBe(OFFICIAL))
   const params = new URLSearchParams(search)
   expect(params.get('tab')).toBe('index')
@@ -158,17 +161,25 @@ it('replaces the legacy URL only after the backend returns the canonical symbol'
   expect(search).not.toContain(ALIAS)
   expect(node.textContent).not.toContain(ALIAS)
   expect(context()?.symbol).toBe(OFFICIAL)
+  expect(node.querySelector('[data-testid="index-analysis"]')).toBeTruthy()
+  expect(button('加入关注')).toBeTruthy()
+  await click('加入关注')
+  expect(mocks.favorite).toHaveBeenCalledWith(OFFICIAL, true)
 })
 
 it('blocks the alias from the compare set and AI context until the backend confirms identity', async () => {
   echoCanonical = false
-  await render()
+  await render(undefined, 'index')
   await act(async () => Promise.resolve())
 
   // URL 保持别名（后端无 canonical 回读 → 不猜测）
   expect(new URLSearchParams(search).get('symbol')).toBe(ALIAS)
-  // fail closed：加入比较禁用，AI 上下文不发布别名对象
-  expect((button('加入比较') as HTMLButtonElement).disabled).toBe(true)
+  // 等目录结果落地后 fail closed：详情正文、子组件和关注动作均不挂载，页面不显示别名
+  await vi.waitFor(() => expect(node.textContent).not.toContain(ALIAS))
+  expect(node.querySelector('[data-testid="index-analysis"]')).toBeNull()
+  expect(button('加入关注')).toBeUndefined()
+  expect(mocks.favorite).not.toHaveBeenCalled()
+  expect((button('加入比较') as HTMLButtonElement | undefined)?.disabled ?? true).toBe(true)
   expect(context()?.symbol).toBeUndefined()
   expect(context()?.symbols ?? []).not.toContain(ALIAS)
   expect(button('配置模型后分析')).toBeTruthy()
@@ -192,7 +203,7 @@ it('sends the raw selection and adopts the official symbols returned by the back
   // 等后端目录按新代码确认身份（fail closed：确认前按钮禁用）
   await vi.waitFor(() => expect((button('加入比较') as HTMLButtonElement).disabled).toBe(false))
   await click('加入比较')
-  expect((button('比较共同区间') as HTMLButtonElement).disabled).toBe(false)
+  await vi.waitFor(() => expect((button('比较共同区间') as HTMLButtonElement).disabled).toBe(false))
 
   await click('比较共同区间')
   await vi.waitFor(() => expect(mocks.compare).toHaveBeenCalledTimes(1))
