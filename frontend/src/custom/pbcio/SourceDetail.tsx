@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import type { NativeDataSourceProbe } from '@/extensions/types'
 import { api, type ManagedDataSourceItem, type PluginDataSourceItem } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
@@ -42,6 +42,10 @@ function syncInProgress(job: ResearchJob): boolean {
 }
 
 const detailPath = (id: string) => '/research/tasks?job=' + encodeURIComponent(id)
+
+function sourceContextPageId(pathname: string): string {
+  return pathname.startsWith('/settings') ? 'settings.workspace' : 'data.sources'
+}
 
 function publisherCoverage(metadata: unknown) {
   const scope = metadata as Record<string, unknown> | undefined
@@ -91,9 +95,12 @@ function probeContext(probe?: NativeDataSourceProbe): Record<string, string | nu
 export function NativeResearchSourceDetail({ plugin, refresh, nativeProbe }: {
   plugin: PluginDataSourceItem; refresh: () => void; nativeProbe?: NativeDataSourceProbe
 }) {
+  const location = useLocation()
   const result = useQuery({ queryKey: QK.dataSources, queryFn: api.dataSources, enabled: plugin.name === 'fuyao' })
   const source = result.data?.managed?.find(item => item.native_plugin === plugin.name)
-  usePageContext({ page: `数据源设置 / ${plugin.display_name}`, domain: '数据管理', dataset: 'sources',
+  usePageContext({ page: `数据源设置 / ${plugin.display_name}`,
+    page_id: sourceContextPageId(location.pathname), action_ids: [],
+    domain: '数据管理', dataset: 'sources',
     filters: { source: plugin.name, ...probeContext(nativeProbe) } }, !source && plugin.origin !== 'external')
   return source ? <SourceDetail source={source} refresh={refresh} nativeAvailable={plugin.available} nativeProbe={nativeProbe} /> : null
 }
@@ -102,6 +109,7 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
   source: ManagedDataSourceItem; refresh: () => void; nativeAvailable?: boolean; nativeProbe?: NativeDataSourceProbe
 }) {
   const qc = useQueryClient()
+  const location = useLocation()
   const [params, setParams] = useSearchParams()
   const [config, setConfig] = useState<Record<string, unknown>>(() => ({ ...Object.fromEntries(source.config_fields.map(field => [field.name, field.default ?? ''])), ...source.config }))
   const [enabled, setEnabled] = useState(source.enabled)
@@ -121,7 +129,9 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
     field => !(useIfindHttp ? IFIND_MCP_FIELDS : IFIND_HTTP_FIELDS).has(field.name),
   )
   const update = () => { refresh(); qc.invalidateQueries({ queryKey: QK.pbcioSources }) }
-  usePageContext({ page: '数据源设置', domain: '数据管理', dataset: 'sources',
+  usePageContext({ page: '数据源设置',
+    page_id: sourceContextPageId(location.pathname), action_ids: [],
+    domain: '数据管理', dataset: 'sources',
     filters: { source: source.source_name, ...probeContext(nativeProbe) } }, true, source.datasets.length)
   const save = useMutation({ mutationFn: () => {
     const values = { ...config }

@@ -274,6 +274,7 @@ export function IndexDiscovery() {
 
   usePageContext({
     page: '资产研究 / 指数研究 / 找指数',
+    page_id: 'asset.index.detail',
     domain: '资产研究',
     asset_type: 'index',
     symbols: draft.map(item => item.symbol),
@@ -292,7 +293,7 @@ export function IndexDiscovery() {
       candidate_summary: summary.join(' '),
       ui_state: catalog.isLoading ? 'loading' : catalog.error ? 'error' : response?.candidates.length ? 'ready' : 'empty',
     },
-  }, !!response, 3)
+  }, hasQuery, 3)
 
   const questions = [
     '当前这些候选指数在同区间的表现和波动有什么差别？',
