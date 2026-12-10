@@ -848,3 +848,196 @@ def test_sensitive_categories_require_explicit_selection(src_env):
         zf.writestr("paper/accounts/acc1/evil.sh", "x")
     summary = config_backup.inspect_archive(out2.getvalue())
     assert summary["out_of_scope_files"] == 1
+
+
+# ── CFG-BK-01: research_config (user_data/pbcio/research.json) ──────────────
+
+RESEARCH_CONFIG = {
+    "schema": 1,
+    "sources": {
+        "tushare": {
+            "enabled": True,
+            "config": {
+                "token_keychain_service": "data_hub",
+                "token_keychain_account": "TUSHARE_TOKEN",
+            },
+        },
+        "chinabond": {"enabled": True, "config": {}},
+    },
+    "routes": {"daily:600519.SH": "tushare", "daily:US": "yahoo"},
+    "schedules": [{
+        "id": "daily-tushare",
+        "enabled": True,
+        "interval_minutes": 1440,
+        "priority": 1,
+        "request": {"source": "tushare", "dataset": "daily", "params": {"rolling_days": 7}},
+    }],
+    "favorites": [{"symbol": "600519.SH"}],
+    "reminders": [{"id": "r1", "symbol": "600519.SH"}],
+}
+
+
+def _write_research_config(root: Path, payload: object = RESEARCH_CONFIG) -> Path:
+    return _write(
+        root / "user_data" / "pbcio" / "research.json",
+        json.dumps(payload, ensure_ascii=False, indent=2),
+    )
+
+
+def _zip_with_research(payload: bytes) -> bytes:
+    """只含 manifest + research.json 的最小备份 (用于内容与路径安全用例)。"""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({
+            "format": config_backup.BACKUP_FORMAT,
+            "version": config_backup.BACKUP_VERSION,
+        }))
+        zf.writestr("user_data/pbcio/research.json", payload)
+    return out.getvalue()
+
+
+def test_research_config_default_export_includes_file_and_manifest(src_env):
+    """M01/T01: 默认导出携带 research.json 并登记 research_config, 且不带明文密钥。"""
+    _write_research_config(src_env)
+    entries = _zip_entries(config_backup.build_backup()[0])
+    assert "user_data/pbcio/research.json" in entries
+    assert json.loads(entries["user_data/pbcio/research.json"]) == RESEARCH_CONFIG
+    manifest = json.loads(entries["manifest.json"])
+    counts = {c["key"]: c["count"] for c in manifest["categories"]}
+    assert counts["research_config"] == 1
+    assert "secrets" not in counts and "auth" not in counts
+    assert "user_data/secrets.json" not in entries
+
+
+def test_research_config_roundtrip_restores_into_fresh_env(src_env, tmp_path_factory, monkeypatch):
+    """M02/T02/T03: 空环境导入恢复 sources、credential_refs、routes、schedules、关注与提醒。"""
+    _write_research_config(src_env)
+    data, _ = config_backup.build_backup()
+    root = _fresh_env(tmp_path_factory, monkeypatch)
+    result = config_backup.apply_archive(data)
+
+    target = root / "user_data" / "pbcio" / "research.json"
+    restored = json.loads(target.read_text(encoding="utf-8"))
+    assert restored == RESEARCH_CONFIG
+    assert restored["sources"]["tushare"]["config"]["token_keychain_service"] == "data_hub"
+    assert restored["routes"] == RESEARCH_CONFIG["routes"]
+    assert restored["schedules"] == RESEARCH_CONFIG["schedules"]
+    assert restored["favorites"] == RESEARCH_CONFIG["favorites"]
+    assert restored["reminders"] == RESEARCH_CONFIG["reminders"]
+
+    by_key = {c["key"]: c for c in result["categories"]}
+    assert by_key["research_config"]["imported"] == 1
+    assert all(not c["failed"] for c in result["categories"])
+    # 明文密钥仍由显式 secrets 类别负责, 普通备份不落 secrets.json
+    assert not (root / "user_data" / "secrets.json").exists()
+    # reload hints 不新增 research_config (ResearchService.config() 每次读文件)
+    assert "research_config" not in result["reload_hints"]
+    assert set(result["reload_hints"]) == {"strategies", "monitor_rules", "data_sources", "watchlist"}
+
+
+def test_research_config_secrets_stay_explicit(src_env):
+    """M03/T03: secrets 只在显式勾选时导出; 只选 research_config 不带任何密钥。"""
+    _write_research_config(src_env)
+    default = _zip_entries(config_backup.build_backup()[0])
+    assert "user_data/pbcio/research.json" in default
+    assert "user_data/secrets.json" not in default
+
+    only_research = _zip_entries(config_backup.build_backup(categories={"research_config"})[0])
+    assert set(only_research) == {"manifest.json", "user_data/pbcio/research.json"}
+
+    with_secrets = _zip_entries(
+        config_backup.build_backup(categories={"research_config", "secrets"})[0]
+    )
+    assert set(with_secrets) == {
+        "manifest.json", "user_data/pbcio/research.json", "user_data/secrets.json",
+    }
+
+
+def test_research_config_category_selection_and_conflict(src_env, tmp_path_factory, monkeypatch):
+    """M04/T04/T05: 未勾选不导入; 默认冲突跳过, allow_overwrite 才覆盖。"""
+    _write_research_config(src_env)
+    data, _ = config_backup.build_backup()
+    root = _fresh_env(tmp_path_factory, monkeypatch)
+
+    unselected = config_backup.apply_archive(data, categories={"preferences"})
+    assert all(c["key"] != "research_config" for c in unselected["categories"])
+    assert not (root / "user_data" / "pbcio" / "research.json").exists()
+
+    local = _write(
+        root / "user_data" / "pbcio" / "research.json",
+        json.dumps({"schema": 1, "routes": {"local": "only"}}),
+    )
+    skipped = config_backup.apply_archive(data)
+    by_key = {c["key"]: c for c in skipped["categories"]}
+    assert by_key["research_config"]["skipped_conflict"] == 1
+    assert json.loads(local.read_text(encoding="utf-8"))["routes"] == {"local": "only"}
+
+    overwritten = config_backup.apply_archive(data, allow_overwrite=True)
+    by_key = {c["key"]: c for c in overwritten["categories"]}
+    assert by_key["research_config"]["imported"] == 1
+    assert json.loads(local.read_text(encoding="utf-8")) == RESEARCH_CONFIG
+
+
+@pytest.mark.parametrize("payload", [b"[1, 2]", b"42", b'"text"', b"{broken", b""])
+def test_research_config_invalid_payload_fail_closed(src_env, tmp_path_factory, monkeypatch, payload):
+    """M05/T06: 数组、标量、损坏与空 payload 整体拒绝, 不写半份配置。"""
+    from app.config import settings as app_settings
+
+    data = _zip_with_research(payload)
+    root = _fresh_env(tmp_path_factory, monkeypatch)
+    result = config_backup.apply_archive(data, allow_overwrite=True)
+    by_key = {c["key"]: c for c in result["categories"]}
+    assert by_key["research_config"]["imported"] == 0
+    assert len(by_key["research_config"]["failed"]) == 1
+    assert not (root / "user_data" / "pbcio" / "research.json").exists()
+
+    # 已有本地配置时, 校验失败不能破坏原文件
+    monkeypatch.setattr(app_settings, "data_dir", root)
+    local = _write(
+        root / "user_data" / "pbcio" / "research.json",
+        json.dumps({"schema": 1, "routes": {"keep": "yes"}}),
+    )
+    result = config_backup.apply_archive(data, allow_overwrite=True)
+    by_key = {c["key"]: c for c in result["categories"]}
+    assert by_key["research_config"]["imported"] == 0
+    assert json.loads(local.read_text(encoding="utf-8"))["routes"] == {"keep": "yes"}
+
+
+def test_research_config_rejects_unsafe_paths(src_env):
+    """T07: ../、绝对路径与反斜杠条目仍整体拒绝。"""
+    for bad in (
+        "user_data/pbcio/../research.json",
+        "/user_data/pbcio/research.json",
+        "user_data\\pbcio\\research.json",
+    ):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "format": config_backup.BACKUP_FORMAT,
+                "version": config_backup.BACKUP_VERSION,
+            }))
+            zf.writestr(bad, "{}")
+        with pytest.raises(config_backup.ConfigBackupError, match="路径"):
+            config_backup.inspect_archive(out.getvalue())
+
+
+def test_old_backup_without_research_config_still_inspects_and_applies(src_env, tmp_path_factory, monkeypatch):
+    """M04/T08: 不含新类别的旧 ZIP 仍可 inspect 与 apply, 无范围外计数。"""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({
+            "format": config_backup.BACKUP_FORMAT,
+            "version": config_backup.BACKUP_VERSION,
+        }))
+        zf.writestr("user_data/preferences.json", json.dumps({"quote_interval": 5}))
+    old_zip = out.getvalue()
+
+    summary = config_backup.inspect_archive(old_zip)
+    assert [c["key"] for c in summary["categories"]] == ["preferences"]
+    assert summary["out_of_scope_files"] == 0
+
+    root = _fresh_env(tmp_path_factory, monkeypatch)
+    result = config_backup.apply_archive(old_zip)
+    assert result["preferences_merged"] is True
+    assert (root / "user_data" / "preferences.json").is_file()
+    assert not (root / "user_data" / "pbcio" / "research.json").exists()
