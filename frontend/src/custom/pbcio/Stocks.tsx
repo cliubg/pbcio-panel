@@ -909,6 +909,14 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
       }, { replace: true })
     }
   }, [quotedSymbol, locationParams, setLocationParams])
+  // fail closed：只有后端目录按当前代码返回了同码对象（entity）才视为身份已确认，
+  // 才允许把 symbol 写入比较集与页面 AI 上下文；别名查询会命中官方行、find 失败，
+  // 因此确认前一律不发布，前端不参与任何判断。
+  const identityConfirmed = Boolean(entity)
+  const [confirmedSymbols, setConfirmedSymbols] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    if (identityConfirmed && symbol) setConfirmedSymbols(prev => new Set(prev).add(symbol))
+  }, [identityConfirmed, symbol])
   const quote = latestQuote.data?.rows.at(-1)
   const directoryLatestDate = typeof entity?.latest_date === 'string' && entity.latest_date
     ? entity.latest_date
@@ -936,7 +944,8 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const headerContext: AssistantContext = tab === 'stock' && market === 'CN'
     ? symbol
       ? {
-          page_id: 'asset.stock.detail', page: pagePath, domain: '资产研究', asset_type: 'stock', market: 'CN', symbol,
+          page_id: 'asset.stock.detail', page: pagePath, domain: '资产研究', asset_type: 'stock', market: 'CN',
+          symbol: identityConfirmed ? symbol : undefined,
           symbols: [benchmarkSymbol], start_date: start, end_date: end, currency: String(quote?.currency || entity?.currency || 'CNY'),
           dataset: 'daily', generation: latestQuote.data?.generation, action_ids: [],
           filters: {
@@ -953,7 +962,9 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
         }
     : {
         domain: '资产研究', asset_type: tab === 'index' || tab === 'sector' ? 'index' : 'stock',
-        market: tab === 'overview' ? 'CN' : market, symbol, symbols: compareSymbols,
+        market: tab === 'overview' ? 'CN' : market,
+        symbol: identityConfirmed ? symbol : undefined,
+        symbols: compareSymbols,
         start_date: start, end_date: end,
         dataset: params.get('view') === 'members' ? 'index_constituents' : params.get('view') === 'financial' ? 'financials' : 'daily',
         report_period: params.get('period') || '',
@@ -971,10 +982,20 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
   const comparison = useMutation({
     mutationFn: () => api.pbcioCompare(compareSymbols, start, end),
     onSuccess: (data) => {
+      // 以后端返回为准：空结果也清空比较集，不留下未归一/未确认对象。
       const official = [...new Set((data.series ?? []).map(row => String(row.symbol || '')).filter(Boolean))]
-      if (official.length) setCompareSymbols(official)
+      setConfirmedSymbols(prev => {
+        const next = new Set(prev)
+        official.forEach(item => next.add(item))
+        return next
+      })
+      setCompareSymbols(official)
     },
-    onError: actionError,
+    onError: (error) => {
+      // fail closed：失败时只保留后端已确认过的对象，任何未归一条目直接移除。
+      setCompareSymbols(prev => prev.filter(item => confirmedSymbols.has(item)))
+      actionError(error)
+    },
   })
   const select = (row: ResearchRow) => update({ symbol: String(row.symbol), view: 'price', period: '', period_start: '', currency: '', accession: '' })
   return <>
@@ -1041,7 +1062,11 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
               {tab === 'stock' && params.get('view') !== 'financial' && <PriceReminderForm key={'reminder:' + symbol} symbol={symbol} />}
               {tab === 'stock' && params.get('view') !== 'financial' && <details className="space-y-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">同区间参考指数比较</summary><div className="mt-3 flex flex-wrap gap-3"><input aria-label="个股比较基准" className={inputClass} value={benchmarkSymbol} onChange={event => setBenchmark(event.target.value)} /><Button disabled={stockComparison.isPending} onClick={() => stockComparison.mutate()}>比较原币价格变化</Button></div><Notice empty={stockComparison.data?.reason} /><ComparisonChart series={stockComparison.data?.series ?? []} scope={symbol + '-benchmark'} /><p className="text-xs text-secondary">按共同有效日归一为100，保留各自原币和披露价基；不同收益版本不直接解释为超额收益，未做汇率转换。</p></details>}
               {(tab === 'index' || tab === 'sector') && <>
-                <Button onClick={() => setCompareSymbols(old => old.includes(symbol) ? old.filter(id => id !== symbol) : [...old.slice(-6), symbol])}>
+                <Button
+                  disabled={!identityConfirmed}
+                  title={identityConfirmed ? undefined : '等待后端确认研究对象后再加入比较'}
+                  onClick={() => setCompareSymbols(old => old.includes(symbol) ? old.filter(id => id !== symbol) : [...old.slice(-6), symbol])}
+                >
                   {compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}
                 </Button>
                 <div className="text-sm text-secondary">{compareSymbols.join(' · ')}</div>
