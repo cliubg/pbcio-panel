@@ -101,7 +101,8 @@ export function NativeResearchSourceDetail({ plugin, refresh, nativeProbe }: {
   usePageContext({ page: `数据源设置 / ${plugin.display_name}`,
     page_id: sourceContextPageId(location.pathname), action_ids: [],
     domain: '数据管理', dataset: 'sources',
-    filters: { source: plugin.name, ...probeContext(nativeProbe) } }, !source && plugin.origin !== 'external')
+    filters: { source: plugin.name, ...probeContext(nativeProbe) } },
+  !source && plugin.origin !== 'external', 101)
   return source ? <SourceDetail source={source} refresh={refresh} nativeAvailable={plugin.available} nativeProbe={nativeProbe} /> : null
 }
 
@@ -132,7 +133,8 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
   usePageContext({ page: '数据源设置',
     page_id: sourceContextPageId(location.pathname), action_ids: [],
     domain: '数据管理', dataset: 'sources',
-    filters: { source: source.source_name, ...probeContext(nativeProbe) } }, true, source.datasets.length)
+    filters: { source: source.source_name, ...probeContext(nativeProbe) } },
+  true, 101 + source.datasets.length)
   const save = useMutation({ mutationFn: () => {
     const values = { ...config }
     for (const field of source.config_fields) if (field.default && typeof field.default === 'object' && typeof values[field.name] === 'string') values[field.name] = JSON.parse(values[field.name] as string)
