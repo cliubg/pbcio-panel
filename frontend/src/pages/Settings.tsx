@@ -21,6 +21,7 @@ const SettingsDataSourcesPanel = lazy(() => import('./settings/DataSources').the
 import { PageHeader } from '@/components/PageHeader'
 import { cn } from '@/lib/cn'
 import { setUiPref } from '@/lib/uiPrefs'
+import { usePageContext } from '@/lib/researchContext'
 
 // ===== Tab 定义 =====
 
@@ -61,6 +62,14 @@ export function Settings() {
   const legacySection = tabParam ? LEGACY_PAGE_TAB_SECTIONS[tabParam] : undefined
   const legacyImport = tabParam === 'backup' || tabParam === 'page-packs' || (tabParam === 'pages' && searchParams.get('section') === 'page-packs')
   const activeTab = TABS.find((t) => t.key === (legacyImport ? 'import' : legacySection ? 'pages' : tabParam)) ?? TABS[0]
+  usePageContext({
+    page: '设置',
+    page_id: 'settings.workspace',
+    action_ids: [],
+    domain: '设置',
+    dataset: 'settings',
+    filters: { tab: activeTab.key },
+  }, true, 2)
   const highlight = searchParams.get('highlight') ?? ''
 
   useEffect(() => {

@@ -113,6 +113,7 @@ export function Funds() {
   const holdingSummary = ((extra.data?.summary.by_period || {}) as Record<string, ResearchRow>)[holdingPeriod] || {}
   return <>
     <ResearchHeader title="公募基金" path={'资产研究 / 公募基金' + (symbol ? ' / ' + symbol : '')} context={{
+      page_id: 'asset.fund.research', action_ids: [],
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',

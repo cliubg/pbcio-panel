@@ -303,6 +303,15 @@ PAGE_ACTION_ALLOWLIST: dict[str, frozenset[str]] = {
         "research_quant_acknowledge",
     }),
     "asset.stock.catalog": frozenset(),
+    "overview.home": frozenset(),
+    "asset.stock.general": frozenset(),
+    "asset.bond.research": frozenset(),
+    "asset.fx.research": frozenset(),
+    "asset.commodity.research": frozenset(),
+    "asset.fund.research": frozenset(),
+    "data.workspace": frozenset(),
+    "data.coverage": frozenset(),
+    "settings.workspace": frozenset(),
 }
 
 _PAGE_ID_RE = re.compile(r"^[a-z0-9]+(?:\.[a-z0-9_]+)+$")

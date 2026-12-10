@@ -273,10 +273,11 @@ export function Assets() {
 
   return <>
     <ResearchHeader title={title} path={'资产研究 / ' + title} context={{
+      page_id: kind === 'bonds' ? 'asset.bond.research' : kind === 'fx' ? 'asset.fx.research' : 'asset.commodity.research',
+      action_ids: [],
       domain: '资产研究', asset_type: kind, symbol: tab === 'spread' ? credit : symbol, start_date: start, end_date: end,
       symbols: compareSymbols, dataset: activeDataset, filters: { tab, term_years: term, curve_date: curveDate, benchmark_symbol: spreadParams.benchmark_symbol, benchmark_term_years: baseTerm, spread_kind: spreadKind, source: String((tab === 'spread' ? spread.data?.rows.at(-1)?.source : latestObservation?.source) || '') },
       generation: tab === 'spread' ? spread.data?.generation : observations.data?.generation,
-      action_ids: [],
     }} />
     <div className="pbcio-body space-y-5">
       {kind === 'bonds' && <Tabs value={tab} choices={[['curve', '利率曲线'], ['spread', '信用利差'], ['bond', '个券查询']]} onChange={value => update({ tab: value })} />}
@@ -492,10 +493,10 @@ function BondSearch({ start, end, term, sources, sourceStatusLoading = false, so
     end,
   )
   usePageContext({
-    page: '资产研究 / 债券 / 个券查询', domain: '资产研究', asset_type: 'bond', market: 'CN',
+    page: '资产研究 / 债券 / 个券查询', page_id: 'asset.bond.research', action_ids: [],
+    domain: '资产研究', asset_type: 'bond', market: 'CN',
     symbol: selected, dataset: selected ? 'bond_valuation' : 'bond_catalog', start_date: start, end_date: end,
     generation: result?.generation ?? details.data?.generation,
-    action_ids: [],
     filters: {
       tab: 'bond', query: q, source: bondSource, benchmark_symbol: benchmark,
       analysis_kind: 'bond_spread', valuation_kind: String(newestValuation?.valuation_kind || ''),

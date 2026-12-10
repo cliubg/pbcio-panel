@@ -13,10 +13,11 @@ import { Funds } from './Funds'
 import { IndexResearch, Stocks } from './Stocks'
 import { IndexAnalysisPanel } from './IndexAnalysisPanel'
 import { Assets } from './Assets'
-import { Strategies, Tracking } from './Strategies'
+import { Overview, Strategies, Tracking } from './Strategies'
 import { StrategyDashboard } from './StrategyDashboard'
 import { CatalogLayout, Records, ResearchHeader, usePageContext } from './ui'
 import { SourceManager, SourceRouting, SyncForm } from './SourceManagement'
+import { Coverage, Sources, Tasks } from './Data'
 
 const chartRows = vi.hoisted(() => vi.fn())
 const assistantClient = vi.hoisted(() => ({
@@ -1629,8 +1630,7 @@ it('renders the bond reference structure in order with an empty action allowlist
   const positions = sections.map(section => [...host.querySelectorAll('section')].indexOf(section as HTMLElement))
   expect(positions).toEqual([...positions].sort((left, right) => left - right))
 
-  expect(getResearchContext()).toMatchObject({ action_ids: [] })
-  expect(getResearchContext()).not.toHaveProperty('page_id')
+  expect(getResearchContext()).toMatchObject({ page_id: 'asset.bond.research', action_ids: [] })
   const coverage = host.querySelector('section[aria-label="来源与覆盖"]')!
   expect(coverage.textContent).toContain('中债估值')
   expect(coverage.textContent).toContain('2026-12-04')
@@ -1983,6 +1983,46 @@ it('prioritizes current managers and keeps former tenures under a closed disclos
   const uncertain = [...host.querySelectorAll('details')].find(node => node.textContent?.includes('待核实丙'))
   expect(uncertain?.textContent).toContain('待核实或未生效的任期')
   expect(host.textContent).toContain('现任基金经理 现任甲')
+})
+
+it('publishes phase-A page ids and empty action allowlists across the ten research pages', async () => {
+  const cases: Array<[string, React.ReactNode, string]> = [
+    ['/', <Overview />, 'overview.home'],
+    ['/research/stocks?tab=stock&market=US', <Stocks />, 'asset.stock.general'],
+    ['/research/indices', <IndexResearch />, 'asset.index.detail'],
+    ['/research/bonds', <Assets />, 'asset.bond.research'],
+    ['/research/fx', <Assets />, 'asset.fx.research'],
+    ['/research/commodities', <Assets />, 'asset.commodity.research'],
+    ['/research/funds', <Funds />, 'asset.fund.research'],
+    ['/research/tasks', <Tasks />, 'data.tasks'],
+    ['/research/sources', <Sources />, 'data.sources'],
+    ['/research/coverage', <Coverage />, 'data.coverage'],
+  ]
+
+  for (const [index, [path, component, pageId]] of cases.entries()) {
+    if (index > 0) {
+      await act(async () => root.unmount())
+      host.remove()
+      setResearchContext(null)
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    await mount(component, path)
+    await vi.waitFor(() => expect(getResearchContext()?.page_id).toBe(pageId))
+    expect(getResearchContext()?.action_ids).toEqual([])
+    const visible = visibleText(document.body)
+    expect(visible).not.toContain('allowlist')
+    expect(visible).not.toContain('action_id')
+    expect(visible).not.toContain('legacy')
+  }
+
+  await act(async () => root.unmount())
+  expect(getResearchContext()).toBeNull()
+  host.remove()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
 })
 
 it('restores the parent AI context when a detailed query closes and keeps it through parent refreshes', async () => {

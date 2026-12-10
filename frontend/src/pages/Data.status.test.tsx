@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Data } from './Data'
+import { getResearchContext, setResearchContext } from '@/lib/researchContext'
 import type { DataStatus } from '@/lib/api'
 
 vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), api: {
@@ -45,6 +46,7 @@ afterEach(async () => {
   await act(async () => root.unmount())
   client.clear()
   host.remove()
+  setResearchContext(null)
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
@@ -90,6 +92,10 @@ it('storage 为 null 时不崩, 存储卡片降级为占位', async () => {
   // 渲染期 TypeError 会被 React 记为 console.error("The above error occurred ...")
   const crashed = errors.some(e => String(e).includes('total_size_mb'))
   expect(crashed).toBe(false)
+  expect(getResearchContext()).toMatchObject({ page_id: 'data.workspace', action_ids: [] })
+  expect(host.textContent).not.toContain('allowlist')
+  expect(host.textContent).not.toContain('action_id')
+  expect(host.textContent).not.toContain('legacy')
   expect(host.textContent).toContain('存储')
   expect(host.textContent).toContain('—')  // 总大小降级占位
   // 各 storage 数值区降级显示, 不出现 NaN/undefined
