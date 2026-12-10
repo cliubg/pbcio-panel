@@ -596,7 +596,7 @@ def cross_market_index_overview(
         "reference_date": reference_date,
         "markets": markets,
         "series": series,
-        "note": "三地交易日历不同，曲线只在三个市场均有已发布收盘的日期上归一为 100；未用前值补齐休市日。",
+        "note": "各市场交易日历不同，曲线只在三个市场均有已发布收盘的日期上归一为 100；未用前值补齐休市日。",
         **({"warnings": ["价格口径不一致，不能直接解释为同口径超额收益"]} if len(bases) > 1 else {}),
     }
 

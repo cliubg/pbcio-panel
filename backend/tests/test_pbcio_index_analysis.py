@@ -381,6 +381,8 @@ def test_cross_market_index_overview_rebases_all_markets_on_common_published_dat
     assert by_market["沪深300"]["quality"]["common_coverage_pct"] == 75.0
     assert by_market["恒生指数"]["quality"]["common_coverage_pct"] == 100.0
     assert all(market["quality"]["status"] == "aligned" for market in result["markets"])
+    assert "各市场交易日历不同" in result["note"]
+    assert ("三" + "地") not in result["note"]
     assert "warnings" not in result
 
 

@@ -47,7 +47,7 @@ function MarketRiskReturnChart({ markets }: { markets: { name: string; market: s
         <span className="text-[10px] text-muted">横轴：20日波动 · 纵轴：区间收益 · 气泡：回撤</span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="mt-2 h-60 w-full" role="img"
-        aria-label="三地宽基收益与风险象限图">
+        aria-label="宽基收益与风险象限图">
         {[0, 0.5, 1].map(ratio => {
           const value = yLow + (yHigh - yLow) * ratio
           return <g key={ratio}>
@@ -130,10 +130,10 @@ export function IndexMarketOverview() {
   const data = query.data
   const availableMarkets = data?.markets.filter(market => market.available) ?? []
   return <>
-    <section className="rounded-card border border-border bg-surface p-4" aria-label="三地宽基总览">
+    <section className="rounded-card border border-border bg-surface p-4" aria-label="宽基总览">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-foreground">三地宽基总览</h2>
+          <h2 className="text-sm font-semibold text-foreground">宽基总览</h2>
           <p className="mt-1 text-xs leading-5 text-secondary">沪深300、恒生指数与标普500在同一已发布日期集合上归一比较；先看区域相对走势，再进入单一指数拆解。</p>
         </div>
         {data?.common_start && <span className="rounded-full bg-elevated px-2 py-1 text-[10px] text-secondary">{data.common_start} → {data.common_end} · {data.common_observations} 个共同日</span>}
