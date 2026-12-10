@@ -53,6 +53,7 @@ from .incremental import (
     scope_watermark_key,
     watermark_after_publish,
 )
+from .index_identity import canonical_index_symbol, is_index_alias, normalize_index_symbols
 from .jobs import ResearchJobs
 from .standard_tables import FundHoldingsTable, FundManagerTable, YieldCurveTable
 from .store import ResearchStore, is_directory_dataset, now_iso, read_json, write_json
@@ -933,8 +934,28 @@ class ResearchService:
             key = (self._catalog_key, tuple((asset, id(frame) if not frame.is_empty() else 0) for asset, frame in frames))
             if self._catalog_view is None or key != self._catalog_view_key:
                 merged = {row["symbol"]: dict(row) for row in self._local_catalog(frames) + published}
+                # IDX-ALIAS-01: 目录层按官方研究对象归一去重；原始行仍保留在 store。
+                # 官方行存在时丢弃别名行；只有别名行时不伪造官方对象，登记缺口并阻止其进入候选。
+                canonical_rows: dict[str, dict] = {}
+                alias_only: list[dict] = []
+                for symbol, row in merged.items():
+                    if is_index_alias(str(symbol)):
+                        if canonical_index_symbol(str(symbol)) in merged:
+                            continue
+                        alias_only.append(row)
+                        continue
+                    canonical_rows[str(symbol)] = row
+                alias_gaps = [
+                    {
+                        "alias": str(row.get("symbol") or ""),
+                        "canonical": canonical_index_symbol(str(row.get("symbol") or "")),
+                        "name": str(row.get("name") or ""),
+                        "reason": "官方研究对象暂无目录记录，该历史别名不进入研究候选",
+                    }
+                    for row in alias_only
+                ]
                 seed_names = {symbol: name for symbol, name, _, _, _ in _INDEX_SEEDS}
-                for row in merged.values():
+                for row in canonical_rows.values():
                     if row.get("asset_type") == "index":
                         if row["symbol"] in seed_names:
                             row["source_name"] = row.get("name")
@@ -944,12 +965,14 @@ class ResearchService:
                         row["category"] = _INDEX_CATEGORIES.get(native_category, native_category or "待分类")
                         if row["category"] == "待分类":
                             row["category"] = _classify_index_category(row.get("name"))
-                self._catalog_view = CatalogQuery(list(merged.values()), today=self._catalog_key[0], common_symbols=_COMMON_INDICES)
+                self._catalog_view = CatalogQuery(list(canonical_rows.values()), today=self._catalog_key[0], common_symbols=_COMMON_INDICES)
                 self._catalog_view_key, self._catalog_native_refs = key, frames
+                self._catalog_alias_gaps = alias_gaps
             view = self._catalog_view
         result = view.query(q=q, market=market, asset_type=asset_type, category=category, operation=operation,
                             investment=investment, invest_type=invest_type, exchange=exchange,
                             security_type=security_type, common_only=common_only, offset=offset, limit=limit)
+        result["canonical_gaps"] = list(getattr(self, "_catalog_alias_gaps", []))
         page = result["items"]
         # The selected-security lookup is q-only, so it must receive the same
         # latest-coverage metadata as an explicit index directory request.
@@ -1143,6 +1166,9 @@ class ResearchService:
 
     def index_relative(self, symbol: str, benchmark: str, start: str = "", end: str = "") -> dict:
         from .index_analysis import relative_index_analysis
+
+        symbol = canonical_index_symbol(symbol)
+        benchmark = canonical_index_symbol(benchmark)
         if not start or not end:
             end = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
             start = (datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=366)).isoformat()
@@ -1168,6 +1194,8 @@ class ResearchService:
 
     def index_analysis(self, symbol: str, bond_market: str = "CN") -> dict:
         from .index_analysis import BOND_10Y, analyze, observation_input_status
+
+        symbol = canonical_index_symbol(symbol)
         daily = self.observations("daily", symbol, limit=100000)
         valuation = self.observations("index_valuation", symbol, limit=100000)
         bond_symbol = BOND_10Y.get(bond_market, "")
@@ -1200,6 +1228,7 @@ class ResearchService:
             for symbol, _, market in BROAD_BENCHMARKS
         }
         raw_benchmarks = benchmarks if benchmarks else [symbol for symbol, _, _ in BROAD_BENCHMARKS]
+        raw_benchmarks = [canonical_index_symbol(value) for value in raw_benchmarks]
         if any(not value for value in raw_benchmarks):
             raise ValueError("宽基指数不能为空")
         requested_benchmarks = list(dict.fromkeys(raw_benchmarks))
@@ -1370,8 +1399,24 @@ class ResearchService:
         return selected_source, []
 
     def observations(self, dataset: str, symbol: str, *, source: str = "", start: str = "", end: str = "", limit: int = 5000, filters: dict | None = None) -> dict:
+        requested = symbol
+        canonical = canonical_index_symbol(symbol)
         with self.store.read_snapshot(self.store.manifest()):
-            return self._observations(dataset, symbol, source=source, start=start, end=end, limit=limit, filters=filters)
+            result = self._observations(dataset, canonical, source=source, start=start, end=end, limit=limit, filters=filters)
+        # IDX-ALIAS-01: 官方代码没有已发布序列时，内部回退读取历史别名数据；
+        # 响应对象仍是官方研究对象，只在证据字段说明实际读取的代码。
+        if requested != canonical and not result.get("rows"):
+            with self.store.read_snapshot(self.store.manifest()):
+                fallback = self._observations(dataset, requested, source=source, start=start, end=end, limit=limit, filters=filters)
+            if fallback.get("rows"):
+                fallback["symbol"] = canonical
+                fallback["read_symbol"] = requested
+                fallback["alias_data_note"] = (
+                    f"官方研究对象 {canonical} 暂无已发布序列，本结果读取历史别名 {requested} 的数据；"
+                    f"研究对象仍为 {canonical}，别名不作为第二个候选。"
+                )
+                return fallback
+        return result
 
     def _observations(self, dataset: str, symbol: str, *, source: str, start: str, end: str, limit: int, filters: dict | None) -> dict:
         if symbol and dataset == "fund_managers":
@@ -1543,6 +1588,8 @@ class ResearchService:
     def compare(self, symbols: list[str], start: str, end: str, dataset: str = "daily") -> dict:
         if dataset not in {"daily", "series"}:
             raise ValueError("只支持行情与研究时间序列比较")
+        # IDX-ALIAS-01: 两个代码同时传入时只输出一个官方序列。
+        symbols = normalize_index_symbols(symbols)
         field = "close" if dataset == "daily" else "value"
         series = [self.observations(dataset, symbol, start=start, end=end)["rows"] for symbol in symbols]
         dates = set.intersection(*[{row["date"] for row in rows if isinstance(row.get(field), (int, float)) and math.isfinite(row[field]) and (dataset == "series" or row[field] > 0)} for rows in series]) if series else set()

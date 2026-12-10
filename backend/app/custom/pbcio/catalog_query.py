@@ -6,6 +6,8 @@ from collections import defaultdict
 
 import polars as pl
 
+from .index_identity import canonical_index_symbol
+
 
 class CatalogQuery:
     def __init__(self, records: list[dict], *, today: str, common_symbols: set[str]):
@@ -56,7 +58,8 @@ class CatalogQuery:
     def query(self, *, q: str, market: str, asset_type: str, category: str, operation: str,
               investment: str, invest_type: str, exchange: str, security_type: str,
               common_only: bool, offset: int, limit: int) -> dict:
-        keyword = q.casefold()
+        # IDX-ALIAS-01: 别名搜索词按官方代码匹配，结果行只展示官方对象。
+        keyword = canonical_index_symbol(q).casefold()
         condition = pl.col('_eligible')
         for field, value in (('market', market), ('asset_type', asset_type), ('invest_type', invest_type), ('exchange', exchange)):
             if value:
