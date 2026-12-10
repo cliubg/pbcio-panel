@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Stocks, canonicalEntrySymbol, normalizeCompareSymbols } from './Stocks'
+import { Stocks, canStartNormalizedComparison, canonicalEntrySymbol, normalizeCompareSymbols } from './Stocks'
 import { getResearchContext } from '@/lib/researchContext'
 
 const mocks = vi.hoisted(() => ({
@@ -133,4 +133,19 @@ it('deduplicates compare selections that contain both historical codes', () => {
   expect(normalizeCompareSymbols([ALIAS, '000905.SH', OFFICIAL])).toEqual([OFFICIAL, '000905.SH'])
   expect(canonicalEntrySymbol(ALIAS)).toBe(OFFICIAL)
   expect(canonicalEntrySymbol('000905.SH')).toBe('000905.SH')
+})
+
+it('keeps the comparison button disabled when the selection dedupes to one object', async () => {
+  // 边界：原始选择含别名+官方（长度 2），归一后只剩一个对象 → 不得发起双对象比较
+  expect(normalizeCompareSymbols([ALIAS, OFFICIAL])).toEqual([OFFICIAL])
+  expect(canStartNormalizedComparison([ALIAS, OFFICIAL])).toBe(false)
+  expect(canStartNormalizedComparison([OFFICIAL, '000905.SH'])).toBe(true)
+
+  await render()
+  await act(async () => button('加入比较')!.click())
+  const compareButton = button('比较共同区间')!
+  expect(compareButton).toBeTruthy()
+  expect((compareButton as HTMLButtonElement).disabled).toBe(true)
+  expect(mocks.compare).not.toHaveBeenCalled()
+  expect(node.textContent).not.toContain(ALIAS)
 })

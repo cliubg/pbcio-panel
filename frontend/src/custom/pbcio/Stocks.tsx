@@ -877,6 +877,12 @@ export function canonicalEntrySymbol(symbol: string): string {
 }
 
 /** 比较集/研究对象列表归一去重：保持首次出现顺序，最终对象唯一。 */
+/** 比较按钮闸门：按归一去重后的对象数判断。
+ *  别名 + 官方只算一个对象（原始长度为 2 也不能发起双对象比较）。 */
+export function canStartNormalizedComparison(symbols: string[]): boolean {
+  return normalizeCompareSymbols(symbols).length >= 2
+}
+
 export function normalizeCompareSymbols(symbols: string[]): string[] {
   const seen = new Set<string>()
   const output: string[] = []
@@ -1060,7 +1066,7 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
                   {normalizedCompareSymbols.includes(canonicalEntrySymbol(symbol)) ? '移出比较' : '加入比较'}
                 </Button>
                 <div className="text-sm text-secondary">{normalizedCompareSymbols.join(' · ')}</div>
-                <Button disabled={compareSymbols.length < 2} onClick={() => comparison.mutate()}>比较共同区间</Button>
+                <Button disabled={!canStartNormalizedComparison(compareSymbols)} onClick={() => comparison.mutate()}>比较共同区间</Button>
                 {comparison.data?.reason && <Notice empty={comparison.data.reason} />}
                 {comparison.data?.warnings?.map(warning => <p key={warning} className="text-xs text-secondary">{warning}</p>)}
                 {comparison.data && <ComparisonChart series={comparison.data.series} scope="index-comparison" />}
