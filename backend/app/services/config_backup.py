@@ -66,6 +66,7 @@ _CATEGORY_LABELS: dict[str, str] = {
     "paper": "模拟盘账户",
     "research_candidates": "挖掘候选",
     "data_sources": "自定义数据源",
+    "research_config": "研究来源与计划配置",
     "analysis_menus": "分析菜单",
     "ext_pages": "扩展页面",
     "ext_data": "扩展数据集配置",
@@ -95,6 +96,7 @@ _CATEGORY_ORDER = (
     "paper",
     "research_candidates",
     "data_sources",
+    "research_config",
     "analysis_menus",
     "ext_pages",
     "ext_data",
@@ -194,6 +196,9 @@ def _classify(rel: PurePosixPath, data_dir: Path) -> tuple[str, Path] | None:
             return "research_candidates", data_dir / "user_data" / name
         if name in ("alerts.jsonl", "assistant_sessions.json"):
             return "history", data_dir / "user_data" / name
+    # 研究配置: 只接受精确路径, 不接受同目录其它文件或大小写变体。
+    if len(parts) == 3 and parts[0] == "user_data" and parts[1] == "pbcio" and parts[2] == "research.json":
+        return "research_config", data_dir / "user_data" / "pbcio" / "research.json"
     if len(parts) == 2 and parts[0] == "data_sources" and (_name_ok(parts[1], ".yaml") or _name_ok(parts[1], ".yml")):
         return "data_sources", data_dir / Path(*parts)
     if len(parts) == 2 and parts[0] == "analysis_menus" and _name_ok(parts[1], ".json"):
@@ -256,6 +261,9 @@ def _collect_backup_files(data_dir: Path) -> list[Path]:
         p = data_dir / "user_data" / name
         if p.is_file():
             out.append(p)
+    research_cfg = data_dir / "user_data" / "pbcio" / "research.json"
+    if research_cfg.is_file():
+        out.append(research_cfg)
     _glob(data_dir / "data_sources", "*.yaml")
     _glob(data_dir / "data_sources", "*.yml")
     _glob(data_dir / "analysis_menus", "*.json")
