@@ -1132,10 +1132,35 @@ class ResearchService:
                     latest[symbol] = day
         return latest
 
+    def _raw_index_catalog_records(self) -> list[dict]:
+        """Return index directory rows before IDX-ALIAS-01 research normalization."""
+        frames = self._native_catalog_frames()
+        published = self._published_catalog()
+        if self.repository is None and not any(
+            row.get("asset_type") == "index" for row in published
+        ):
+            return []
+        merged: dict[str, dict] = {}
+        for row in (*self._local_catalog(frames), *published):
+            if row.get("asset_type") == "index" and row.get("symbol"):
+                raw = dict(row)
+                native_category = str(raw.get("category") or raw.get("type") or "")
+                raw["source_category"] = native_category
+                raw["category"] = _INDEX_CATEGORIES.get(
+                    native_category, native_category or "待分类",
+                )
+                if raw["category"] == "待分类":
+                    raw["category"] = _classify_index_category(raw.get("name"))
+                merged[str(raw["symbol"])] = raw
+        return list(merged.values())
+
     def index_coverage(self) -> dict:
         cells = []
         latest_by_market: dict[str, dict[str, str]] = {}
         valuation_latest = self._index_valuation_latest_map()
+        raw_index_records = self._raw_index_catalog_records()
+        use_raw_catalog = bool(raw_index_records)
+        index_catalog = raw_index_records if use_raw_catalog else []
         saved_sources = self.config().get("sources", {})
         valuation_sources = [
             {
@@ -1151,15 +1176,26 @@ class ResearchService:
         for market in ("CN", "HK", "US"):
             latest_by_market[market] = self._index_latest_map(market)
             for category in ("宽基", "行业", "主题"):
-                catalog = self.catalog(
-                    asset_type="index", market=market, category=category, limit=100000,
-                )
-                items = catalog.get("items", [])
+                if use_raw_catalog:
+                    items = [
+                        item for item in index_catalog
+                        if item.get("market") == market and item.get("category") == category
+                    ]
+                else:
+                    catalog = self.catalog(
+                        asset_type="index", market=market, category=category, limit=100000,
+                    )
+                    items = catalog.get("items", [])
                 latest = latest_by_market[market]
-                dated = [latest[item["symbol"]] for item in items if latest.get(item["symbol"])]
+                dated = [
+                    date_value
+                    for item in items
+                    if (date_value := latest.get(item["symbol"]) or latest.get(canonical_index_symbol(str(item["symbol"]))))
+                ]
                 valuation_dated = [
-                    valuation_latest[item["symbol"]]
-                    for item in items if valuation_latest.get(item["symbol"])
+                    date_value
+                    for item in items
+                    if (date_value := valuation_latest.get(item["symbol"]) or valuation_latest.get(canonical_index_symbol(str(item["symbol"]))))
                 ]
                 total = len(items)
                 available = len(dated)
@@ -1180,18 +1216,18 @@ class ResearchService:
                         if market in source["markets"] and category in source["categories"]
                     ],
                 })
-        index_catalog = (
-            [
+        if not use_raw_catalog and self._catalog_view is not None:
+            index_catalog = [
                 item for item in self._catalog_view.records
                 if item.get("asset_type") == "index"
             ]
-            if self._catalog_view is not None
-            else []
-        )
         total = sum(cell["total_count"] for cell in cells)
         available = sum(cell["available_count"] for cell in cells)
         valuation_available = sum(cell["valuation_available_count"] for cell in cells)
-        catalog_total = len(index_catalog) if index_catalog else total
+        excluded_unclassified = sum(
+            1 for item in index_catalog if item.get("category") == "待分类"
+        )
+        catalog_total = len(index_catalog) if index_catalog else total + excluded_unclassified
         as_of = max(
             (cell["latest_date"] for cell in cells if cell["latest_date"]),
             default=None,
@@ -1215,9 +1251,6 @@ class ResearchService:
                     "stale_days": None,
                     "freshness_status": "unknown",
                 }
-        excluded_unclassified = sum(
-            1 for item in index_catalog if item.get("category") == "待分类"
-        )
         return {
             "available": total > 0,
             "as_of": as_of,
