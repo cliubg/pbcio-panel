@@ -1560,6 +1560,138 @@ it('requires a disclosed share class in the fund NAV conclusion and AI question'
   expect(host.querySelector('[aria-label="货币基金收益"]')?.textContent).toContain('0.5279')
 })
 
+it('disables fund AI until the current object and filters are republished', async () => {
+  const symbol = '000009.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '上下文基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 1, summary: {},
+    rows: dataset === 'fund_nav' ? [
+      { date: '2026-12-01', unit_nav: 1.1 },
+      { date: '2026-12-08', unit_nav: 1.2 },
+    ] : [],
+  }))
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '共同有效日', reason: '' })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&start=2026-12-01&end=2026-12-08`)
+
+  const ready = getResearchContext()!
+  const question = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '净值区间如何变化') as HTMLButtonElement
+  expect(question.disabled).toBe(false)
+
+  await act(async () => setResearchContext({ ...ready, start_date: '2026-01-01' }))
+  expect(question.disabled).toBe(true)
+  expect(question.title).toContain('上下文')
+
+  await act(async () => setResearchContext(ready))
+  expect(question.disabled).toBe(false)
+})
+
+it('gates only the reference-index question while the comparison query is loading', async () => {
+  const symbol = '000010.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '加载比较基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 1, summary: {},
+    rows: dataset === 'fund_nav' ? [
+      { date: '2026-12-01', unit_nav: 1.1 },
+      { date: '2026-12-08', unit_nav: 1.2 },
+    ] : [],
+  }))
+  let resolvePerformance: (value: Awaited<ReturnType<typeof api.pbcioFundPerformance>>) => void = () => {}
+  vi.spyOn(api, 'pbcioFundPerformance').mockImplementation(() => new Promise(resolve => { resolvePerformance = resolve }))
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&start=2026-12-01&end=2026-12-08`)
+
+  const range = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '净值区间如何变化') as HTMLButtonElement
+  const benchmark = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '与参考指数如何比较') as HTMLButtonElement
+  expect(range.disabled).toBe(false)
+  expect(benchmark.disabled).toBe(true)
+  expect(benchmark.title).toContain('参考指数比较仍在读取')
+
+  await act(async () => resolvePerformance({ series: [], basis: '共同有效日', reason: '' }))
+  await vi.waitFor(() => expect(benchmark.disabled).toBe(false))
+})
+
+it('gates and retries only a failed reference-index comparison query', async () => {
+  const symbol = '000011.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '失败比较基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 1, summary: {},
+    rows: dataset === 'fund_nav' ? [
+      { date: '2026-12-01', unit_nav: 1.1 },
+      { date: '2026-12-08', unit_nav: 1.2 },
+    ] : [],
+  }))
+  vi.spyOn(api, 'pbcioFundPerformance').mockRejectedValueOnce(new Error('comparison unavailable'))
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&start=2026-12-01&end=2026-12-08`)
+
+  const range = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '净值区间如何变化') as HTMLButtonElement
+  const benchmark = [...host.querySelectorAll('[aria-label="页面 AI"] button')].find(button => button.textContent === '与参考指数如何比较') as HTMLButtonElement
+  expect(range.disabled).toBe(false)
+  expect(benchmark.disabled).toBe(true)
+  expect(benchmark.title).toContain('参考指数比较查询失败')
+
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '共同有效日', reason: '' })
+  const retry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试参考指数比较')!
+  await act(async () => retry.click())
+  await vi.waitFor(() => expect(benchmark.disabled).toBe(false))
+})
+
+it('does not attribute another source coverage row to the active fund source', async () => {
+  const symbol = '000012.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '覆盖错配基金', market: 'CN', asset_type: 'fund', category: '债券型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 5,
+    summary: {},
+    rows: dataset === 'fund_profiles' ? [{ symbol, name: '覆盖错配基金', announcement_date: '2026-12-01' }] : [],
+  }))
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'tushare', display_name: 'Tushare', datasets: ['fund_profiles'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+  vi.mocked(api.pbcioCoverage).mockResolvedValue({
+    datasets: [{ dataset: 'fund_profiles', source: 'eastmoney', entities: 9, rows: 999, first_date: '2020-01-01', last_date: '2020-12-31', oldest_entity_date: '2020-01-01', updated_at: '2020-12-31' }],
+    generation: 1,
+  })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=profile`)
+
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('Tushare')
+  expect(coverage.textContent).toContain('当前已发布覆盖未返回')
+  expect(coverage.textContent).not.toContain('999')
+  expect(coverage.textContent).not.toContain('eastmoney')
+})
+
+it('shows a positive NAV registration conflict count and omits the zero case', async () => {
+  const symbol = '000013.OF'
+  vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '登记冲突基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 1,
+    summary: dataset === 'fund_nav' ? { nav_registration_conflicts: 2 } : {},
+    rows: dataset === 'fund_nav' ? [{ date: '2026-12-08', unit_nav: 1.2 }] : [],
+  }))
+  vi.spyOn(api, 'pbcioFundPerformance').mockResolvedValue({ series: [], basis: '共同有效日', reason: '' })
+
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&start=2026-12-01&end=2026-12-08`)
+  expect(host.textContent).toContain('2 个估值日的登记净值有差异')
+
+  await act(async () => root.unmount())
+  host.remove()
+  setResearchContext(null)
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  client.clear()
+  vi.mocked(api.pbcioObservations).mockImplementation(async dataset => ({
+    symbol, dataset, source: 'tushare', generation: 1,
+    summary: dataset === 'fund_nav' ? { nav_registration_conflicts: 0 } : {},
+    rows: dataset === 'fund_nav' ? [{ date: '2026-12-08', unit_nav: 1.2 }] : [],
+  }))
+  await mount(<Funds />, `/research/funds?symbol=${symbol}&view=nav&start=2026-12-01&end=2026-12-08`)
+  expect(host.textContent).not.toContain('个估值日的登记净值有差异')
+})
+
 it('keeps manager identity separate in the fund page AI prompt', async () => {
   const symbol = '000003.OF'
   vi.mocked(api.pbcioCatalog).mockResolvedValue({ items: [{ symbol, name: '经理基金', market: 'CN', asset_type: 'fund', category: '混合型' }], total: 1 })

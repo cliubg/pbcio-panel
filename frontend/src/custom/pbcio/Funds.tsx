@@ -115,13 +115,15 @@ function FundSourceCoverage({ dataset, source, sourceLabel, latestDate, frequenc
   )
 }
 
-function FundPageAi({ questions, contextReady, loading = false, error, sourceLoading = false, sourceError }: {
+function FundPageAi({ questions, contextReady, loading = false, error, sourceLoading = false, sourceError, benchmarkError, benchmarkRetry }: {
   questions: FundQuestion[]
   contextReady: boolean
   loading?: boolean
   error?: unknown
   sourceLoading?: boolean
   sourceError?: unknown
+  benchmarkError?: unknown
+  benchmarkRetry?: () => void
 }) {
   const assistant = useAssistantAvailability()
   const assistantReady = assistant.data?.configured === true
@@ -162,6 +164,12 @@ function FundPageAi({ questions, contextReady, loading = false, error, sourceLoa
           )
         })}
       </div>
+      {benchmarkError != null && benchmarkRetry && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-secondary">参考指数比较查询失败，其它问题仍可使用。</span>
+          <Button onClick={benchmarkRetry}>重试参考指数比较</Button>
+        </div>
+      )}
       {!assistantReady && (
         <Link className="text-sm text-accent underline" to="/settings?tab=ai">去配置模型</Link>
       )}
@@ -367,8 +375,9 @@ export function Funds() {
   const activeLatestDate = String(activeLatest?.date ?? activeLatest?.announcement_date ?? activeLatest?.ex_date ?? activeLatest?.period_end ?? '')
   const activeFrequency = formatFundFrequency(activeLatest?.frequency)
   const activeGeneration = activeObservation.data?.generation
-  const coverageRow = coverage.data?.datasets.find(item => item.dataset === activeDataset && (!activeSource || item.source === activeSource))
-    || coverage.data?.datasets.find(item => item.dataset === activeDataset)
+  const coverageRow = activeSource
+    ? coverage.data?.datasets.find(item => item.dataset === activeDataset && item.source === activeSource)
+    : undefined
   const currentSource = sourceStatus.data?.sources.find(item => item.name === String(activeSource || ''))
   const sourceIssues = currentSource?.issues?.filter(issue => issue.status === 'open' && (!issue.symbol || issue.symbol === symbol)) || []
   const managerAsOf = String(managers.data?.summary.as_of || defaults.end)
@@ -381,7 +390,29 @@ export function Funds() {
         : '未披露份额类别'
   const shareRequired = view === 'nav' && shareClasses.size > 0 && !shareClass
   const syncDisabled = chooseNavSource || sync.isPending || ['queued', 'running'].includes(syncJob.data?.job.status || '')
-  const contextReady = liveResearchContext?.route === location.pathname && liveResearchContext.page_id === 'asset.fund.research'
+  const contextSource = ['holdings', 'assets', 'filings'].includes(view)
+    ? extra.data?.source || 'eastmoney'
+    : view === 'nav'
+      ? navSource
+      : view === 'managers'
+        ? managers.data?.source || ''
+        : profile.data?.source || 'tushare'
+  const contextFilters: Record<string, string | number | boolean> = {
+    category, operation, investment, invest_type: investType, view,
+    period_end: view === 'holdings' ? holdingPeriod : '',
+    benchmark_symbol: benchmark, manager_as_of: managerAsOf, source: contextSource,
+    share_class: shareClass, share_class_label: shareLabel,
+    ...(view === 'nav' && shareClass ? { source_share_class: shareClass } : {}),
+  }
+  const contextReady = Boolean(liveResearchContext
+    && liveResearchContext.route === location.pathname
+    && liveResearchContext.page_id === 'asset.fund.research'
+    && liveResearchContext.symbol === symbol
+    && liveResearchContext.dataset === activeDataset
+    && liveResearchContext.start_date === start
+    && liveResearchContext.end_date === end
+    && liveResearchContext.report_period === (view === 'holdings' ? holdingPeriod : '')
+    && Object.entries(contextFilters).every(([key, value]) => liveResearchContext.filters?.[key] === value))
   const activeQueryIssue: FundQueryIssue = { title: VIEW_LABELS[view] || '当前视图', error: activeError, retry: () => { void activeObservation.refetch() } }
   const sourceIssue: FundQueryIssue = { title: '来源状态', error: sourceStatus.error, retry: () => { void sourceStatus.refetch() } }
   const coverageIssue: FundQueryIssue = { title: '覆盖状态', error: coverage.error, retry: () => { void coverage.refetch() } }
@@ -403,11 +434,15 @@ export function Funds() {
         id: 'nav-benchmark',
         title: '与参考指数如何比较',
         prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel} 与参考指数 ${benchmark} 的共同有效观察日，说明双方区间变化与口径差异；参考指数不是产品正式业绩基准，分红与复权因子未匹配时不下超额结论。`,
-        disabledReason: shareRequired
-          ? '请选择已披露份额后再发送比较问题。'
-          : !activeRows.length
-            ? '当前区间没有共同有效观察日，问题暂不可发送。'
-            : undefined,
+        disabledReason: performance.isLoading
+          ? '参考指数比较仍在读取，问题暂不可发送。'
+          : performance.error
+            ? '参考指数比较查询失败，重试后再发送问题。'
+            : shareRequired
+              ? '请选择已披露份额后再发送比较问题。'
+              : !activeRows.length
+                ? '当前区间没有共同有效观察日，问题暂不可发送。'
+                : undefined,
       },
     ] : []),
     ...(view === 'managers' ? [{
@@ -458,9 +493,7 @@ export function Funds() {
       domain: '资产研究', asset_type: 'fund', market: 'CN', symbol, start_date: start, end_date: end,
       dataset: extraDataset,
       report_period: view === 'holdings' ? holdingPeriod : '',
-      filters: { category, operation, investment, invest_type: investType, view, period_end: view === 'holdings' ? holdingPeriod : '', benchmark_symbol: benchmark, manager_as_of: managerAsOf, source: ['holdings', 'assets', 'filings'].includes(view) ? extra.data?.source || 'eastmoney' : view === 'nav' ? navSource : view === 'managers' ? managers.data?.source || '' : profile.data?.source || 'tushare',
-        share_class: shareClass, share_class_label: shareLabel,
-        ...(view === 'nav' && shareClass ? { source_share_class: shareClass } : {}) },
+      filters: contextFilters,
     }} />
     <div className="pbcio-body space-y-5">
       <div className="pbcio-controls">
@@ -655,6 +688,8 @@ export function Funds() {
               error={activeError}
               sourceLoading={sourceStatus.isLoading || coverage.isLoading}
               sourceError={sourceStatus.error || coverage.error}
+              benchmarkError={performance.error}
+              benchmarkRetry={() => { void performance.refetch() }}
             />
           </>}
         </section>
