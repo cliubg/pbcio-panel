@@ -69,3 +69,42 @@ def test_index_coverage_uses_each_symbols_history_and_reports_directory_exclusio
     assert result["catalog"]["classified_total_count"] == catalog_total - excluded
     assert result["totals"]["total_count"] == catalog_total - excluded
     assert result["catalog"]["excluded_unclassified_count"] == excluded
+
+
+def test_coverage_counts_raw_alias_while_research_catalog_exposes_only_official_code(tmp_path):
+    service = ResearchService(tmp_path)
+    service.store.publish("catalog", "fixture", [
+        {
+            "symbol": "000300.SH", "name": "沪深300", "market": "CN",
+            "asset_type": "index", "category": "宽基",
+        },
+        {
+            "symbol": "399300.SZ", "name": "沪深300旧别名", "market": "CN",
+            "asset_type": "index", "category": "宽基",
+        },
+        {
+            "symbol": "UNCLASSIFIED.SH", "name": "待分类", "market": "CN",
+            "asset_type": "index", "category": "待分类",
+        },
+    ])
+    service.store.publish("daily", "fixture", [
+        {"symbol": "000300.SH", "date": "2026-12-11", "close": 4000, "price_basis": "price_index"},
+    ])
+
+    coverage = service.index_coverage()
+    cells = {(cell["market"], cell["category"]): cell for cell in coverage["cells"]}
+
+    assert coverage["catalog"] == {
+        "total_count": 17,
+        "classified_total_count": 16,
+        "excluded_unclassified_count": 1,
+    }
+    assert coverage["totals"]["total_count"] == 16
+    assert cells[("CN", "宽基")]["total_count"] == 2
+    assert cells[("CN", "宽基")]["available_count"] == 2
+    assert cells[("CN", "宽基")]["latest_date"] == "2026-12-11"
+
+    research_catalog = service.catalog(asset_type="index", limit=100000)["items"]
+    research_symbols = {item["symbol"] for item in research_catalog}
+    assert "000300.SH" in research_symbols
+    assert "399300.SZ" not in research_symbols
