@@ -54,15 +54,19 @@ export function NativePipelinePanel() {
   const health = sources.data?.native_pipeline_health ?? {}
   const rows = NATIVE_PIPELINE_DATASETS.map(dataset => {
     const entry: NativePipelineHealthEntry = health[dataset] ?? { status: 'not_synced' }
+    const failed = entry.status === 'failed' || entry.status === 'projection_error'
     return {
       dataset: DATASET_LABELS[dataset] || dataset,
       status: STATUS_LABELS[entry.status] || entry.status,
       job_id: entry.job_id || '—',
+      job_id_raw: entry.job_id || '',
+      failed,
       target_date: entry.target_date || '—',
       rows_received: entry.rows_received ?? '—',
       latest_date: entry.latest_date || '—',
       error: entry.error || entry.error_category || '—',
       checked_at: entry.checked_at || '—',
+      action: failed ? '失败重跑' : '',
     }
   })
   return (
@@ -88,7 +92,16 @@ export function NativePipelinePanel() {
           ['latest_date', '最新日期'],
           ['checked_at', '回执时间'],
           ['error', '错误'],
+          ['action', '操作'],
         ]}
+        renderers={{
+          job_id: row => row.job_id_raw
+            ? <Link className="whitespace-nowrap text-accent underline" to={`/data?job=${encodeURIComponent(String(row.job_id_raw))}`}>{String(row.job_id)}</Link>
+            : String(row.job_id),
+          action: row => row.action
+            ? <Button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '提交中…' : String(row.action)}</Button>
+            : '—',
+        }}
       />
       <p className="mt-2 text-xs text-secondary">
         本表只投影原生 pipeline job receipt；coverage 与各来源 source-health 分开显示。

@@ -48,6 +48,8 @@ def _pipeline_receipt(
     *,
     job_id: str | None,
     target_date: str,
+    status: str,
+    operation: str,
     rows: dict[str, int],
     latest_dates: dict[str, str | None],
     checked_at: str,
@@ -55,7 +57,8 @@ def _pipeline_receipt(
     return {
         "job_id": job_id,
         "target_date": target_date,
-        "status": "succeeded",
+        "status": status,
+        "operation": operation,
         "checked_at": checked_at,
         "error_category": None,
         "datasets": {
@@ -241,6 +244,8 @@ def run_now(
         ETF/指数族沿用各自的全量口径。
     """
     emit = on_progress or _noop
+    operation = "repair" if override_start_date is not None else "pipeline"
+    emit("pipeline_mode", 0, operation)
     skipped: list[str] = []
     # 阶段软失败累积: 下列阶段 try/except 吞异常以不中断管道, 但失败即代表数据可能陈旧。
     # 管道末尾若非空则抛 PipelineStageError, 让任务终态如实标记为 failed(而非误报成功)。
@@ -869,6 +874,8 @@ def run_now(
     pipeline_receipt = _pipeline_receipt(
         job_id=job_store.active_id(),
         target_date=today.isoformat(),
+        status="failed" if stage_errors else "succeeded",
+        operation=operation,
         rows={
             "daily": written_daily,
             "index_daily": written_index_daily,
@@ -880,7 +887,7 @@ def run_now(
             "daily": _latest_date("SELECT max(date) FROM kline_daily"),
             "index_daily": _latest_date("SELECT max(date) FROM kline_index_daily"),
             "instruments": _latest_date("SELECT max(as_of) FROM instruments"),
-            "adj_factor": _latest_date("SELECT max(date) FROM adj_factor"),
+            "adj_factor": _latest_date("SELECT max(trade_date) FROM adj_factor"),
                 "enriched": str(enriched_latest or ""),
         },
         checked_at=cn_now().isoformat(),

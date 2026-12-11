@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ExtensionSlot } from '@/extensions/ExtensionSlot'
 import type { NativeDataSourceProbe } from '@/extensions/types'
 import { ExtDataPullPanel } from '@/components/ext-data/ExtDataPullPanel'
@@ -629,7 +629,9 @@ function NativePipelineHealthSection() {
               <th className="py-2 pr-3">目标日</th>
               <th className="py-2 pr-3">本次行数</th>
               <th className="py-2 pr-3">最新日期</th>
+              <th className="py-2 pr-3">回执时间</th>
               <th className="py-2">错误</th>
+              <th className="py-2">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -643,7 +645,17 @@ function NativePipelineHealthSection() {
                   <td className="py-2 pr-3">{entry.target_date || '—'}</td>
                   <td className="py-2 pr-3">{entry.rows_received ?? '—'}</td>
                   <td className="py-2 pr-3">{entry.latest_date || '—'}</td>
+                  <td className="py-2 pr-3">{entry.checked_at || '—'}</td>
                   <td className="py-2">{entry.error || entry.error_category || '—'}</td>
+                  <td className="py-2">
+                    {entry.job_id
+                      ? <Link className="mr-2 text-accent underline" to={`/data?job=${encodeURIComponent(String(entry.job_id))}`}>任务详情</Link>
+                      : null}
+                    {entry.status === 'failed' || entry.status === 'projection_error'
+                      ? <button type="button" className="text-accent underline" onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '提交中…' : '失败重跑'}</button>
+                      : null}
+                    {!entry.job_id && entry.status !== 'failed' && entry.status !== 'projection_error' ? '—' : null}
+                  </td>
                 </tr>
               )
             })}

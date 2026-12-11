@@ -768,6 +768,25 @@ it('keeps the existing settings entry instead of wrapping it in a second source 
   expect(host.textContent).not.toContain('在用 A 股行情能力')
 })
 
+it('links native pipeline receipts to the data job detail and offers a failed rerun', async () => {
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({
+    sources: [], routes: {}, schedules: [], generation: 1,
+    native_pipeline_health: {
+      daily: {
+        status: 'failed', job_id: 'pipeline-failed', target_date: '2026-12-11',
+        rows_received: null, latest_date: null, error_category: 'upstream_failed',
+        checked_at: '2026-12-11T15:36:00+08:00', projection_source: 'pipeline_job_receipt',
+      },
+    },
+  })
+  vi.spyOn(api, 'dataStatus').mockResolvedValue({
+    last_pipeline_run: null, next_pipeline_run: null,
+  } as unknown as Awaited<ReturnType<typeof api.dataStatus>>)
+  await mount(<Sources />, '/research/sources')
+  expect([...host.querySelectorAll('a')].some(link => link.getAttribute('href') === '/data?job=pipeline-failed')).toBe(true)
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === '失败重跑')).toBe(true)
+})
+
 it('keeps task parameters in an opt-in section while normal updates use the form', async () => {
   await mount(<SyncForm />, '/research/tasks')
   const extra = host.querySelector<HTMLTextAreaElement>('[aria-label="附加同步参数"]')!

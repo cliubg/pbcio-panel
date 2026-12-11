@@ -13,9 +13,13 @@ def test_continuous_plans_are_enabled_for_enabled_sources(tmp_path):
     }
 
     assert keyed[("tushare", "fund_profiles")]["enabled"] is True
+    assert keyed[("tushare", "fund_profiles")]["label"] == "公募档案每日全量快照"
     assert keyed[("tushare", "fund_profiles")]["request"]["params"] == {"status": "L"}
     assert keyed[("tushare", "fund_nav")]["enabled"] is True
-    assert keyed[("tushare", "fund_nav")]["request"]["params"] == {"latest_business_days": 7}
+    assert keyed[("tushare", "fund_nav")]["request"]["params"] == {
+        "latest_business_days": 7,
+        "overlap_business_days": 1,
+    }
     assert keyed[("csi", "index_valuation")]["enabled"] is True
     assert keyed[("csi", "index_valuation")]["request"]["params"]["symbol"] == "000510.SH"
 
@@ -59,6 +63,14 @@ def test_source_health_distinguishes_missing_permission_and_upstream_states(tmp_
     )
     sources = {item["name"]: item for item in service.sources()["sources"]}
     assert sources["tushare"]["health"]["daily"]["display_status"] == "upstream_failed"
+
+    for category in ("credential", "configuration"):
+        (health_dir / "tushare.json").write_text(
+            f'{{"daily": {{"status": "failed", "error_category": "{category}", "error": "bad config"}}}}',
+            encoding="utf-8",
+        )
+        sources = {item["name"]: item for item in service.sources()["sources"]}
+        assert sources["tushare"]["health"]["daily"]["display_status"] == "permission_failed"
 
     (health_dir / "tushare.json").write_text(
         '{"daily": {"status": "partial", "rows_received": 1}}',

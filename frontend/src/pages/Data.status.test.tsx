@@ -136,3 +136,33 @@ it('统计后台刷新时每 2 秒重查, 完成后恢复正常轮询间隔', as
   await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
   expect(api.dataStatus).toHaveBeenCalledTimes(2)
 })
+
+it('opens the requested native pipeline job from the data page deep link', async () => {
+  const { api } = await import('@/lib/api')
+  vi.mocked(api.dataStatus).mockResolvedValue({
+    ...busyStatus,
+    indicators_ready: true,
+    stats_pending: false,
+  })
+  vi.mocked(api.pipelineJob).mockResolvedValue({
+    id: 'deep-link-job',
+    status: 'succeeded',
+    request: { source: 'daily_pipeline', dataset: 'daily', params: {} },
+    created_at: '2026-12-11T15:35:00+08:00',
+    started_at: '2026-12-11T15:35:00+08:00',
+    finished_at: '2026-12-11T15:36:00+08:00',
+    error: null,
+    result: null,
+    attempts: 1,
+    stage: 'done',
+    duration_s: 60,
+    log: [],
+  } as unknown as Awaited<ReturnType<typeof api.pipelineJob>>)
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/data?job=deep-link-job']}>
+      <QueryClientProvider client={client}><Data /></QueryClientProvider>
+    </MemoryRouter>,
+  ))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+  expect(api.pipelineJob).toHaveBeenCalledWith('deep-link-job')
+})

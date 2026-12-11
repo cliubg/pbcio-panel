@@ -175,8 +175,11 @@ def _with_continuous_plans(schedules: list[dict], sources: dict) -> list[dict]:
         if (request := plan.get("request", {}))
     }
     defaults = (
-        ("tushare", "fund_profiles", "公募档案每日增量", {"status": "L"}),
-        ("tushare", "fund_nav", "基金净值最近 7 个估值日", {"latest_business_days": 7}),
+        ("tushare", "fund_profiles", "公募档案每日全量快照", {"status": "L"}),
+        ("tushare", "fund_nav", "基金净值最近 7 个估值日", {
+            "latest_business_days": 7,
+            "overlap_business_days": 1,
+        }),
         ("csi", "index_valuation", "中证指数估值每日增量", {"symbol": "000510.SH", "latest_business_days": 1}),
     )
     return [
@@ -207,7 +210,10 @@ def _health_display_status(
         status = str(entry.get("status") or "unknown")
         if status == "failed":
             category = str(entry.get("error_category") or "").lower()
-            if category in {"permission", "quota", "auth", "authentication"}:
+            if category in {
+                "permission", "quota", "auth", "authentication",
+                "credential", "configuration",
+            }:
                 return "permission_failed"
             return "upstream_failed"
         if status == "skipped" and not enabled:
@@ -513,6 +519,11 @@ class ResearchService:
         source, dataset = request.get("source", ""), request.get("dataset", "")
         params = request.get("params", {})
         trace = {"job_id": request.get("_job_id"), "requested_start_date": params.get("start_date"), "requested_end_date": params.get("end_date"), "requested_date": params.get("date"), "requested_symbol": params.get("symbol")}
+        previous_receipt = None
+        if dataset in {"fund_profiles", "fund_nav"}:
+            previous_receipt = read_json(
+                self.store.root / "source_health" / f"{source}.json", {},
+            ).get(dataset)
         try:
             result = self._collect(request)
         except Exception as exc:
@@ -524,12 +535,21 @@ class ResearchService:
                     **({"details": exc.details} if isinstance(exc, SourceError) and exc.details else {}),
                     **trace,
                 }
-                if dataset in {"fund_profiles", "fund_nav"}:
-                    previous = read_json(
-                        self.store.root / "source_health" / f"{source}.json", {},
-                    ).get(dataset, {})
-                    if "coverage" in previous:
-                        failure["coverage"] = previous["coverage"]
+                if (
+                    dataset in {"fund_profiles", "fund_nav"}
+                    and previous_receipt
+                    and previous_receipt.get("status") in {"succeeded", "partial"}
+                ):
+                    if "coverage" in previous_receipt:
+                        failure["coverage"] = previous_receipt["coverage"]
+                    failure["last_success"] = {
+                        key: previous_receipt.get(key)
+                        for key in (
+                            "status", "rows_received", "generation",
+                            "coverage", "checked_at", "job_id",
+                        )
+                        if key in previous_receipt
+                    }
                 self._source_health(source, dataset, failure)
             raise
         if not isinstance(result, dict):
@@ -592,6 +612,8 @@ class ResearchService:
                 published = [entry.get("latest_observed_date") or entry.get("last_date") for key, entry in entries.items() if key.startswith("__all__")]
                 previous = max((day for day in published if day), default=None)
             planner = {**params, "latest_business_days": int(latest_days)}
+            if previous:
+                planner["backfill_cursor"] = previous
             seen = set()
             unresolved = []
             for job in self.jobs.list(100000):
@@ -896,86 +918,115 @@ class ResearchService:
 
         path = self.store.root / "source_health" / "native_pipeline.json"
         existing = read_json(path, {})
-        snapshot = job_store.recent_snapshot(50)
-        selected = None
-        for summary in snapshot.get("jobs", []):
-            if summary.get("status") not in {"succeeded", "failed", "partial"}:
-                continue
-            full = job_store.get(summary["id"]) or summary
-            result = full.get("result") if isinstance(full.get("result"), dict) else {}
-            receipt = result.get("pipeline_receipt")
-            stages = {
-                entry.get("stage")
-                for entry in full.get("log", [])
-                if isinstance(entry, dict)
-            }
-            pipeline_failure = str(full.get("error") or "").startswith("scheduled daily_pipeline")
-            if receipt or pipeline_failure or stages & {"sync_daily", "sync_index", "compute_enriched", "refresh_views"}:
-                selected = full
-                break
-        if selected is None:
-            return existing
 
-        job_id = str(selected.get("id") or "")
-        job_status = str(selected.get("status") or "failed")
-        result = selected.get("result") if isinstance(selected.get("result"), dict) else {}
-        receipt = result.get("pipeline_receipt") if isinstance(result.get("pipeline_receipt"), dict) else None
-        target_date = str((receipt or {}).get("target_date") or str(selected.get("started_at") or selected.get("finished_at") or "")[:10])
-        checked_at = str(selected.get("finished_at") or (receipt or {}).get("checked_at") or "")
-        base = {
-            "job_id": job_id,
-            "target_date": target_date,
-            "checked_at": checked_at,
-            "projection_source": "pipeline_job_receipt",
-            "error": selected.get("error"),
-        }
-        if job_status == "failed":
-            health = {
-                dataset: {
-                    **base,
-                    "status": "failed",
-                    "rows_received": None,
-                    "latest_date": None,
-                    "error_category": "pipeline_failed",
-                }
-                for dataset in _NATIVE_PIPELINE_DATASETS
+        def is_pipeline_job(job: dict) -> bool:
+            result = job.get("result") if isinstance(job.get("result"), dict) else {}
+            receipt = result.get("pipeline_receipt")
+            if isinstance(receipt, dict):
+                operation = receipt.get("operation")
+                if operation == "repair":
+                    return False
+                if operation == "pipeline":
+                    return True
+            modes = [
+                entry.get("msg")
+                for entry in job.get("log", [])
+                if isinstance(entry, dict) and entry.get("stage") == "pipeline_mode"
+            ]
+            return bool(modes) and modes[-1] == "pipeline"
+
+        try:
+            snapshot = job_store.recent_snapshot(50)
+            selected = None
+            for summary in snapshot.get("jobs", []):
+                if summary.get("status") not in {"succeeded", "failed", "partial"}:
+                    continue
+                full = job_store.get(summary["id"]) or summary
+                if is_pipeline_job(full):
+                    selected = full
+                    break
+            if selected is None:
+                return existing
+
+            job_id = str(selected.get("id") or "")
+            job_status = str(selected.get("status") or "failed")
+            result = selected.get("result") if isinstance(selected.get("result"), dict) else {}
+            receipt = result.get("pipeline_receipt") if isinstance(result.get("pipeline_receipt"), dict) else None
+            target_date = str(
+                (receipt or {}).get("target_date")
+                or str(selected.get("started_at") or selected.get("finished_at") or "")[:10]
+            )
+            checked_at = str(selected.get("finished_at") or (receipt or {}).get("checked_at") or "")
+            base = {
+                "job_id": job_id,
+                "target_date": target_date,
+                "checked_at": checked_at,
+                "projection_source": "pipeline_job_receipt",
+                "error": selected.get("error"),
             }
-        elif not receipt or receipt.get("status") != "succeeded":
-            reason = "missing_pipeline_receipt" if not receipt else "receipt_status_mismatch"
-            health = {
-                dataset: {
-                    **base,
-                    "status": "projection_error",
-                    "rows_received": None,
-                    "latest_date": None,
-                    "error_category": reason,
+            if job_status == "failed":
+                health = {
+                    dataset: {
+                        **base,
+                        "status": "failed",
+                        "rows_received": None,
+                        "latest_date": None,
+                        "error_category": "pipeline_failed",
+                    }
+                    for dataset in _NATIVE_PIPELINE_DATASETS
                 }
-                for dataset in _NATIVE_PIPELINE_DATASETS
-            }
-        else:
-            health = {}
-            for dataset in _NATIVE_PIPELINE_DATASETS:
-                entry = receipt.get("datasets", {}).get(dataset)
-                if not isinstance(entry, dict):
-                    health[dataset] = {
+            elif (
+                not receipt
+                or receipt.get("operation") != "pipeline"
+                or receipt.get("status") != job_status
+            ):
+                reason = "missing_pipeline_receipt" if not receipt else "receipt_status_mismatch"
+                health = {
+                    dataset: {
                         **base,
                         "status": "projection_error",
                         "rows_received": None,
                         "latest_date": None,
-                        "error_category": "missing_dataset_receipt",
+                        "error_category": reason,
                     }
-                    continue
-                health[dataset] = {
-                    **base,
-                    "status": "succeeded",
-                    "rows_received": entry.get("rows_received"),
-                    "latest_date": entry.get("latest_date"),
-                    "error_category": entry.get("error_category"),
+                    for dataset in _NATIVE_PIPELINE_DATASETS
                 }
-        if health != existing:
-            with self.store._publish_guard():
-                write_json(path, health, private=True)
-        return health
+            else:
+                health = {}
+                for dataset in _NATIVE_PIPELINE_DATASETS:
+                    entry = receipt.get("datasets", {}).get(dataset)
+                    if not isinstance(entry, dict):
+                        health[dataset] = {
+                            **base,
+                            "status": "projection_error",
+                            "rows_received": None,
+                            "latest_date": None,
+                            "error_category": "missing_dataset_receipt",
+                        }
+                        continue
+                    health[dataset] = {
+                        **base,
+                        "status": job_status,
+                        "rows_received": entry.get("rows_received"),
+                        "latest_date": entry.get("latest_date"),
+                        "error_category": entry.get("error_category"),
+                    }
+            if health != existing:
+                with self.store._publish_guard():
+                    write_json(path, health, private=True)
+            return health
+        except Exception as exc:  # noqa: BLE001
+            from .store import now_iso
+
+            return {
+                **existing,
+                "_projection_error": {
+                    "status": "projection_error",
+                    "error_category": type(exc).__name__,
+                    "error": str(exc)[:300],
+                    "checked_at": now_iso(),
+                },
+            }
 
     def _native_catalog_frames(self) -> tuple:
         if self.repository is None:
