@@ -28,6 +28,18 @@ export interface ResearchSource {
   issues?: ResearchRow[]
 }
 
+export interface NativePipelineHealthEntry extends ResearchRow {
+  status: string
+  job_id?: string | null
+  target_date?: string | null
+  rows_received?: number | null
+  latest_date?: string | null
+  error_category?: string | null
+  checked_at?: string | null
+  error?: string | null
+  projection_source?: string
+}
+
 export interface RoutePreview extends ResearchRow {
   key: string
   previous_source: string | null

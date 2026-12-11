@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type ExtDataConfig } from '@/lib/api'
 import { SettingsDataSourcesPanel } from './DataSources'
 
@@ -12,6 +12,23 @@ vi.mock('@/lib/useSharedQueries', () => ({ usePreferences: () => ({ data: { dail
 vi.mock('@/extensions/ExtensionSlot', () => ({ ExtensionSlot: ({ name, context }: { name: string; context: { source?: { display_name: string } } }) => name === 'settings.data-sources.detail' ? <div>连接设置：{context.source?.display_name}</div> : null }))
 
 afterEach(() => vi.restoreAllMocks())
+
+beforeEach(() => {
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({
+    sources: [], routes: {}, schedules: [], generation: 1,
+    native_pipeline_health: {
+      daily: {
+        status: 'succeeded', job_id: 'pipeline-7', target_date: '2026-12-11',
+        rows_received: 42, latest_date: '2026-12-11', error_category: null,
+        checked_at: '2026-12-11T15:35:00+08:00', projection_source: 'pipeline_job_receipt',
+      },
+    },
+  })
+  vi.spyOn(api, 'dataStatus').mockResolvedValue({
+    last_pipeline_run: '2026-12-10T15:35:00+08:00',
+    next_pipeline_run: '2026-12-11T15:35:00+08:00',
+  } as unknown as Awaited<ReturnType<typeof api.dataStatus>>)
+})
 
 it('shows original and contributed sources as the same cards and opens details without another tab page', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -192,5 +209,34 @@ it('tests each native TongdaXin capability from the original source detail on de
     await act(async () => root.unmount())
     client.clear(); host.remove()
     vi.useRealTimers()
+  }
+})
+
+it('shows native pipeline receipts and next schedule in the source module', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.spyOn(api, 'dataSources').mockResolvedValue({
+    builtin: [], plugins: [], custom: [], errors: [], config_dir: '/synthetic/data_sources', managed: [],
+  })
+  vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({
+    capabilities: [], tickflow_tier: 'free',
+  } as unknown as Awaited<ReturnType<typeof api.capabilityMatrix>>)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter><QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider></MemoryRouter>,
+    ))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+    expect(host.textContent).toContain('原生数据管道')
+    expect(host.textContent).toContain('pipeline-7')
+    expect(host.textContent).toContain('2026-12-11')
+    expect(host.textContent).toContain('42')
+    expect(host.textContent).toContain('下次计划 2026-12-11T15:35:00+08:00')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+    host.remove()
   }
 })

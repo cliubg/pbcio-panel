@@ -44,6 +44,31 @@ logger = logging.getLogger(__name__)
 ProgressCb = Callable[..., None]
 
 
+def _pipeline_receipt(
+    *,
+    job_id: str | None,
+    target_date: str,
+    rows: dict[str, int],
+    latest_dates: dict[str, str | None],
+    checked_at: str,
+) -> dict:
+    return {
+        "job_id": job_id,
+        "target_date": target_date,
+        "status": "succeeded",
+        "checked_at": checked_at,
+        "error_category": None,
+        "datasets": {
+            dataset: {
+                "rows_received": rows.get(dataset, 0),
+                "latest_date": latest_dates.get(dataset),
+                "error_category": None,
+            }
+            for dataset in ("daily", "index_daily", "instruments", "adj_factor", "enriched")
+        },
+    }
+
+
 def _prune_partial_enriched_partitions(daily_dir: Path, enriched_dir: Path) -> list[str]:
     """删除 symbol 覆盖不完整的 enriched 日期分区, 返回被删的日期 (#223)。
 
@@ -74,7 +99,7 @@ def _prune_partial_enriched_partitions(daily_dir: Path, enriched_dir: Path) -> l
             actual: set[str] = set()
             for path in part.glob("*.parquet"):
                 actual.update(pl.read_parquet(path, glob=False, columns=["symbol"])["symbol"].drop_nulls().to_list())
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("enriched 覆盖检查跳过 %s, 保留分区: %s", part.name, e)
             continue
         if expected - actual:
@@ -113,7 +138,7 @@ def _prune_stale_price_partitions(
             enr = pl.read_parquet(
                 parquet_glob(enriched_dir / f"date={ds}", "*.parquet"), columns=["symbol", "raw_close"]
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             continue  # 列缺失/不可读 → 交给既有完整性检查兜底
         joined = enr.join(daily, on="symbol", how="inner").drop_nulls()
         if joined.is_empty():
@@ -138,7 +163,7 @@ class PipelineStageError(RuntimeError):
         super().__init__("盘后管道部分阶段失败: " + "; ".join(errors))
 
 
-def _noop(stage: str, pct: int, msg: str, **kwargs) -> None:  # noqa: ARG001
+def _noop(stage: str, pct: int, msg: str, **kwargs) -> None:
     pass
 
 
@@ -201,7 +226,7 @@ def run_now(
     repo: KlineRepository,
     capset: CapabilitySet,
     on_progress: ProgressCb | None = None,
-    override_start_date: _date | None = None,
+    override_start_date: date | None = None,
     override_symbols: list[str] | None = None,
 ) -> dict:
     """立即执行一次盘后管道,支持进度回调。
@@ -251,6 +276,7 @@ def run_now(
     today = cn_today()
     today_exists = latest_daily and latest_daily >= today
     new_daily_days = 0
+    written_daily = 0
 
     # 完整性自愈: 检测最近交易日的盘中快照/缺口 (盘中停机后次日开实时会留下
     # 中午快照, 而下方"今天已有数据→只刷今天"分支会让它永久留存)。
@@ -754,7 +780,7 @@ def run_now(
             if regime_days:
                 try:
                     _push_phase_change_alert(repo.store.data_dir)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("phase change alert failed (soft): %s", e)
         except Exception as e:  # noqa: BLE001
             logger.warning("compute_regime failed (soft): %s", e)
@@ -778,7 +804,7 @@ def run_now(
             if mainline_rows:
                 logger.info("compute_mainline: %d rows", mainline_rows)
             emit("compute_mainline", 94, f"市场主线 {mainline_rows} 行")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("compute_mainline failed (soft): %s", e)
             stage_errors.append(f"compute_mainline: {e}")
             skipped.append("mainline")
@@ -815,10 +841,10 @@ def run_now(
                         repo.store.data_dir, today.isoformat(), account_id=acc_id))
                 if settle_events:
                     alert_store.append_many(repo.store.data_dir, settle_events)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("模拟盘结算成交留痕失败: %s", e)
         emit("paper_settle", 94, "模拟盘结算完成")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("paper_settle failed (soft): %s", e)
         stage_errors.append(f"paper_settle: {e}")
 
@@ -828,6 +854,37 @@ def run_now(
 
     emit("done", 100, "完成")
     _invalidate(None)  # 兜底:全清
+
+    def _latest_date(sql: str) -> str | None:
+        try:
+            row = repo.execute_one(sql)
+        except Exception:  # noqa: BLE001
+            return None
+        return str(row[0]) if row and row[0] else None
+
+    from app.services.pipeline_jobs import job_store
+
+    latest_enriched = getattr(repo, "latest_enriched_date", None)
+    enriched_latest = latest_enriched("stock") if callable(latest_enriched) else None
+    pipeline_receipt = _pipeline_receipt(
+        job_id=job_store.active_id(),
+        target_date=today.isoformat(),
+        rows={
+            "daily": written_daily,
+            "index_daily": written_index_daily,
+            "instruments": inst_rows,
+            "adj_factor": written_adj,
+            "enriched": written_enriched,
+        },
+        latest_dates={
+            "daily": _latest_date("SELECT max(date) FROM kline_daily"),
+            "index_daily": _latest_date("SELECT max(date) FROM kline_index_daily"),
+            "instruments": _latest_date("SELECT max(as_of) FROM instruments"),
+            "adj_factor": _latest_date("SELECT max(date) FROM adj_factor"),
+                "enriched": str(enriched_latest or ""),
+        },
+        checked_at=cn_now().isoformat(),
+    )
 
     result = {
         "universe_size": len(universe),
@@ -851,6 +908,7 @@ def run_now(
         "integrity_issues": len(integrity_issues),
         "skipped_stages": skipped,
         "stage_errors": stage_errors,
+        "pipeline_receipt": pipeline_receipt,
     }
 
     # 修复路径后置校验 (issue #514): 修完必须重扫一遍, 仍有坏分区时如实报失败 —
@@ -1252,7 +1310,7 @@ async def _run_scheduled_review(repo) -> None:
         # 失败静默降级, 不影响已归档的报告。
         if _prefs.get_review_push_mode() == "auto":
             _maybe_push_review(content, meta)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("scheduled review failed: %s", e)
         # 兜底: 异常时通知前端停止「生成中」状态, 避免页面卡在 streaming
         try:

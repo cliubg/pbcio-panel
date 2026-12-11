@@ -10,7 +10,23 @@ import { SourceRouting } from './SourceManagement'
 import { FundNavReceipt } from './FundNavReceipt'
 import { KlineBatchReceipt } from './KlineBatchReceipt'
 
-const STATUS: Record<string, string> = { queued: '等待同步', running: '正在同步', succeeded: '完成', dispatched: '正在分批同步', partial: '部分完成', failed: '失败', skipped: '已跳过', cancelled: '已取消' }
+const STATUS: Record<string, string> = {
+  queued: '等待同步',
+  running: '正在同步',
+  succeeded: '完成',
+  dispatched: '正在分批同步',
+  partial: '部分完成',
+  failed: '失败',
+  skipped: '已跳过',
+  cancelled: '已取消',
+  not_synced: '未同步',
+  not_enabled: '未启用',
+  not_configured: '未配置',
+  not_tested: '未试拉',
+  permission_failed: '权限失败',
+  upstream_failed: '上游失败',
+  projection_error: '投影失败',
+}
 const STORAGE: Record<string, string> = { tsp: '已保存', keychain: '已使用系统钥匙串', environment: '已使用环境变量', legacy_config: '已保存于旧配置', missing: '保存的信息缺失，请重新填写', unset: '未配置' }
 const PRIMARY = new Set(['token', 'api_key', 'api_secret', 'username', 'password', 'sdk_path', 'python_executable', 'credential_file', 'http_api', 'refresh_token', 'mcp_config_path', 'user_agent', 'official_h10_gap_fill', 'refresh_fund_catalog', 'bulk_archive_dir'])
 const IFIND_MCP_FIELDS = new Set(['mcp_config_path', 'mcp_url', 'server', 'server_mapping', 'authorization', 'authorization_env', 'authorization_keychain_service', 'authorization_keychain_account'])
@@ -68,7 +84,11 @@ function SourceReceipts({ source }: { source: ManagedDataSourceItem }) {
       dataset: source.dataset_labels?.[dataset] || dataset,
       scope: [label, requestedDates && '同步区间 ' + requestedDates].filter(Boolean).join(' · '),
       coverage: publisherCoverage(health),
-      status: health.status ? STATUS[String(health.status)] || String(health.status) : '尚未同步',
+      status: health.display_status
+        ? STATUS[String(health.display_status)] || String(health.display_status)
+        : health.status
+          ? STATUS[String(health.status)] || String(health.status)
+          : '尚未同步',
       rows_received: health.rows_received, checked_at: health.checked_at, error: health.error, job_id: health.job_id,
     }
   })
