@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type ManagedDataSourceItem } from '@/lib/api'
 import type { ResearchJob } from '@/lib/pbcioTypes'
 import { QK } from '@/lib/queryKeys'
@@ -33,6 +33,16 @@ afterEach(() => {
   sourceDetailParent.source = null
   sourceDetailParent.probe = null
   sourceDetailParent.render = null
+})
+
+beforeEach(() => {
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({
+    sources: [], routes: {}, schedules: [], generation: 1,
+  })
+  vi.spyOn(api, 'dataStatus').mockResolvedValue({
+    last_pipeline_run: null,
+    next_pipeline_run: null,
+  } as unknown as Awaited<ReturnType<typeof api.dataStatus>>)
 })
 
 it('gives the assistant the scoped receipt from the original TongdaXin source card', async () => {
@@ -650,6 +660,39 @@ it('selects all published ChinaBond curves and shows the returned history instea
     expect(sync).toHaveBeenCalledExactlyOnceWith('chinabond', 'yield_curve', { start_date: '2026-12-01', end_date: '2026-12-07' }, 1)
     await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
     expect(host.textContent).toContain('源方观察日 2026-12-02 至 2026-12-07，共 4 日')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+    host.remove()
+  }
+})
+
+it('shows permission, upstream, and not-synced source health separately', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:audit', source_name: 'audit', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '健康状态样本', datasets: ['daily', 'fund_nav'],
+    dataset_labels: { daily: '日线', fund_nav: '基金净值' },
+    config_fields: [], config: {}, enabled: true, configured: true,
+    health: {
+      daily: { status: 'failed', display_status: 'permission_failed', error: '权益未开通' },
+      fund_nav: { status: 'not_synced', display_status: 'not_synced' },
+    },
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <SourceDetail source={source} refresh={vi.fn()} />
+      </QueryClientProvider></MemoryRouter>,
+    ))
+    expect(host.textContent).toContain('权限失败')
+    expect(host.textContent).toContain('权益未开通')
+    expect(host.textContent).toContain('未同步')
+    expect(host.textContent).not.toContain('上游失败')
   } finally {
     await act(async () => root.unmount())
     client.clear()

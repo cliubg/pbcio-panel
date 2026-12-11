@@ -4,7 +4,8 @@ import { Link, useLocation } from 'react-router-dom'
 import { SettingsDataSourcesPanel } from '@/pages/settings/DataSources'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import type { ResearchRow } from '@/lib/pbcioTypes'
+import type { NativePipelineHealthEntry, ResearchRow } from '@/lib/pbcioTypes'
+import { toast } from '@/components/Toast'
 import { Button, inputClass, initialDates, Notice, PagedRecords, Records, ResearchHeader, actionError, basisLabel, usePageContext, useSelection } from './ui'
 
 export const DATASET_LABELS: Record<string, string> = {
@@ -16,10 +17,88 @@ export const DATASET_LABELS: Record<string, string> = {
   etf_profiles: '场内基金运作类型', price_limits: '实际涨跌停价', bond_profiles: '债券档案', bond_valuation: '债券估值', capabilities: '协议能力检查',
   futures_contracts: '期货合约', futures_daily: '期货日线', yield_curve: '收益率曲线', series: '研究时间序列',
 }
-export const STATUS_LABELS: Record<string, string> = { queued: '排队', running: '运行中', succeeded: '完成', dispatched: '已分派', failed: '失败', partial: '部分完成', cancelled: '已取消', skipped: '已跳过' }
+export const STATUS_LABELS: Record<string, string> = {
+  queued: '排队',
+  running: '运行中',
+  succeeded: '完成',
+  dispatched: '已分派',
+  failed: '失败',
+  partial: '部分完成',
+  cancelled: '已取消',
+  skipped: '已跳过',
+  not_synced: '未同步',
+  not_enabled: '未启用',
+  not_configured: '未配置',
+  not_tested: '未试拉',
+  permission_failed: '权限失败',
+  upstream_failed: '上游失败',
+  projection_error: '投影失败',
+}
+
+const NATIVE_PIPELINE_DATASETS = ['daily', 'index_daily', 'instruments', 'adj_factor', 'enriched']
+
+export function NativePipelinePanel() {
+  const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, refetchInterval: 15000 })
+  const status = useQuery({ queryKey: QK.dataStatus, queryFn: api.dataStatus, refetchInterval: 30000 })
+  const run = useMutation({
+    mutationFn: api.pipelineRun,
+    onSuccess: result => {
+      window.setTimeout(() => {
+        void sources.refetch()
+        void status.refetch()
+      }, 500)
+      toast(`原生管道任务已提交：${result.job_id}`)
+    },
+    onError: error => toast(error.message, 'error'),
+  })
+  const health = sources.data?.native_pipeline_health ?? {}
+  const rows = NATIVE_PIPELINE_DATASETS.map(dataset => {
+    const entry: NativePipelineHealthEntry = health[dataset] ?? { status: 'not_synced' }
+    return {
+      dataset: DATASET_LABELS[dataset] || dataset,
+      status: STATUS_LABELS[entry.status] || entry.status,
+      job_id: entry.job_id || '—',
+      target_date: entry.target_date || '—',
+      rows_received: entry.rows_received ?? '—',
+      latest_date: entry.latest_date || '—',
+      error: entry.error || entry.error_category || '—',
+      checked_at: entry.checked_at || '—',
+    }
+  })
+  return (
+    <section className="mb-4 rounded-lg border border-border bg-elevated/20 p-4" aria-label="原生数据管道回执">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-medium">原生数据管道</h2>
+          <p className="text-xs text-secondary">
+            最近运行 {status.data?.last_pipeline_run || '—'} · 下次计划 {status.data?.next_pipeline_run || '—'}
+          </p>
+        </div>
+        <Button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '提交中…' : '立即运行'}</Button>
+      </div>
+      <Notice error={sources.error || status.error || run.error} loading={sources.isLoading} />
+      <Records
+        rows={rows}
+        columns={[
+          ['dataset', '数据内容'],
+          ['status', '状态'],
+          ['job_id', '任务'],
+          ['target_date', '目标日'],
+          ['rows_received', '本次行数'],
+          ['latest_date', '最新日期'],
+          ['checked_at', '回执时间'],
+          ['error', '错误'],
+        ]}
+      />
+      <p className="mt-2 text-xs text-secondary">
+        本表只投影原生 pipeline job receipt；coverage 与各来源 source-health 分开显示。
+      </p>
+    </section>
+  )
+}
 
 export function Sources() {
-  return <><ResearchHeader title="数据源" path="数据管理 / 数据源" context={{ page_id: 'data.sources', action_ids: [], domain: '数据管理', dataset: 'sources' }} /><div className="p-4 md:p-6"><SourceManager /></div></>
+  return <><ResearchHeader title="数据源" path="数据管理 / 数据源" context={{ page_id: 'data.sources', action_ids: [], domain: '数据管理', dataset: 'sources' }} /><div className="space-y-4 p-4 md:p-6"><NativePipelinePanel /><SourceManager /></div></>
 }
 
 export function SourceManager({ highlight }: { highlight?: string } = {}) {

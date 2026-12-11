@@ -110,6 +110,7 @@ _BROAD_CN = {
     "399330.SZ",
 }
 _COMMON_INDICES = _BROAD_CN | {symbol for symbol, _, _, _, _ in _INDEX_SEEDS} | {"HSCI.HK", "HSLI.HK", "HSMI.HK", "HSSI.HK"}
+_NATIVE_PIPELINE_DATASETS = ("daily", "index_daily", "instruments", "adj_factor", "enriched")
 _INDEX_CATEGORIES = {
     "规模指数": "宽基", "主题指数": "主题", "行业指数": "行业", "策略指数": "策略",
     "综合指数": "宽基", "风格指数": "风格", "其他指数": "其他", "industry": "行业", "theme": "主题",
@@ -167,6 +168,60 @@ def _with_csrc_plans(schedules: list[dict]) -> list[dict]:
     } for dataset, label, rolling_days in defaults if dataset not in datasets)]
 
 
+def _with_continuous_plans(schedules: list[dict], sources: dict) -> list[dict]:
+    existing = {
+        (request.get("source"), request.get("dataset"))
+        for plan in schedules
+        if (request := plan.get("request", {}))
+    }
+    defaults = (
+        ("tushare", "fund_profiles", "公募档案每日增量", {"status": "L"}),
+        ("tushare", "fund_nav", "基金净值最近 7 个估值日", {"latest_business_days": 7}),
+        ("csi", "index_valuation", "中证指数估值每日增量", {"symbol": "000510.SH", "latest_business_days": 1}),
+    )
+    return [
+        *schedules,
+        *(
+            {
+                "id": f"{source}-{dataset.replace('_', '-')}-continuous",
+                "label": label,
+                "enabled": bool(sources.get(source, {}).get("enabled")),
+                "interval_minutes": 1440,
+                "priority": 1,
+                "request": {"source": source, "dataset": dataset, "params": dict(params)},
+            }
+            for source, dataset, label, params in defaults
+            if source in sources and (source, dataset) not in existing
+        ),
+    ]
+
+
+def _health_display_status(
+    entry: dict | None,
+    *,
+    enabled: bool,
+    configured: bool,
+    connection_test: dict | None,
+) -> str:
+    if entry:
+        status = str(entry.get("status") or "unknown")
+        if status == "failed":
+            category = str(entry.get("error_category") or "").lower()
+            if category in {"permission", "quota", "auth", "authentication"}:
+                return "permission_failed"
+            return "upstream_failed"
+        if status == "skipped" and not enabled:
+            return "not_enabled"
+        return status
+    if not configured:
+        return "not_configured"
+    if not enabled:
+        return "not_enabled"
+    if connection_test is None:
+        return "not_tested"
+    return "not_synced"
+
+
 class ResearchService:
     def __init__(self, data_dir: Path, repository=None):
         self.data_dir = Path(data_dir)
@@ -182,7 +237,7 @@ class ResearchService:
         self.fund_managers = FundManagerTable(self.store)
         self.yield_curves = YieldCurveTable(self.store)
         self.fund_holdings = FundHoldingsTable(self.store)
-        self.jobs = ResearchJobs(self.store.root, self.collect, lambda: self.config()["schedules"], self._maintenance_tick)
+        self.jobs = ResearchJobs(self.store.root, self.collect, self.effective_schedules, self._maintenance_tick)
 
     def config(self) -> dict:
         data = self.store.manifest().get("_research_config")
@@ -194,6 +249,10 @@ class ResearchService:
             config["schedules"] = _with_csrc_plans(config["schedules"])
         return config
 
+    def effective_schedules(self) -> list[dict]:
+        config = self.config()
+        return _with_continuous_plans(config["schedules"], config["sources"])
+
     def source_specs(self) -> list[dict]:
         from app.data_providers.pbcio import provider_specs
 
@@ -203,6 +262,8 @@ class ResearchService:
         from app.data_providers.pbcio import configured_datasets
 
         config = self.config()
+        schedules = self.effective_schedules()
+        native_pipeline_health = self._project_native_pipeline_health()
         coverage = self.store.coverage()
         issues = read_json(self.store.root / "source_issues.json", [])
         stored = secrets_store.load(data_dir=self.data_dir)
@@ -217,19 +278,45 @@ class ResearchService:
                 mode = "http" if values.get("http_api") is True else "mcp"
                 if connection.get("transport", "mcp") != mode:
                     connection = None
+            configured = bool(values) or not any(f.get("required") for f in spec.get("config_fields", []))
+            raw_health = read_json(self.store.root / "source_health" / f"{name}.json", {})
+            datasets = list(configured_datasets(name, values))
+            health = {}
+            for dataset in datasets:
+                entry = raw_health.get(dataset)
+                health[dataset] = {
+                    **(entry or {}),
+                    "display_status": _health_display_status(
+                        entry,
+                        enabled=saved.get("enabled", False),
+                        configured=configured,
+                        connection_test=connection,
+                    ),
+                }
+            for dataset, entry in raw_health.items():
+                if dataset not in health:
+                    health[dataset] = {
+                        **entry,
+                        "display_status": _health_display_status(
+                            entry,
+                            enabled=saved.get("enabled", False),
+                            configured=configured,
+                            connection_test=connection,
+                        ),
+                    }
             items.append({
-                **spec, "datasets": list(configured_datasets(name, values)),
+                **spec, "datasets": datasets,
                 "enabled": saved.get("enabled", False), "config": redacted,
                 "credential_storage": storage,
                 "connection_test": connection,
-                "configured": bool(values) or not any(f.get("required") for f in spec.get("config_fields", [])),
+                "configured": configured,
                 "coverage": [row for row in coverage if row["source"] == name],
-                "health": read_json(self.store.root / "source_health" / f"{name}.json", {}),
+                "health": health,
                 "issues": [issue for issue in issues if issue.get("source") == name],
             })
         manifest = self.store.manifest()
         plan_coverage = {}
-        for plan in config["schedules"]:
+        for plan in schedules:
             if not plan.get("id"):
                 continue
             request = plan.get("request", {})
@@ -246,7 +333,14 @@ class ResearchService:
             else:
                 entry = next((row for row in coverage if row["source"] == source and row["dataset"] == dataset), {})
                 plan_coverage[plan["id"]] = {"scope": "source_dataset", "last_date": entry.get("last_date"), "updated_at": entry.get("updated_at")}
-        return {"sources": items, "routes": config["routes"], "schedules": config["schedules"], "plan_coverage": plan_coverage, "generation": manifest["generation"]}
+        return {
+            "sources": items,
+            "routes": config["routes"],
+            "schedules": schedules,
+            "plan_coverage": plan_coverage,
+            "native_pipeline_health": native_pipeline_health,
+            "generation": manifest["generation"],
+        }
 
     def set_routes(self, routes: dict[str, str]) -> dict:
         specs = {spec["name"]: set(spec.get("datasets", [])) for spec in self.source_specs()}
@@ -423,7 +517,20 @@ class ResearchService:
             result = self._collect(request)
         except Exception as exc:
             if source in {spec["name"] for spec in self.source_specs()}:
-                self._source_health(source, dataset, {"status": "failed", "error_category": exc.category if isinstance(exc, SourceError) else type(exc).__name__, "error": str(exc)[:300] if isinstance(exc, (SourceError, ValueError)) else "取数或发布未成功，保留上次有效数据", **({"details": exc.details} if isinstance(exc, SourceError) and exc.details else {}), **trace})
+                failure = {
+                    "status": "failed",
+                    "error_category": exc.category if isinstance(exc, SourceError) else type(exc).__name__,
+                    "error": str(exc)[:300] if isinstance(exc, (SourceError, ValueError)) else "取数或发布未成功，保留上次有效数据",
+                    **({"details": exc.details} if isinstance(exc, SourceError) and exc.details else {}),
+                    **trace,
+                }
+                if dataset in {"fund_profiles", "fund_nav"}:
+                    previous = read_json(
+                        self.store.root / "source_health" / f"{source}.json", {},
+                    ).get(dataset, {})
+                    if "coverage" in previous:
+                        failure["coverage"] = previous["coverage"]
+                self._source_health(source, dataset, failure)
             raise
         if not isinstance(result, dict):
             raise SourceError(source, "provider", "数据源未返回有效结果，本次未发布")
@@ -783,6 +890,92 @@ class ResearchService:
             health = read_json(path, {})
             health[dataset] = {**result, "checked_at": now_iso()}
             write_json(path, health, private=True)
+
+    def _project_native_pipeline_health(self) -> dict:
+        from app.services.pipeline_jobs import job_store
+
+        path = self.store.root / "source_health" / "native_pipeline.json"
+        existing = read_json(path, {})
+        snapshot = job_store.recent_snapshot(50)
+        selected = None
+        for summary in snapshot.get("jobs", []):
+            if summary.get("status") not in {"succeeded", "failed", "partial"}:
+                continue
+            full = job_store.get(summary["id"]) or summary
+            result = full.get("result") if isinstance(full.get("result"), dict) else {}
+            receipt = result.get("pipeline_receipt")
+            stages = {
+                entry.get("stage")
+                for entry in full.get("log", [])
+                if isinstance(entry, dict)
+            }
+            pipeline_failure = str(full.get("error") or "").startswith("scheduled daily_pipeline")
+            if receipt or pipeline_failure or stages & {"sync_daily", "sync_index", "compute_enriched", "refresh_views"}:
+                selected = full
+                break
+        if selected is None:
+            return existing
+
+        job_id = str(selected.get("id") or "")
+        job_status = str(selected.get("status") or "failed")
+        result = selected.get("result") if isinstance(selected.get("result"), dict) else {}
+        receipt = result.get("pipeline_receipt") if isinstance(result.get("pipeline_receipt"), dict) else None
+        target_date = str((receipt or {}).get("target_date") or str(selected.get("started_at") or selected.get("finished_at") or "")[:10])
+        checked_at = str(selected.get("finished_at") or (receipt or {}).get("checked_at") or "")
+        base = {
+            "job_id": job_id,
+            "target_date": target_date,
+            "checked_at": checked_at,
+            "projection_source": "pipeline_job_receipt",
+            "error": selected.get("error"),
+        }
+        if job_status == "failed":
+            health = {
+                dataset: {
+                    **base,
+                    "status": "failed",
+                    "rows_received": None,
+                    "latest_date": None,
+                    "error_category": "pipeline_failed",
+                }
+                for dataset in _NATIVE_PIPELINE_DATASETS
+            }
+        elif not receipt or receipt.get("status") != "succeeded":
+            reason = "missing_pipeline_receipt" if not receipt else "receipt_status_mismatch"
+            health = {
+                dataset: {
+                    **base,
+                    "status": "projection_error",
+                    "rows_received": None,
+                    "latest_date": None,
+                    "error_category": reason,
+                }
+                for dataset in _NATIVE_PIPELINE_DATASETS
+            }
+        else:
+            health = {}
+            for dataset in _NATIVE_PIPELINE_DATASETS:
+                entry = receipt.get("datasets", {}).get(dataset)
+                if not isinstance(entry, dict):
+                    health[dataset] = {
+                        **base,
+                        "status": "projection_error",
+                        "rows_received": None,
+                        "latest_date": None,
+                        "error_category": "missing_dataset_receipt",
+                    }
+                    continue
+                health[dataset] = {
+                    **base,
+                    "status": "succeeded",
+                    "rows_received": entry.get("rows_received"),
+                    "latest_date": entry.get("latest_date"),
+                    "error_category": entry.get("error_category"),
+                }
+        if health != existing:
+            with self.store._publish_guard():
+                write_json(path, health, private=True)
+        return health
 
     def _native_catalog_frames(self) -> tuple:
         if self.repository is None:

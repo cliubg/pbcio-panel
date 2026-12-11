@@ -578,6 +578,84 @@ function CapabilityChips({ caps, servingSet, isTickFlow, paid = false }: {
   )
 }
 
+
+const NATIVE_PIPELINE_DATASETS = ['daily', 'index_daily', 'instruments', 'adj_factor', 'enriched']
+const NATIVE_STATUS_LABELS: Record<string, string> = {
+  succeeded: '完成',
+  failed: '失败',
+  partial: '部分完成',
+  projection_error: '投影失败',
+  not_synced: '未同步',
+}
+
+function NativePipelineHealthSection() {
+  const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, refetchInterval: 15000 })
+  const status = useQuery({ queryKey: QK.dataStatus, queryFn: api.dataStatus, refetchInterval: 30000 })
+  const run = useMutation({
+    mutationFn: api.pipelineRun,
+    onSuccess: result => {
+      toast(`原生管道任务已提交：${result.job_id}`, 'success')
+      void sources.refetch()
+      void status.refetch()
+    },
+    onError: error => toast(`原生管道提交失败: ${error.message}`, 'error'),
+  })
+  const health = sources.data?.native_pipeline_health ?? {}
+  return (
+    <section className="rounded-card border border-border bg-surface p-5" aria-label="原生数据管道回执">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-medium text-foreground">原生数据管道</h2>
+          <p className="text-xs text-muted">
+            最近运行 {status.data?.last_pipeline_run || '—'} · 下次计划 {status.data?.next_pipeline_run || '—'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => run.mutate()}
+          disabled={run.isPending}
+          className="rounded-btn border border-accent/40 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-50"
+        >
+          {run.isPending ? '提交中…' : '立即运行'}
+        </button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] text-left text-xs">
+          <thead className="text-muted">
+            <tr>
+              <th className="py-2 pr-3">数据内容</th>
+              <th className="py-2 pr-3">状态</th>
+              <th className="py-2 pr-3">任务</th>
+              <th className="py-2 pr-3">目标日</th>
+              <th className="py-2 pr-3">本次行数</th>
+              <th className="py-2 pr-3">最新日期</th>
+              <th className="py-2">错误</th>
+            </tr>
+          </thead>
+          <tbody>
+            {NATIVE_PIPELINE_DATASETS.map(dataset => {
+              const entry = health[dataset] ?? { status: 'not_synced' }
+              return (
+                <tr key={dataset} className="border-t border-border/60">
+                  <td className="py-2 pr-3">{dataset}</td>
+                  <td className="py-2 pr-3">{NATIVE_STATUS_LABELS[entry.status] || entry.status}</td>
+                  <td className="py-2 pr-3 font-mono">{entry.job_id || '—'}</td>
+                  <td className="py-2 pr-3">{entry.target_date || '—'}</td>
+                  <td className="py-2 pr-3">{entry.rows_received ?? '—'}</td>
+                  <td className="py-2 pr-3">{entry.latest_date || '—'}</td>
+                  <td className="py-2">{entry.error || entry.error_category || '—'}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[10px] text-muted">状态来自原生 pipeline job receipt 的单向投影；coverage 与来源 source-health 分开显示。</p>
+    </section>
+  )
+}
+
+
 export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } = {}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const qc = useQueryClient()
@@ -745,6 +823,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 
   return (
     <div className="space-y-5 max-w-5xl">
+      <NativePipelineHealthSection />
       {/* ===== 上区: 能力路由 (能力为主视图, 点标签切换提供方) ===== */}
       <CapabilityRoutingSection />
 
