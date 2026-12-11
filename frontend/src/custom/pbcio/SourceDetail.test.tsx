@@ -18,11 +18,15 @@ const sourceDetailParent = vi.hoisted(() => ({
   render: null as (() => unknown) | null,
 }))
 
-vi.mock('@/pages/settings/DataSources', () => ({
-  SettingsDataSourcesPanel: () => typeof sourceDetailParent.render === 'function'
-    ? sourceDetailParent.render()
-    : null,
-}))
+vi.mock('@/pages/settings/DataSources', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/pages/settings/DataSources')>()
+  return {
+    ...actual,
+    SettingsDataSourcesPanel: () => typeof sourceDetailParent.render === 'function'
+      ? sourceDetailParent.render()
+      : null,
+  }
+})
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
 vi.mock('@/components/charts/FinancialPlot', () => ({ FinancialPlot: () => null }))
 vi.mock('@/custom/assistant/store', () => ({ setPageContext: vi.fn(), openAssistant: vi.fn(), sendMessage: vi.fn(), useAssistantStore: () => ({ sending: false }) }))
@@ -757,9 +761,19 @@ it('surfaces the pipeline projection error banner on the research sources entry'
     const banner = host.querySelector<HTMLElement>('[aria-label="投影失败"]')
     expect(banner).not.toBeNull()
     expect(banner!.textContent).toContain('投影失败')
-    expect(banner!.textContent).toContain('unconfirmed_failed_job')
-    expect(banner!.textContent).toContain('无法确认是否为管道作业')
+    expect(banner!.textContent).toContain('最近一次失败任务无法确认是否为管道作业')
     expect(banner!.textContent).toContain('2026-12-11T16:00:00+08:00')
+    // P3: 原码收进技术详情, 不出现在横幅正文
+    const details = banner!.querySelector('details')
+    expect(details).not.toBeNull()
+    expect(details!.textContent).toContain('unconfirmed_failed_job')
+    expect(banner!.textContent).not.toContain('投影失败：unconfirmed_failed_job')
+    // P1: 研究入口同页只出现一次管道呈现
+    expect(host.querySelectorAll('[aria-label="原生数据管道回执"]')).toHaveLength(1)
+    // P2/P3: 底注统一为人话, 不含内部术语
+    expect(host.textContent).toContain('数据来自最近一次管道运行回执')
+    expect(host.textContent).not.toContain('pipeline job receipt')
+    expect(host.textContent).not.toContain('单向投影')
     // 数据集行仍按回执事实显示
     expect(host.textContent).toContain('历史日线')
     expect(host.textContent).toContain('pipeline-7')

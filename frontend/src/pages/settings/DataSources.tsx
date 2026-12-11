@@ -590,6 +590,55 @@ const NATIVE_STATUS_LABELS: Record<string, string> = {
   projection_error: '投影失败',
   not_synced: '未同步',
 }
+// 数据集展示名与两张管道表保持同一套中文口径（避免研究入口/设置入口两套说法）
+const NATIVE_DATASET_LABELS: Record<string, string> = {
+  daily: '历史日线',
+  index_daily: '指数日线',
+  instruments: '个股维表',
+  adj_factor: '复权因子',
+  enriched: '技术指标',
+}
+// error_category → 用户语言；原码只进技术详情（CONTRIBUTING §5.2：不泄漏内部枚举）
+const PIPELINE_ERROR_TEXTS: Record<string, string> = {
+  unconfirmed_failed_job: '最近一次失败任务无法确认是否为管道作业，以下回执可能不是最新状态',
+  missing_pipeline_receipt: '管道任务结束但未留下运行回执，各数据集状态无法确认',
+  pipeline_failed_before_run: '管道任务在开始执行前就失败了，本次未产生新的回执',
+  receipt_status_mismatch: '任务终态与回执状态不一致，各数据集状态无法确认',
+  missing_dataset_receipt: '回执缺少数据集明细，各数据集状态无法确认',
+  pipeline_failed: '管道任务失败',
+  stage_disabled: '阶段未启用',
+  index_sync: '指数同步失败',
+  partial_sync: '部分标的同步失败',
+  missing_latest_date: '无最新数据日期',
+  stale_latest_date: '数据日期落后于目标日',
+}
+
+export function pipelineErrorLabel(category?: string | null): string {
+  if (!category) return '—'
+  return PIPELINE_ERROR_TEXTS[category] || '读取管道运行状态时发生异常'
+}
+
+/** 投影失败横幅：状态 + 中文原因 + 回执时间，原码收进技术详情。研究入口与设置入口共用。 */
+export function NativePipelineProjectionBanner({ entry }: { entry?: { status?: string; error_category?: string | null; error?: string | null; job_id?: string | null; checked_at?: string | null } }) {
+  if (!entry) return null
+  return (
+    <div role="alert" className="mb-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger" aria-label="投影失败">
+      <span className="font-medium">投影失败：</span>
+      {pipelineErrorLabel(entry.error_category)}
+      <p className="mt-1 text-xs text-secondary">回执时间 {entry.checked_at || '—'}</p>
+      <details className="mt-1 text-xs text-secondary">
+        <summary className="cursor-pointer select-none">技术详情</summary>
+        <span className="break-all">
+          {entry.error_category || '—'}
+          {entry.error ? ` · ${entry.error}` : ''}
+          {entry.job_id ? ` · 任务 ${entry.job_id}` : ''}
+        </span>
+      </details>
+    </div>
+  )
+}
+
+export const NATIVE_PIPELINE_FOOTNOTE = '数据来自最近一次管道运行回执；覆盖率与各数据来源状态分开统计。'
 
 function NativePipelineHealthSection() {
   const sources = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, refetchInterval: 15000 })
@@ -623,14 +672,8 @@ function NativePipelineHealthSection() {
           {run.isPending ? '提交中…' : '立即运行'}
         </button>
       </div>
+      <NativePipelineProjectionBanner entry={projectionError} />
       <div className="overflow-x-auto">
-        {projectionError && (
-          <div role="alert" className="mb-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-xs text-danger" aria-label="投影失败">
-            投影失败：{projectionError.error_category || '未知原因'}
-            {projectionError.error ? `（${projectionError.error}）` : ''}
-            {' · 回执时间 '}{projectionError.checked_at || '—'}
-          </div>
-        )}
         <table className="w-full min-w-[760px] text-left text-xs">
           <thead className="text-muted">
             <tr>
@@ -650,14 +693,14 @@ function NativePipelineHealthSection() {
               const entry = health[dataset] ?? { status: 'not_synced' }
               return (
                 <tr key={dataset} className="border-t border-border/60">
-                  <td className="py-2 pr-3">{dataset}</td>
+                  <td className="py-2 pr-3">{NATIVE_DATASET_LABELS[dataset] || dataset}</td>
                   <td className="py-2 pr-3">{NATIVE_STATUS_LABELS[entry.status] || entry.status}</td>
                   <td className="py-2 pr-3 font-mono">{entry.job_id || '—'}</td>
                   <td className="py-2 pr-3">{entry.target_date || '—'}</td>
                   <td className="py-2 pr-3">{entry.rows_received ?? '—'}</td>
                   <td className="py-2 pr-3">{entry.latest_date || '—'}</td>
                   <td className="py-2 pr-3">{entry.checked_at || '—'}</td>
-                  <td className="py-2">{entry.error || entry.error_category || '—'}</td>
+                  <td className="py-2" title={entry.error_category || ''}>{entry.error || pipelineErrorLabel(entry.error_category)}</td>
                   <td className="py-2">
                     {entry.job_id
                       ? <Link className="mr-2 text-accent underline" to={`/data?job=${encodeURIComponent(String(entry.job_id))}`}>任务详情</Link>
@@ -673,13 +716,13 @@ function NativePipelineHealthSection() {
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-[10px] text-muted">状态来自原生 pipeline job receipt 的单向投影；coverage 与来源 source-health 分开显示。</p>
+      <p className="mt-2 text-xs text-muted">{NATIVE_PIPELINE_FOOTNOTE}</p>
     </section>
   )
 }
 
 
-export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } = {}) {
+export function SettingsDataSourcesPanel({ highlight, hideNativePipeline }: { highlight?: string; hideNativePipeline?: boolean } = {}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const qc = useQueryClient()
   const prefs = usePreferences()
@@ -846,7 +889,8 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 
   return (
     <div className="space-y-5 max-w-5xl">
-      <NativePipelineHealthSection />
+      {/* 研究入口自带 NativePipelinePanel, 内嵌时跳过管道段, 避免同页两套管道表 */}
+      {!hideNativePipeline && <NativePipelineHealthSection />}
       {/* ===== 上区: 能力路由 (能力为主视图, 点标签切换提供方) ===== */}
       <CapabilityRoutingSection />
 

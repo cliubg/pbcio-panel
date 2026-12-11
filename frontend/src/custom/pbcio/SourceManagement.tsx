@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
-import { SettingsDataSourcesPanel } from '@/pages/settings/DataSources'
+import { NATIVE_PIPELINE_FOOTNOTE, NativePipelineProjectionBanner, SettingsDataSourcesPanel, pipelineErrorLabel } from '@/pages/settings/DataSources'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { NativePipelineHealthEntry, ResearchRow } from '@/lib/pbcioTypes'
@@ -67,7 +67,8 @@ export function NativePipelinePanel() {
       target_date: entry.target_date || '—',
       rows_received: entry.rows_received ?? '—',
       latest_date: entry.latest_date || '—',
-      error: entry.error || entry.error_category || '—',
+      error: entry.error || pipelineErrorLabel(entry.error_category),
+      error_raw: entry.error_category || '',
       checked_at: entry.checked_at || '—',
       action: failed ? '失败重跑' : '',
     }
@@ -84,13 +85,7 @@ export function NativePipelinePanel() {
         <Button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '提交中…' : '立即运行'}</Button>
       </div>
       <Notice error={sources.error || status.error || run.error} loading={sources.isLoading} />
-      {projectionError && (
-        <div role="alert" className="mb-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger" aria-label="投影失败">
-          投影失败：{projectionError.error_category || '未知原因'}
-          {projectionError.error ? `（${projectionError.error}）` : ''}
-          {' · 回执时间 '}{projectionError.checked_at || '—'}
-        </div>
-      )}
+      <NativePipelineProjectionBanner entry={projectionError} />
       <Records
         rows={rows}
         columns={[
@@ -108,14 +103,13 @@ export function NativePipelinePanel() {
           job_id: row => row.job_id_raw
             ? <Link className="whitespace-nowrap text-accent underline" to={`/data?job=${encodeURIComponent(String(row.job_id_raw))}`}>{String(row.job_id)}</Link>
             : String(row.job_id),
+          error: row => <span title={String(row.error_raw || '')}>{String(row.error)}</span>,
           action: row => row.action
             ? <Button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '提交中…' : String(row.action)}</Button>
             : '—',
         }}
       />
-      <p className="mt-2 text-xs text-secondary">
-        本表只投影原生 pipeline job receipt；coverage 与各来源 source-health 分开显示。
-      </p>
+      <p className="mt-2 text-xs text-secondary">{NATIVE_PIPELINE_FOOTNOTE}</p>
     </section>
   )
 }
@@ -132,7 +126,7 @@ export function SourceManager({ highlight }: { highlight?: string } = {}) {
     domain: '数据管理',
     dataset: 'sources',
   }, true, 100)
-  return <SettingsDataSourcesPanel highlight={highlight} />
+  return <SettingsDataSourcesPanel highlight={highlight} hideNativePipeline />
 }
 
 export function SourceRouting({ fixedSource, datasets, labels, marketScope = true }: { fixedSource?: string; datasets?: string[]; labels?: Record<string, string>; marketScope?: boolean } = {}) {
