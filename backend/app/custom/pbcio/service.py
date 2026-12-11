@@ -710,7 +710,29 @@ class ResearchService:
                 write_json(path, {"scope": scope, "last_successful_date": success}, private=True)
         if dataset == "daily":
             self.evaluate_reminders({row["symbol"] for row in result.rows})
-        self._source_health(source, request["dataset"], {"status": "partial" if metadata.get("partial") else "succeeded", "rows_received": committed["rows_received"], "generation": committed["generation"]})
+        health = {
+            "status": "partial" if metadata.get("partial") else "succeeded",
+            "rows_received": committed["rows_received"],
+            "generation": committed["generation"],
+        }
+        if request["dataset"] in {"fund_profiles", "fund_nav"}:
+            coverage = next(
+                (
+                    row for row in self.store.coverage()
+                    if row["dataset"] == request["dataset"] and row["source"] == source
+                ),
+                None,
+            )
+            if coverage is not None:
+                health["coverage"] = {
+                    key: coverage[key]
+                    for key in (
+                        "symbols", "rows", "first_date", "last_date",
+                        "record_first_date", "record_last_date", "updated_at",
+                    )
+                    if key in coverage
+                }
+        self._source_health(source, request["dataset"], health)
         return {**committed, "source": source, "dataset": request["dataset"], "metadata": result.metadata}
 
     def _validate_price_revision(self, source: str, params: dict, rows: list[dict], priority: int) -> tuple[list[dict], list[dict]]:
@@ -1057,7 +1079,7 @@ class ResearchService:
         return result
 
     def _index_latest_map(self, market: str) -> dict[str, str]:
-        """Map catalog symbols to the latest published date without per-symbol scans."""
+        """Map catalog symbols to their latest published date across history."""
         latest: dict[str, str] = {}
         for entries in self.store.manifest()["datasets"].get("daily", {}).values():
             for symbol, entry in entries.items():
@@ -1066,20 +1088,37 @@ class ResearchService:
                 day = str(entry.get("latest_observed_date") or entry.get("last_date") or "")
                 if day and day > latest.get(symbol, ""):
                     latest[symbol] = day
-        if market == "CN" and self.repository is not None:
-            getter = getattr(self.repository, "get_enriched_latest_asset", None)
-            if getter is not None:
+        history_loaded = False
+        if self.repository is not None:
+            execute_all = getattr(self.repository, "execute_all", None)
+            if execute_all is not None:
                 try:
-                    frame, _ = getter("index")
-                    if frame is not None and not frame.is_empty():
-                        for row in frame.to_dicts():
-                            symbol = str(row.get("symbol") or "")
-                            day = str(row.get("date") or "")
-                            if symbol and day and day > latest.get(symbol, ""):
-                                latest[symbol] = day
+                    rows = execute_all(
+                        "SELECT symbol, max(date) AS latest_date "
+                        "FROM kline_index_daily GROUP BY symbol"
+                    )
+                    history_loaded = True
+                    for symbol, day in rows:
+                        symbol = str(symbol or "")
+                        day = str(day or "")
+                        if symbol and day and day > latest.get(symbol, ""):
+                            latest[symbol] = day
                 except Exception:  # noqa: BLE001
-                    # Coverage is still useful when the native cache is warming.
-                    pass
+                    history_loaded = False
+            if not history_loaded and market == "CN":
+                getter = getattr(self.repository, "get_enriched_latest_asset", None)
+                if getter is not None:
+                    try:
+                        frame, _ = getter("index")
+                        if frame is not None and not frame.is_empty():
+                            for row in frame.to_dicts():
+                                symbol = str(row.get("symbol") or "")
+                                day = str(row.get("date") or "")
+                                if symbol and day and day > latest.get(symbol, ""):
+                                    latest[symbol] = day
+                    except Exception:  # noqa: BLE001
+                        # Coverage is still useful when the native cache is warming.
+                        pass
         return latest
 
     def _index_valuation_latest_map(self) -> dict[str, str]:
@@ -1141,16 +1180,49 @@ class ResearchService:
                         if market in source["markets"] and category in source["categories"]
                     ],
                 })
+        index_catalog = (
+            [
+                item for item in self._catalog_view.records
+                if item.get("asset_type") == "index"
+            ]
+            if self._catalog_view is not None
+            else []
+        )
         total = sum(cell["total_count"] for cell in cells)
         available = sum(cell["available_count"] for cell in cells)
         valuation_available = sum(cell["valuation_available_count"] for cell in cells)
+        catalog_total = len(index_catalog) if index_catalog else total
+        as_of = max(
+            (cell["latest_date"] for cell in cells if cell["latest_date"]),
+            default=None,
+        )
+        freshness = {}
+        for cell in cells:
+            latest_date = cell["latest_date"]
+            key = f"{cell['market']}:{cell['category']}"
+            if latest_date and as_of:
+                stale_days = (date.fromisoformat(as_of) - date.fromisoformat(latest_date)).days
+                freshness[key] = {
+                    "latest_date": latest_date,
+                    "stale": stale_days > 0,
+                    "stale_days": stale_days,
+                    "freshness_status": "stale" if stale_days > 0 else "current",
+                }
+            else:
+                freshness[key] = {
+                    "latest_date": latest_date,
+                    "stale": None,
+                    "stale_days": None,
+                    "freshness_status": "unknown",
+                }
+        excluded_unclassified = sum(
+            1 for item in index_catalog if item.get("category") == "待分类"
+        )
         return {
             "available": total > 0,
-            "as_of": max(
-                (cell["latest_date"] for cell in cells if cell["latest_date"]),
-                default=None,
-            ),
+            "as_of": as_of,
             "cells": cells,
+            "freshness": freshness,
             "totals": {
                 "total_count": total,
                 "available_count": available,
@@ -1160,7 +1232,12 @@ class ResearchService:
                 "valuation_missing_count": total - valuation_available,
                 "valuation_coverage_pct": round(valuation_available / total * 100.0, 1) if total else None,
             },
-            "note": "行情覆盖表示目录标的是否已有已发布日线；估值覆盖表示是否有可用于股债收益差的指数估值。估值缺口入口只列出已注册并声明覆盖该市场的来源；没有来源时明确保留缺口。两者都不等于每个区间都满足完整历史或分析所需长度。",
+            "catalog": {
+                "total_count": catalog_total,
+                "classified_total_count": total,
+                "excluded_unclassified_count": excluded_unclassified,
+            },
+            "note": "行情覆盖按每个目录标的的历史最新发布日计算；估值覆盖表示是否有可用于股债收益差的指数估值。总目录、已分类分母和待分类排除项分别报告。估值缺口入口只列出已注册并声明覆盖该市场的来源；没有来源时明确保留缺口。两者都不等于每个区间都满足完整历史或分析所需长度。",
             "generation": self.store.manifest()["generation"],
         }
 
