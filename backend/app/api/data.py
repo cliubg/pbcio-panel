@@ -194,30 +194,28 @@ def _safe_aggregate(repo, view: str) -> dict | None:
 
 
 def _safe_aggregate_daily(repo, view: str = "kline_daily") -> dict | None:
-    """日K轻量统计 — 零数据扫描。
-
-    从分区目录名获取日期范围和交易日数，不读任何 parquet。
-    标的数从 instruments 小表获取（~5000行，毫秒级）。
-    """
-    daily_dir = repo.store.data_dir / "kline_daily"
-    if not daily_dir.exists():
+    """日K状态统计，返回已发布表中的真实行数和标的数。"""
+    try:
+        row = repo.execute_one(
+            f"""SELECT count(*) AS rows,
+                       min(date) AS earliest,
+                       max(date) AS latest,
+                       count(DISTINCT symbol) AS symbols,
+                       count(DISTINCT date) AS trading_days
+                FROM {view}"""
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.debug("aggregate %s failed: %s", view, e)
         return None
-    dates: list[str] = []
-    for d in daily_dir.iterdir():
-        if d.is_dir() and d.name.startswith("date="):
-            dates.append(d.name[5:])
-    if not dates:
+    if row is None:
         return None
-    dates.sort()
-
-    symbols = _count_instruments_symbols(repo)
-
     return {
-        "rows": 0,
-        "earliest_date": dates[0],
-        "latest_date": dates[-1],
-        "symbols_covered": symbols,
-        "trading_days": len(dates),
+        "rows": int(row[0] or 0),
+        "earliest_date": str(row[1]) if row[1] else None,
+        "latest_date": str(row[2]) if row[2] else None,
+        "symbols_covered": int(row[3] or 0),
+        "trading_days": int(row[4] or 0),
+        "count_basis": "published_table_rows",
     }
 
 
@@ -493,7 +491,7 @@ def _safe_aggregate_financials(repo) -> dict | None:
                 symbols = df["symbol"].n_unique() if not df.is_empty() else 0
                 tables_info[table] = {"rows": rows, "symbols": symbols}
                 total_rows += rows
-            except Exception:
+            except Exception:  # noqa: BLE001
                 tables_info[table] = {"rows": 0, "symbols": 0}
         else:
             tables_info[table] = {"rows": 0, "symbols": 0}
@@ -519,10 +517,8 @@ def _scan_dir_stats(dirpath: Path) -> tuple[int, float]:
             count += c
             total += s
         elif entry.is_file(follow_symlinks=False):
-            try:
+            with contextlib.suppress(OSError):
                 total += entry.stat().st_size
-            except OSError:
-                pass
             count += 1
     return count, round(total / 1048576, 2)
 
@@ -538,10 +534,8 @@ def _scan_dir_recursive(entry: os.DirEntry) -> tuple[int, int]:
                 count += c
                 total += s
             elif sub.is_file(follow_symlinks=False):
-                try:
+                with contextlib.suppress(OSError):
                     total += sub.stat().st_size
-                except OSError:
-                    pass
                 count += 1
     except PermissionError:
         pass
@@ -594,10 +588,8 @@ def _compute_storage(data_dir: Path) -> dict:
     # 根目录散文件
     for entry in os.scandir(data_dir):
         if entry.is_file(follow_symlinks=False):
-            try:
+            with contextlib.suppress(OSError):
                 total_size += entry.stat().st_size / 1048576
-            except OSError:
-                pass
     stats["total_size_mb"] = round(total_size, 2)
     return stats
 
