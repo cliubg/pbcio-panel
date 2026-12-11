@@ -1959,6 +1959,126 @@ it('shows the registered source issue inside asset research', async () => {
   expect(host.textContent).toContain('三日已公布数据尚未同步')
 })
 
+it('renders the FX conclusion, coverage, and three same-source questions', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DEXCHUS', dataset: 'series', source: 'fred', generation: 8,
+    summary: { count: 2, start_date: '2026-12-01', end_date: '2026-12-08', last: 7.1, change_ratio: 0.014 },
+    rows: [
+      { date: '2026-12-01', value: 7, frequency: 'daily', unit: 'CNY/USD', source: 'fred' },
+      { date: '2026-12-08', value: 7.1, frequency: 'daily', unit: 'CNY/USD', source: 'fred' },
+    ],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 3,
+  })
+
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS&start=2026-12-01&end=2026-12-08')
+
+  expect(host.textContent).toContain('当前可研究序列 4 条')
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  const ai = host.querySelector('[aria-label="页面 AI"]')!
+  expect(conclusion.textContent).toContain('纽约时点')
+  expect(conclusion.textContent).not.toContain('在岸即期')
+  expect(conclusion.textContent).toContain('每美元兑人民币')
+  expect(conclusion.textContent).toContain('日频')
+  expect(conclusion.textContent).toContain('2026-12-08')
+  expect(conclusion.textContent).toContain('FRED')
+  expect(coverage.textContent).toContain('FRED')
+  expect(coverage.textContent).toContain('日频')
+  expect(coverage.textContent).toContain('8')
+  const questions = [...ai.querySelectorAll<HTMLButtonElement>('button[data-prompt]')]
+  expect(questions).toHaveLength(3)
+  const prompts = questions.map(button => button.getAttribute('data-prompt')!)
+  expect(prompts[0]).toContain('周频数据不按日解释')
+  expect(prompts[0]).toContain('单位、频率、最新观察日和来源')
+  expect(prompts[1]).toContain('不同频率不做日频对齐、不填补空档')
+  expect(prompts[1]).toContain('各自最新观察日与来源')
+  expect(prompts[2]).toContain('只用当前页面同源数据，不调用其他资产页面')
+  expect(getResearchContext()).toMatchObject({ page_id: 'asset.fx.research', action_ids: [] })
+})
+
+it('keeps the CFETS RMB index weekly in the conclusion and AI prompts', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'CFETS_RMB.CN', dataset: 'series', source: 'chinamoney', generation: 4,
+    summary: { count: 1, start_date: '2026-12-05', end_date: '2026-12-05', last: 98.2, change_ratio: 0.002 },
+    rows: [{ date: '2026-12-05', value: 98.2, unit: 'index', source: 'chinamoney' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'chinamoney', display_name: '中国外汇交易中心', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, '/research/fx?symbol=CFETS_RMB.CN&start=2026-12-01&end=2026-12-08')
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  expect(conclusion.textContent).toContain('周频')
+  expect(conclusion.textContent).not.toContain('日频')
+  const prompts = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button[data-prompt]')].map(button => button.getAttribute('data-prompt')!)
+  expect(prompts[0]).toContain('周频数据不按日解释')
+  expect(prompts[1]).toContain('不同频率不做日频对齐、不填补空档')
+})
+
+it('explains an empty FX interval and links to supplementation without a zero conclusion', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DEXCHUS', dataset: 'series', source: 'fred', generation: 1,
+    summary: {}, reason: '所选区间没有已发布序列数据', rows: [],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS&start=2026-12-01&end=2026-12-02')
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  expect(conclusion.textContent).toContain('所选区间没有已发布序列数据')
+  expect(conclusion.textContent).toContain('补数入口')
+  expect(conclusion.textContent).not.toContain('0.00%')
+})
+
+it('shows an unconfigured FX source state with a supplementation path', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DXY', dataset: 'series', source: 'ice', generation: 2,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 104, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 104, frequency: 'daily', unit: 'index', source: 'ice' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
+
+  await mount(<Assets />, '/research/fx?symbol=DXY&start=2026-12-01&end=2026-12-08')
+
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('当前序列来源尚未配置')
+  expect(coverage.textContent).toContain('补数入口')
+})
+
+it('retries only the failed FX observation module and preserves source coverage', async () => {
+  vi.mocked(api.pbcioObservations).mockRejectedValueOnce(new Error('series unavailable'))
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS&start=2026-12-01&end=2026-12-08')
+
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('序列查询')
+  expect(coverage.textContent).toContain('FRED')
+  const retry = [...coverage.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试序列查询')!
+  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => button.disabled)).toBe(true)
+
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DEXCHUS', dataset: 'series', source: 'fred', generation: 2,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 7.1, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 7.1, frequency: 'daily', unit: 'CNY/USD', source: 'fred' }],
+  })
+  await act(async () => retry.click())
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('2026-12-08'))
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('FRED')
+  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => !button.disabled)).toBe(true)
+})
+
 it('uses the selected bond as the assistant object instead of the default sovereign curve', async () => {
   await mount(<Assets />, '/research/bonds?tab=bond&bond=SAMPLE.IB')
   expect(getResearchContext()).toMatchObject({ symbol: 'SAMPLE.IB', asset_type: 'bond', dataset: 'bond_valuation' })
@@ -2297,15 +2417,12 @@ it('shows and retries only the source-status module failure while preserving cur
   expect(questionsAfterRetry.every(button => !button.disabled)).toBe(true)
 })
 
-it.each(['/research/fx?symbol=DEXCHUS', '/research/commodities?symbol=DCOILWTICO'])(
-  'keeps the new bond reference sections out of %s',
-  async path => {
-    await mount(<Assets />, path)
-    for (const label of ['研究对象与条件', '当前结论', '主图与证据', '来源与覆盖', '页面 AI', '页面动作']) {
-      expect(host.querySelector(`section[aria-label="${label}"]`)).toBeNull()
-    }
-  },
-)
+it('keeps the new bond reference sections out of the commodity branch', async () => {
+  await mount(<Assets />, '/research/commodities?symbol=DCOILWTICO')
+  for (const label of ['研究对象与条件', '当前结论', '主图与证据', '来源与覆盖', '页面 AI', '页面动作']) {
+    expect(host.querySelector(`section[aria-label="${label}"]`)).toBeNull()
+  }
+})
 
 it.each([null, 10])('keeps weekly quantity unknown when an observation has no standardized volume (%s)', async quantity => {
   vi.spyOn(api, 'pbcioTechnical').mockResolvedValue({ levels: { sr: [], pivot: [], extreme: [], boll: [], keltner_s: [], keltner_m: [], keltner_l: [], atr_stop: [], gap: [], fib: [], round: [] }, summary: '', series: {}, dates: [] })
