@@ -591,7 +591,7 @@ const NATIVE_STATUS_LABELS: Record<string, string> = {
   not_synced: '未同步',
 }
 // 数据集展示名与两张管道表保持同一套中文口径（避免研究入口/设置入口两套说法）
-const NATIVE_DATASET_LABELS: Record<string, string> = {
+export const NATIVE_DATASET_LABELS: Record<string, string> = {
   daily: '历史日线',
   index_daily: '指数日线',
   instruments: '个股维表',
@@ -611,11 +611,14 @@ const PIPELINE_ERROR_TEXTS: Record<string, string> = {
   partial_sync: '部分标的同步失败',
   missing_latest_date: '无最新数据日期',
   stale_latest_date: '数据日期落后于目标日',
+  capacity: '数据服务能力不足',
+  configuration: '配置缺失或无效',
+  upstream: '上游服务异常',
 }
 
 export function pipelineErrorLabel(category?: string | null): string {
   if (!category) return '—'
-  return PIPELINE_ERROR_TEXTS[category] || '读取管道运行状态时发生异常'
+  return PIPELINE_ERROR_TEXTS[category] || '未识别的状态分类，详见技术详情'
 }
 
 /** 投影失败横幅：状态 + 中文原因 + 回执时间，原码收进技术详情。研究入口与设置入口共用。 */
