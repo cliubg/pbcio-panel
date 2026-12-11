@@ -295,10 +295,21 @@ it('shows the pipeline projection error as a visible banner in settings data sou
     const banner = host.querySelector<HTMLElement>('[aria-label="投影失败"]')
     expect(banner).not.toBeNull()
     expect(banner!.textContent).toContain('投影失败')
-    expect(banner!.textContent).toContain('unconfirmed_failed_job')
-    expect(banner!.textContent).toContain('无法确认是否为管道作业')
+    expect(banner!.textContent).toContain('最近一次失败任务无法确认是否为管道作业')
     expect(banner!.textContent).toContain('2026-12-11T16:00:00+08:00')
-    // 数据集行仍按回执事实显示, 不被横幅吞掉
+    // P3: 原码收进技术详情, 不出现在横幅正文
+    const details = banner!.querySelector('details')
+    expect(details).not.toBeNull()
+    expect(details!.textContent).toContain('unconfirmed_failed_job')
+    expect(banner!.textContent).not.toContain('投影失败：unconfirmed_failed_job')
+    // P1: 设置入口同页只出现一次管道呈现
+    expect(host.querySelectorAll('[aria-label="原生数据管道回执"]')).toHaveLength(1)
+    // P2: 数据集名统一中文、底注统一人话且不含内部术语
+    expect(host.textContent).toContain('历史日线')
+    expect(host.textContent).toContain('数据来自最近一次管道运行回执')
+    expect(host.textContent).not.toContain('pipeline job receipt')
+    expect(host.textContent).not.toContain('单向投影')
+    // 数据集行仍按回执事实显示
     expect(host.textContent).toContain('pipeline-7')
   } finally {
     await act(async () => root.unmount())

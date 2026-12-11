@@ -39,7 +39,10 @@ vi.mock('@/components/stock-analysis/AnalysisKChart', async importOriginal => {
 vi.mock('@/components/data/FinancialSyncPanel', () => ({ FinancialSyncPanel: () => null }))
 vi.mock('@/components/StockPanel', () => ({ StockPanel: () => null }))
 vi.mock('@/pages/Dashboard', () => ({ Dashboard: () => null }))
-vi.mock('@/pages/settings/DataSources', () => ({ SettingsDataSourcesPanel: () => <div>在用行情配置</div> }))
+vi.mock('@/pages/settings/DataSources', async importOriginal => ({
+  ...await importOriginal<typeof import('@/pages/settings/DataSources')>(),
+  SettingsDataSourcesPanel: () => <div>在用行情配置</div>,
+}))
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
 vi.mock('@/custom/assistant/client', async importOriginal => ({
   ...await importOriginal<typeof import('@/custom/assistant/client')>(),

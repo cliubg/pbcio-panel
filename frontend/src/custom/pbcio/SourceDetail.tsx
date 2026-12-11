@@ -18,6 +18,8 @@ const STATUS: Record<string, string> = {
   partial: '部分完成',
   failed: '失败',
   skipped: '已跳过',
+  stale: '数据陈旧',
+  missing: '缺失',
   cancelled: '已取消',
   not_synced: '未同步',
   not_enabled: '未启用',
