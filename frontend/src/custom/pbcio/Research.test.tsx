@@ -1999,6 +1999,145 @@ it('renders the FX conclusion, coverage, and three same-source questions', async
   expect(getResearchContext()).toMatchObject({ page_id: 'asset.fx.research', action_ids: [] })
 })
 
+it('gates FQ2 until two series are selected and the comparison actually runs', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DEXCHUS', dataset: 'series', source: 'fred', generation: 2,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 7.1, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 7.1, frequency: 'daily', unit: 'CNY/USD', source: 'fred' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+  vi.spyOn(api, 'pbcioCompare').mockResolvedValue({
+    series: [
+      { symbol: 'DEXCHUS', points: [{ date: '2026-12-08', value: 7.1 }] },
+      { symbol: 'CFETS_USDCNY.CN', points: [{ date: '2026-12-08', value: 7.05 }] },
+    ],
+  })
+
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS&start=2026-12-01&end=2026-12-08')
+
+  const fq2 = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].find(button => button.textContent === '共同日期比较')!
+  expect(fq2.disabled).toBe(true)
+  expect(fq2.title).toContain('至少两个序列')
+  expect(fq2.getAttribute('data-prompt')).toContain('请先选择至少两个序列')
+  expect(fq2.getAttribute('data-prompt')).not.toContain('仅使用已加入比较的序列')
+
+  const add = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入比较')!
+  await act(async () => add.click())
+  const seriesSelect = [...host.querySelectorAll<HTMLSelectElement>('select')].find(select => [...select.options].some(option => option.value === 'DEXCHUS'))!
+  await act(async () => {
+    seriesSelect.value = 'CFETS_USDCNY.CN'
+    seriesSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const addSecond = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入比较')!
+  await act(async () => addSecond.click())
+  const compare = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '比较共同观察区间')!
+  await act(async () => compare.click())
+
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  await vi.waitFor(() => expect(fq2.disabled).toBe(false))
+  expect(fq2.getAttribute('data-prompt')).toContain('仅使用已加入比较的序列')
+  expect(fq2.getAttribute('data-prompt')).toContain('不同频率不做日频对齐、不填补空档')
+})
+
+it('keeps an observation source exact and does not borrow another configured source', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DXY', dataset: 'series', source: 'ice', generation: 4,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 104, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 104, frequency: 'daily', unit: 'index', source: 'ice' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, '/research/fx?symbol=DXY&start=2026-12-01&end=2026-12-08')
+
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('ice')
+  expect(coverage.textContent).not.toContain('FRED')
+  expect(coverage.textContent).toContain('未在已配置来源中匹配')
+})
+
+it('disables FX AI until page identity, dataset, generation, source, and dates are republished', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DEXCHUS', dataset: 'series', source: 'fred', generation: 7,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 7.1, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 7.1, frequency: 'daily', unit: 'CNY/USD', source: 'fred' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS&start=2026-12-01&end=2026-12-08')
+
+  const ready = getResearchContext()!
+  const fq1 = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].find(button => button.textContent === '当前序列如何变化')!
+  expect(fq1.disabled).toBe(false)
+
+  const staleContexts: Array<Partial<typeof ready>> = [
+    { page_id: 'asset.bond.research' },
+    { dataset: 'yield_curve' },
+    { generation: 99 },
+    { start_date: '2020-01-01' },
+    { filters: { ...ready.filters, source: 'chinabond' } },
+  ]
+  for (const stale of staleContexts) {
+    await act(async () => setResearchContext({ ...ready, ...stale }))
+    expect(fq1.disabled).toBe(true)
+    expect(fq1.title).toContain('上下文')
+
+    await act(async () => setResearchContext(ready))
+    expect(fq1.disabled).toBe(false)
+  }
+})
+
+it('disables and recovers FQ2 after a failed comparison', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DEXCHUS', dataset: 'series', source: 'fred', generation: 3,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 7.1, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 7.1, frequency: 'daily', unit: 'CNY/USD', source: 'fred' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+  vi.spyOn(api, 'pbcioCompare').mockRejectedValueOnce(new Error('comparison unavailable'))
+
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS&start=2026-12-01&end=2026-12-08')
+  const add = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入比较')!
+  await act(async () => add.click())
+  const seriesSelect = [...host.querySelectorAll<HTMLSelectElement>('select')].find(select => [...select.options].some(option => option.value === 'DEXCHUS'))!
+  await act(async () => {
+    seriesSelect.value = 'CFETS_USDCNY.CN'
+    seriesSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const addSecond = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入比较')!
+  await act(async () => addSecond.click())
+  const compare = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '比较共同观察区间')!
+  await act(async () => compare.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+
+  const fq2 = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].find(button => button.textContent === '共同日期比较')!
+  expect(fq2.disabled).toBe(true)
+  expect(fq2.title).toContain('共同日期比较查询失败')
+  expect(fq2.getAttribute('data-prompt')).not.toContain('仅使用已加入比较的序列')
+
+  vi.spyOn(api, 'pbcioCompare').mockResolvedValue({
+    series: [
+      { symbol: 'DEXCHUS', points: [{ date: '2026-12-08', value: 7.1 }] },
+      { symbol: 'CFETS_USDCNY.CN', points: [{ date: '2026-12-08', value: 7.05 }] },
+    ],
+  })
+  await act(async () => compare.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+  await vi.waitFor(() => expect(fq2.disabled).toBe(false))
+  expect(fq2.getAttribute('data-prompt')).toContain('仅使用已加入比较的序列')
+})
+
 it('keeps the CFETS RMB index weekly in the conclusion and AI prompts', async () => {
   vi.mocked(api.pbcioObservations).mockResolvedValue({
     symbol: 'CFETS_RMB.CN', dataset: 'series', source: 'chinamoney', generation: 4,
@@ -2064,7 +2203,8 @@ it('retries only the failed FX observation module and preserves source coverage'
 
   const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
   expect(coverage.textContent).toContain('序列查询')
-  expect(coverage.textContent).toContain('FRED')
+  expect(coverage.textContent).toContain('来源未返回')
+  expect(coverage.textContent).not.toContain('FRED')
   const retry = [...coverage.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试序列查询')!
   expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => button.disabled)).toBe(true)
 
@@ -2076,7 +2216,10 @@ it('retries only the failed FX observation module and preserves source coverage'
   await act(async () => retry.click())
   await vi.waitFor(() => expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('2026-12-08'))
   expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('FRED')
-  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => !button.disabled)).toBe(true)
+  const questions = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')]
+  expect(questions.find(button => button.textContent === '当前序列如何变化')?.disabled).toBe(false)
+  expect(questions.find(button => button.textContent === '当前来源与缺口')?.disabled).toBe(false)
+  expect(questions.find(button => button.textContent === '共同日期比较')?.disabled).toBe(true)
 })
 
 it('uses the selected bond as the assistant object instead of the default sovereign curve', async () => {

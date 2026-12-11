@@ -21,7 +21,7 @@ const BOND_BENCHMARKS = CURVES.filter(([symbol]) => ['CGB.CN', 'CFETS_CGB.CN', '
 const COMMODITIES = [['DCOILWTICO', 'WTI 库欣现货'], ['DCOILBRENTEU', 'Brent 现货'], ['XAUUSD.FXCM', '黄金现货买入报价'], ['XAGUSD.FXCM', '白银现货买入报价']] as const
 const FX = [['DEXCHUS', '美元兑人民币（纽约时点）'], ['CFETS_USDCNY.CN', '美元兑人民币中间价'], ['CFETS_RMB.CN', 'CFETS 人民币汇率指数'], ['DXY', 'ICE 美元指数']] as const
 
-type BondQuestion = { id: string; title: string; prompt: string }
+type BondQuestion = { id: string; title: string; prompt: string; disabledReason?: string }
 type BondQueryError = { title: string; error: unknown; retry: () => void }
 
 function formatFrequency(value: unknown): string {
@@ -124,19 +124,24 @@ function BondPageAi({ questions, contextReady, loading = false, error, blockedRe
         <span className="text-xs text-secondary">{blocked}</span>
       </div>
       <div aria-label="页面 AI 问题" className="grid gap-2">
-        {questions.map(question => (
-          <button
-            key={question.id}
-            type="button"
-            data-prompt={question.prompt}
-            className={`${buttonClass} min-h-11 w-full justify-start whitespace-normal text-left`}
-            disabled={!assistantReady || !contextReady || loading || !!error || !!blockedReason}
-            title={blockedReason || (!assistantReady ? '配置模型后方可发送' : !contextReady ? '正在同步当前页面 AI 上下文' : loading ? '当前数据仍在读取' : error ? '当前查询失败' : undefined)}
-            onClick={() => assistantReady && contextReady && !loading && !error && openPageAssistant(question.prompt)}
-          >
-            {question.title}
-          </button>
-        ))}
+        {questions.map(question => {
+          const commonBlocked = blockedReason
+            || (!assistantReady ? '配置模型后方可发送' : !contextReady ? '正在同步当前页面 AI 上下文' : loading ? '当前数据仍在读取' : error ? '当前查询失败' : undefined)
+          const disabledReason = question.disabledReason || commonBlocked
+          return (
+            <button
+              key={question.id}
+              type="button"
+              data-prompt={question.prompt}
+              className={`${buttonClass} min-h-11 w-full justify-start whitespace-normal text-left`}
+              disabled={!!disabledReason}
+              title={disabledReason}
+              onClick={() => !disabledReason && openPageAssistant(question.prompt)}
+            >
+              {question.title}
+            </button>
+          )
+        })}
       </div>
       {!assistantReady && (
         <Link className="text-sm text-accent underline" to="/settings?tab=ai">去配置模型</Link>
@@ -175,7 +180,13 @@ export function Assets() {
   const spreadKind = params.get('spread_kind') || 'credit'
   const baseTerm = spreadKind === 'term' ? Number(params.get('base_term') || 1) : term
   const [compareSymbols, setCompareSymbols] = useState<string[]>([])
-  const comparison = useMutation({ mutationFn: () => api.pbcioCompare(compareSymbols, start, end, 'series'), onError: actionError })
+  const [comparedSymbols, setComparedSymbols] = useState<string[]>([])
+  const comparison = useMutation({
+    mutationFn: (requested: string[]) => api.pbcioCompare(requested, start, end, 'series'),
+    onMutate: () => setComparedSymbols([]),
+    onSuccess: (_data, requested) => setComparedSymbols(requested),
+    onError: actionError,
+  })
   const directoryQuery = { asset_type: 'series', limit: 1000 }
   const directory = useQuery({ queryKey: QK.pbcioCatalog(directoryQuery), queryFn: () => api.pbcioCatalog(directoryQuery), enabled: kind === 'bonds' && tab !== 'bond' })
   const curves: (readonly [string, string])[] = [
@@ -218,30 +229,31 @@ export function Assets() {
   const seriesRows = kind === 'bonds' ? tenor.map(row => ({ ...row, value: Number(row.value) * 100 })) : all
   const unit = kind === 'bonds' ? '收益率（%）' : String(all.at(-1)?.unit ?? '')
   const observationSource = tab === 'spread' ? spread.data?.rows.at(-1)?.source : observations.data?.source || latestObservation?.source
-  const configuredSeriesSources = kind === 'fx'
-    ? (sourceStatus.data?.sources.filter(source => source.datasets.includes('series')) ?? [])
-    : []
   const currentSource = sourceStatus.data?.sources.find(source => source.name === observationSource)
-    || (kind === 'fx' && !observationSource && configuredSeriesSources.length === 1 ? configuredSeriesSources[0] : undefined)
   const issues = currentSource?.issues?.filter(issue => issue.status === 'open' && (!issue.symbol || issue.symbol === symbol)) || []
-  const displaySourceLabel = currentSource?.display_name
-    || (kind === 'fx'
+  const displaySourceLabel = observationSource
+    ? currentSource?.display_name || String(observationSource)
+    : kind === 'fx'
       ? sourceStatus.isLoading
         ? '来源读取中'
-        : sourceStatus.data
-          ? '未配置来源'
-          : displayValue(observationSource)
-      : displayValue(observationSource))
+        : '来源未返回'
+      : displayValue(observationSource)
   const provenance = <div className="space-y-2 text-xs leading-6 text-secondary"><p>来源 {displaySourceLabel} · 实际观察日 {displayValue(latestObservation?.date)}{latestObservation?.frequency ? ' · ' + (({ daily: '日频', weekly: '周频', monthly: '月频' } as Record<string, string>)[String(latestObservation.frequency)] || String(latestObservation.frequency)) : ''}</p>{Boolean(latestObservation?.definition ?? latestObservation?.name) && <p>口径 {displayValue(latestObservation?.definition ?? latestObservation?.name)}</p>}{kind === 'bonds' && !tenor.length && <p>所选期限尚无已发布历史</p>}{issues.map(issue => <Notice key={String(issue.id || issue.symbol)} error={String(issue.message || '该来源存在已登记数据问题，请查看数据源管理。')} />)}</div>
   const liveResearchContext = useResearchContext()
   const expectedContextSymbol = tab === 'spread' ? credit : tab === 'bond' ? params.get('bond') || '' : symbol
   const contextReady = liveResearchContext?.route === location.pathname
     && liveResearchContext?.filters?.tab === tab
     && (!expectedContextSymbol || liveResearchContext?.symbol === expectedContextSymbol)
+  const contextSource = kind === 'fx'
+    ? String(observationSource || '')
+    : String((tab === 'spread' ? spread.data?.rows.at(-1)?.source : latestObservation?.source) || '')
   const fxContextReady = contextReady
+    && liveResearchContext?.page_id === 'asset.fx.research'
+    && liveResearchContext?.dataset === 'series'
+    && liveResearchContext?.generation === observations.data?.generation
     && liveResearchContext?.start_date === start
     && liveResearchContext?.end_date === end
-    && liveResearchContext?.filters?.source === String(observationSource || '')
+    && liveResearchContext?.filters?.source === contextSource
     && JSON.stringify(liveResearchContext?.symbols ?? []) === JSON.stringify(compareSymbols)
   const aiContextReady = kind === 'fx' ? fxContextReady : contextReady
   const curveLabel = curves.find(([id]) => id === symbol)?.[1] || symbol
@@ -283,10 +295,32 @@ export function Assets() {
     title: '当前序列如何变化',
     prompt: `仅使用当前页面所选序列 ${symbol}、区间 ${start} 至 ${end} 的已发布数据，说明区间变化、报价方向与含义、单位、频率、最新观察日和来源；周频数据不按日解释，缺口单独列出。`,
   }
+  const fq2Compared = compareSymbols.length >= 2
+    && !comparison.isPending
+    && !comparison.error
+    && !!comparison.data
+    && !comparison.data.reason
+    && comparison.data.series.length > 0
+    && JSON.stringify(comparedSymbols) === JSON.stringify(compareSymbols)
   const fq2: BondQuestion = {
     id: 'fx-compare',
     title: '共同日期比较',
-    prompt: `仅使用已加入比较的序列 ${fxComparisonSymbols} 的共同有效观察日，说明各序列区间变化与频率差异；不同频率不做日频对齐、不填补空档，列明各自最新观察日与来源。`,
+    prompt: fq2Compared
+      ? `仅使用已加入比较的序列 ${fxComparisonSymbols} 的共同有效观察日，说明各序列区间变化与频率差异；不同频率不做日频对齐、不填补空档，列明各自最新观察日与来源。`
+      : `请先选择至少两个序列并执行共同观察区间比较；比较完成后，仅使用本次比较中的序列 ${fxComparisonSymbols} 的共同有效观察日，说明各序列区间变化与频率差异；不同频率不做日频对齐、不填补空档，列明各自最新观察日与来源。`,
+    disabledReason: compareSymbols.length < 2
+      ? '请先选择至少两个序列。'
+      : comparison.isPending
+        ? '共同日期比较正在进行，完成后再发送。'
+        : comparison.error
+          ? '共同日期比较查询失败，重试后再发送。'
+          : !comparison.data
+            ? '请先执行共同观察区间比较。'
+            : comparison.data.reason || !comparison.data.series.length
+              ? '当前没有可比较的共同观察日。'
+              : JSON.stringify(comparedSymbols) !== JSON.stringify(compareSymbols)
+                ? '比较结果已过期，请重新执行共同观察区间比较。'
+                : undefined,
   }
   const fq3: BondQuestion = {
     id: 'fx-source',
@@ -343,7 +377,7 @@ export function Assets() {
       page_id: kind === 'bonds' ? 'asset.bond.research' : kind === 'fx' ? 'asset.fx.research' : 'asset.commodity.research',
       action_ids: [],
       domain: '资产研究', asset_type: kind, symbol: tab === 'spread' ? credit : symbol, start_date: start, end_date: end,
-      symbols: compareSymbols, dataset: activeDataset, filters: { tab, term_years: term, curve_date: curveDate, benchmark_symbol: spreadParams.benchmark_symbol, benchmark_term_years: baseTerm, spread_kind: spreadKind, source: String((tab === 'spread' ? spread.data?.rows.at(-1)?.source : latestObservation?.source) || '') },
+      symbols: compareSymbols, dataset: activeDataset, filters: { tab, term_years: term, curve_date: curveDate, benchmark_symbol: spreadParams.benchmark_symbol, benchmark_term_years: baseTerm, spread_kind: spreadKind, source: contextSource },
       generation: tab === 'spread' ? spread.data?.generation : observations.data?.generation,
     }} />
     <div className="pbcio-body space-y-5">
@@ -498,7 +532,7 @@ export function Assets() {
           </section>
         )}
         {kind !== 'fx' && <Notice error={observations.error} loading={observations.isLoading} empty={!observations.isLoading && !all.length ? '该序列尚无已发布数据，可在数据管理查看来源或补数。' : undefined} />}
-        <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate()}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>
+        <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate(compareSymbols)}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>
         <WindowSummary summary={observations.data?.summary} />
         <LineChart rows={all} scope={symbol} unit={String(all.at(-1)?.unit ?? '')} />
         <Records rows={all.slice(-30).reverse().map(row => ({ ...row, publisher: row.publication_source === 'Federal Reserve Board H.10' ? '美联储 H.10' : row.source === 'eia' ? '美国能源信息署' : row.source === 'fred' ? 'FRED' : row.source }))}
@@ -518,11 +552,15 @@ export function Assets() {
             errors={fxErrors}
             loading={observations.isLoading || sourceStatus.isLoading}
             empty={
-              !observations.isLoading && !observations.error && sourceStatus.data && !currentSource
-                ? '当前序列来源尚未配置，可在数据管理启用来源后补数。'
-                : !observations.isLoading && !observations.error && !all.length
-                  ? observations.data?.reason || '该序列尚无已发布数据，可在数据管理查看来源或补数。'
-                  : undefined
+              !observations.isLoading && !observations.error && !observationSource
+                ? '当前序列来源未返回，可在数据管理检查来源后补数。'
+                : !observations.isLoading && !observations.error && observationSource && !currentSource
+                  ? sourceStatus.data?.sources.length
+                    ? `当前序列来源 ${observationSource} 未在已配置来源中匹配，不能归属到其它来源。`
+                    : '当前序列来源尚未配置，可在数据管理启用来源后补数。'
+                  : !observations.isLoading && !observations.error && !all.length
+                    ? observations.data?.reason || '该序列尚无已发布数据，可在数据管理查看来源或补数。'
+                    : undefined
             }
             source={String(observationSource || '')}
             symbol={symbol}
