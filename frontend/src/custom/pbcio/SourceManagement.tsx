@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
-import { NATIVE_PIPELINE_FOOTNOTE, NativePipelineProjectionBanner, SettingsDataSourcesPanel, pipelineErrorLabel } from '@/pages/settings/DataSources'
+import { NATIVE_DATASET_LABELS, NATIVE_PIPELINE_FOOTNOTE, NativePipelineProjectionBanner, SettingsDataSourcesPanel, pipelineErrorLabel } from '@/pages/settings/DataSources'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import type { NativePipelineHealthEntry, ResearchRow } from '@/lib/pbcioTypes'
@@ -59,7 +59,9 @@ export function NativePipelinePanel() {
     const entry: NativePipelineHealthEntry = health[dataset] ?? { status: 'not_synced' }
     const failed = entry.status === 'failed' || entry.status === 'projection_error'
     return {
-      dataset: DATASET_LABELS[dataset] || dataset,
+      // 管道表行值走共享的原生管道映射（两入口同一份口径）；
+      // 不并入 DATASET_LABELS——它同时是套用范围下拉的选项源（SourceRouting:144）。
+      dataset: NATIVE_DATASET_LABELS[dataset] || dataset,
       status: STATUS_LABELS[entry.status] || entry.status,
       job_id: entry.job_id || '—',
       job_id_raw: entry.job_id || '',

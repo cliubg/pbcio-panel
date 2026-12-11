@@ -304,13 +304,44 @@ it('shows the pipeline projection error as a visible banner in settings data sou
     expect(banner!.textContent).not.toContain('投影失败：unconfirmed_failed_job')
     // P1: 设置入口同页只出现一次管道呈现
     expect(host.querySelectorAll('[aria-label="原生数据管道回执"]')).toHaveLength(1)
-    // P2: 数据集名统一中文、底注统一人话且不含内部术语
+    // P2: 数据集名统一中文、底注统一人话且不含内部术语; 三键行值不回退英文枚举
     expect(host.textContent).toContain('历史日线')
+    expect(host.textContent).toContain('指数日线')
+    expect(host.textContent).toContain('个股维表')
+    expect(host.textContent).toContain('技术指标')
+    expect(host.textContent).not.toContain('index_daily')
     expect(host.textContent).toContain('数据来自最近一次管道运行回执')
     expect(host.textContent).not.toContain('pipeline job receipt')
     expect(host.textContent).not.toContain('单向投影')
     // 数据集行仍按回执事实显示
     expect(host.textContent).toContain('pipeline-7')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+    host.remove()
+  }
+})
+
+it('skips the native pipeline section when the panel is embedded with hideNativePipeline', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.spyOn(api, 'dataSources').mockResolvedValue({
+    builtin: [], plugins: [], custom: [], errors: [], config_dir: '/synthetic/data_sources', managed: [],
+  })
+  vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({
+    capabilities: [], tickflow_tier: 'free',
+  } as unknown as Awaited<ReturnType<typeof api.capabilityMatrix>>)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter><QueryClientProvider client={client}><SettingsDataSourcesPanel hideNativePipeline /></QueryClientProvider></MemoryRouter>,
+    ))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+    // P1 直接证据: 内嵌场景跳过管道段, 同页不会出现第二套管道表/横幅
+    expect(host.querySelectorAll('[aria-label="原生数据管道回执"]')).toHaveLength(0)
+    expect(host.querySelector('[aria-label="投影失败"]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     client.clear()

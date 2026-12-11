@@ -16,15 +16,19 @@ const sourceDetailParent = vi.hoisted(() => ({
   source: null as ManagedDataSourceItem | null,
   probe: null as { dataset: string; status: 'received'; rows: number; testedAt: string } | null,
   render: null as (() => unknown) | null,
+  panelProps: null as Record<string, unknown> | null,
 }))
 
 vi.mock('@/pages/settings/DataSources', async importOriginal => {
   const actual = await importOriginal<typeof import('@/pages/settings/DataSources')>()
   return {
     ...actual,
-    SettingsDataSourcesPanel: () => typeof sourceDetailParent.render === 'function'
-      ? sourceDetailParent.render()
-      : null,
+    SettingsDataSourcesPanel: (props: Record<string, unknown>) => {
+      sourceDetailParent.panelProps = props
+      return typeof sourceDetailParent.render === 'function'
+        ? sourceDetailParent.render()
+        : null
+    },
   }
 })
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
@@ -37,6 +41,7 @@ afterEach(() => {
   sourceDetailParent.source = null
   sourceDetailParent.probe = null
   sourceDetailParent.render = null
+  sourceDetailParent.panelProps = null
 })
 
 beforeEach(() => {
@@ -768,14 +773,21 @@ it('surfaces the pipeline projection error banner on the research sources entry'
     expect(details).not.toBeNull()
     expect(details!.textContent).toContain('unconfirmed_failed_job')
     expect(banner!.textContent).not.toContain('投影失败：unconfirmed_failed_job')
-    // P1: 研究入口同页只出现一次管道呈现
-    expect(host.querySelectorAll('[aria-label="原生数据管道回执"]')).toHaveLength(1)
+    // P1: 本文件 mock 掉了 SettingsDataSourcesPanel, 真实管道段不挂载, DOM 计数
+    // 在此恒为 1(空真), 不作证据; 改为断言 SourceManager 向内嵌面板真实传递了
+    // 跳过管道段的指令。设置入口的真实 DOM 计数与 hideNativePipeline 不渲染的
+    // 直接证据见 DataSources.test。
+    expect(sourceDetailParent.panelProps?.hideNativePipeline).toBe(true)
     // P2/P3: 底注统一为人话, 不含内部术语
     expect(host.textContent).toContain('数据来自最近一次管道运行回执')
     expect(host.textContent).not.toContain('pipeline job receipt')
     expect(host.textContent).not.toContain('单向投影')
-    // 数据集行仍按回执事实显示
+    // 数据集行仍按回执事实显示, 三键行值不再回退英文枚举
     expect(host.textContent).toContain('历史日线')
+    expect(host.textContent).toContain('指数日线')
+    expect(host.textContent).toContain('个股维表')
+    expect(host.textContent).toContain('技术指标')
+    expect(host.textContent).not.toContain('index_daily')
     expect(host.textContent).toContain('pipeline-7')
   } finally {
     await act(async () => root.unmount())
