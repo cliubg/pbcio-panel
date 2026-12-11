@@ -584,6 +584,9 @@ const NATIVE_STATUS_LABELS: Record<string, string> = {
   succeeded: '完成',
   failed: '失败',
   partial: '部分完成',
+  skipped: '已跳过',
+  stale: '数据陈旧',
+  missing: '缺失',
   projection_error: '投影失败',
   not_synced: '未同步',
 }
@@ -601,6 +604,7 @@ function NativePipelineHealthSection() {
     onError: error => toast(`原生管道提交失败: ${error.message}`, 'error'),
   })
   const health = sources.data?.native_pipeline_health ?? {}
+  const projectionError = health['_projection_error']
   return (
     <section className="rounded-card border border-border bg-surface p-5" aria-label="原生数据管道回执">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -620,6 +624,13 @@ function NativePipelineHealthSection() {
         </button>
       </div>
       <div className="overflow-x-auto">
+        {projectionError && (
+          <div role="alert" className="mb-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-xs text-danger" aria-label="投影失败">
+            投影失败：{projectionError.error_category || '未知原因'}
+            {projectionError.error ? `（${projectionError.error}）` : ''}
+            {' · 回执时间 '}{projectionError.checked_at || '—'}
+          </div>
+        )}
         <table className="w-full min-w-[760px] text-left text-xs">
           <thead className="text-muted">
             <tr>

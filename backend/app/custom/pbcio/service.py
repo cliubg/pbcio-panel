@@ -210,11 +210,13 @@ def _health_display_status(
         status = str(entry.get("status") or "unknown")
         if status == "failed":
             category = str(entry.get("error_category") or "").lower()
-            if category in {
-                "permission", "quota", "auth", "authentication",
-                "credential", "configuration",
-            }:
+            # 只有对端明确拒绝权限/配额/认证才是权限失败; 配置缺失或配置无效
+            # 属于「未配置」, 不能伪装成上游已拒绝凭据。
+            if category in {"permission", "quota", "auth", "authentication"}:
                 return "permission_failed"
+            if category in {"credential", "configuration"}:
+                return "not_configured"
+            # 网络、HTTP、上游拒绝及未分类失败 → 上游失败。
             return "upstream_failed"
         if status == "skipped" and not enabled:
             return "not_enabled"
@@ -226,6 +228,14 @@ def _health_display_status(
     if connection_test is None:
         return "not_tested"
     return "not_synced"
+
+
+def _archived_pipeline_receipt(data_dir: Path, job_id: str) -> dict | None:
+    """按 job_id 读取管道归档回执 (job_store.fail() 不保留 result 时的取回通道)。"""
+    if not job_id:
+        return None
+    value = read_json(Path(data_dir) / "pipeline_receipt" / f"{job_id}.json", None)
+    return value if isinstance(value, dict) else None
 
 
 class ResearchService:
@@ -919,32 +929,81 @@ class ResearchService:
         path = self.store.root / "source_health" / "native_pipeline.json"
         existing = read_json(path, {})
 
-        def is_pipeline_job(job: dict) -> bool:
+        def classify(job: dict) -> str | None:
+            """pipeline / repair / other / None(无法确认)。
+
+            识别顺序: receipt.operation → pipeline_mode 日志 → 创建时 init 作业标识。
+            repair 永不参与投影; 无任何标识的失败作业无法排除是执行前失败的
+            pipeline 作业, 由调用方按「无法确认」处理。
+            """
             result = job.get("result") if isinstance(job.get("result"), dict) else {}
             receipt = result.get("pipeline_receipt")
             if isinstance(receipt, dict):
                 operation = receipt.get("operation")
-                if operation == "repair":
-                    return False
                 if operation == "pipeline":
-                    return True
+                    return "pipeline"
+                if operation == "repair":
+                    return "repair"
             modes = [
                 entry.get("msg")
                 for entry in job.get("log", [])
                 if isinstance(entry, dict) and entry.get("stage") == "pipeline_mode"
             ]
-            return bool(modes) and modes[-1] == "pipeline"
+            if modes:
+                if modes[-1] == "pipeline":
+                    return "pipeline"
+                if modes[-1] == "repair":
+                    return "repair"
+            kinds = [
+                entry.get("msg")
+                for entry in job.get("log", [])
+                if isinstance(entry, dict) and entry.get("stage") == "init"
+            ]
+            if kinds:
+                return "pipeline" if kinds[-1] == "daily_pipeline" else "other"
+            return None
 
         try:
             snapshot = job_store.recent_snapshot(50)
+            terminal = [
+                summary for summary in snapshot.get("jobs", [])
+                if summary.get("status") in {"succeeded", "failed", "partial"}
+            ]
+            # 执行前失败的作业 started_at 为空, 快照默认按 started_at 排序会把它们
+            # 埋在队尾; 按 finished_at 重排, 保证「最新终态」先被判定。
+            terminal.sort(
+                key=lambda summary: str(summary.get("finished_at") or summary.get("started_at") or ""),
+                reverse=True,
+            )
             selected = None
-            for summary in snapshot.get("jobs", []):
-                if summary.get("status") not in {"succeeded", "failed", "partial"}:
-                    continue
+            unconfirmed = None
+            for summary in terminal:
                 full = job_store.get(summary["id"]) or summary
-                if is_pipeline_job(full):
+                kind = classify(full)
+                if kind == "pipeline":
                     selected = full
                     break
+                if kind in {"repair", "other"}:
+                    continue
+                if str(full.get("status")) in {"failed", "partial"}:
+                    # 无法确认类型且已失败: 不能静默沿用更早的成功回执。
+                    unconfirmed = full
+                    break
+                # 无法确认类型但成功: 成功的 pipeline 作业必然带 receipt, 故非管道作业。
+            if unconfirmed is not None:
+                return {
+                    **existing,
+                    "_projection_error": {
+                        "status": "projection_error",
+                        "error_category": "unconfirmed_failed_job",
+                        "error": (
+                            f"最近终态失败任务 {unconfirmed.get('id')} 无法确认是否为管道作业, "
+                            f"以下回执可能不是最新状态: {unconfirmed.get('error') or ''}"
+                        )[:300],
+                        "job_id": str(unconfirmed.get("id") or ""),
+                        "checked_at": str(unconfirmed.get("finished_at") or ""),
+                    },
+                }
             if selected is None:
                 return existing
 
@@ -952,6 +1011,14 @@ class ResearchService:
             job_status = str(selected.get("status") or "failed")
             result = selected.get("result") if isinstance(selected.get("result"), dict) else {}
             receipt = result.get("pipeline_receipt") if isinstance(result.get("pipeline_receipt"), dict) else None
+            if receipt is None and job_status in {"failed", "partial"}:
+                # job_store.fail() 不保留 result; 软失败回执由管道按 job_id 归档取回,
+                # Dataset 级状态不因 job 聚合失败被改写。
+                receipt = _archived_pipeline_receipt(self.data_dir, job_id)
+            has_run_started = any(
+                isinstance(entry, dict) and entry.get("stage") == "pipeline_mode"
+                for entry in selected.get("log", [])
+            )
             target_date = str(
                 (receipt or {}).get("target_date")
                 or str(selected.get("started_at") or selected.get("finished_at") or "")[:10]
@@ -964,23 +1031,21 @@ class ResearchService:
                 "projection_source": "pipeline_job_receipt",
                 "error": selected.get("error"),
             }
-            if job_status == "failed":
-                health = {
-                    dataset: {
-                        **base,
-                        "status": "failed",
-                        "rows_received": None,
-                        "latest_date": None,
-                        "error_category": "pipeline_failed",
-                    }
-                    for dataset in _NATIVE_PIPELINE_DATASETS
-                }
-            elif (
+            if (
                 not receipt
                 or receipt.get("operation") != "pipeline"
                 or receipt.get("status") != job_status
             ):
-                reason = "missing_pipeline_receipt" if not receipt else "receipt_status_mismatch"
+                if not receipt:
+                    # 已确认是管道作业却拿不到回执: 进入 run_now 前失败与
+                    # 执行中崩溃都不得沿用旧成功, 一律显示 projection_error。
+                    reason = (
+                        "pipeline_failed_before_run"
+                        if job_status in {"failed", "partial"} and not has_run_started
+                        else "missing_pipeline_receipt"
+                    )
+                else:
+                    reason = "receipt_status_mismatch"
                 health = {
                     dataset: {
                         **base,
@@ -992,6 +1057,7 @@ class ResearchService:
                     for dataset in _NATIVE_PIPELINE_DATASETS
                 }
             else:
+                # receipt 是 Dataset 级事实源: 只复制各 Dataset 自己的 status。
                 health = {}
                 for dataset in _NATIVE_PIPELINE_DATASETS:
                     entry = receipt.get("datasets", {}).get(dataset)
@@ -1006,10 +1072,11 @@ class ResearchService:
                         continue
                     health[dataset] = {
                         **base,
-                        "status": job_status,
+                        "status": str(entry.get("status") or job_status),
                         "rows_received": entry.get("rows_received"),
                         "latest_date": entry.get("latest_date"),
                         "error_category": entry.get("error_category"),
+                        "error": entry.get("error"),
                     }
             if health != existing:
                 with self.store._publish_guard():

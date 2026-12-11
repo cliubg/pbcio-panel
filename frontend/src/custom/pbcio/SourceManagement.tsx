@@ -26,6 +26,8 @@ export const STATUS_LABELS: Record<string, string> = {
   partial: '部分完成',
   cancelled: '已取消',
   skipped: '已跳过',
+  stale: '数据陈旧',
+  missing: '缺失',
   not_synced: '未同步',
   not_enabled: '未启用',
   not_configured: '未配置',
@@ -52,6 +54,7 @@ export function NativePipelinePanel() {
     onError: error => toast(error.message, 'error'),
   })
   const health = sources.data?.native_pipeline_health ?? {}
+  const projectionError = health['_projection_error']
   const rows = NATIVE_PIPELINE_DATASETS.map(dataset => {
     const entry: NativePipelineHealthEntry = health[dataset] ?? { status: 'not_synced' }
     const failed = entry.status === 'failed' || entry.status === 'projection_error'
@@ -81,6 +84,13 @@ export function NativePipelinePanel() {
         <Button onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? '提交中…' : '立即运行'}</Button>
       </div>
       <Notice error={sources.error || status.error || run.error} loading={sources.isLoading} />
+      {projectionError && (
+        <div role="alert" className="mb-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger" aria-label="投影失败">
+          投影失败：{projectionError.error_category || '未知原因'}
+          {projectionError.error ? `（${projectionError.error}）` : ''}
+          {' · 回执时间 '}{projectionError.checked_at || '—'}
+        </div>
+      )}
       <Records
         rows={rows}
         columns={[

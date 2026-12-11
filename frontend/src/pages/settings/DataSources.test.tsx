@@ -259,3 +259,50 @@ it('shows native pipeline receipts and next schedule in the source module', asyn
     host.remove()
   }
 })
+
+it('shows the pipeline projection error as a visible banner in settings data sources', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.spyOn(api, 'dataSources').mockResolvedValue({
+    builtin: [], plugins: [], custom: [], errors: [], config_dir: '/synthetic/data_sources', managed: [],
+  })
+  vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({
+    capabilities: [], tickflow_tier: 'free',
+  } as unknown as Awaited<ReturnType<typeof api.capabilityMatrix>>)
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({
+    sources: [], routes: {}, schedules: [], generation: 1,
+    native_pipeline_health: {
+      daily: {
+        status: 'succeeded', job_id: 'pipeline-7', target_date: '2026-12-11',
+        rows_received: 42, latest_date: '2026-12-11', error_category: null,
+        checked_at: '2026-12-11T15:35:00+08:00', projection_source: 'pipeline_job_receipt',
+      },
+      _projection_error: {
+        status: 'projection_error', error_category: 'unconfirmed_failed_job',
+        error: '最近终态失败任务 job-9 无法确认是否为管道作业',
+        job_id: 'job-9', checked_at: '2026-12-11T16:00:00+08:00',
+      },
+    },
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter><QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider></MemoryRouter>,
+    ))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+    const banner = host.querySelector<HTMLElement>('[aria-label="投影失败"]')
+    expect(banner).not.toBeNull()
+    expect(banner!.textContent).toContain('投影失败')
+    expect(banner!.textContent).toContain('unconfirmed_failed_job')
+    expect(banner!.textContent).toContain('无法确认是否为管道作业')
+    expect(banner!.textContent).toContain('2026-12-11T16:00:00+08:00')
+    // 数据集行仍按回执事实显示, 不被横幅吞掉
+    expect(host.textContent).toContain('pipeline-7')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+    host.remove()
+  }
+})
