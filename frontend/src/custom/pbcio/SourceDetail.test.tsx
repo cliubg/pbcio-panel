@@ -373,6 +373,32 @@ it('stops a source directly from its detail and blocks synchronization without s
   }
 })
 
+it('shows the incremental cutoff from plan coverage on an automatic update plan', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const source: ManagedDataSourceItem = {
+    name: 'pbcio.research:wind', source_name: 'wind', extension_id: 'pbcio.research', catalog_id: 'pbcio.research',
+    display_name: '万得 Wind API', datasets: ['daily'], config: {}, enabled: true, configured: true,
+    config_fields: [],
+    update_plans: [{ id: 'daily-plan', enabled: true, request: { dataset: 'daily', source: 'wind', params: {} } }],
+  }
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({
+    sources: [], routes: {}, schedules: [], generation: 1,
+    plan_coverage: { 'daily-plan': { scope: 'source_dataset', last_date: '2026-12-11', updated_at: '2026-12-11T15:35:00+08:00' } },
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter><QueryClientProvider client={client}><SourceDetail source={source} refresh={vi.fn()} /></QueryClientProvider></MemoryRouter>))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)))
+    expect(host.textContent).toContain('增量截止日 2026-12-11')
+    expect(host.textContent).toContain('更新 2026-12-11T15:35:00+08:00')
+  } finally {
+    await act(async () => root.unmount())
+    client.clear(); host.remove()
+  }
+})
+
 it('defaults to named oil series and submits the selected series without typing a code', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const source: ManagedDataSourceItem = {

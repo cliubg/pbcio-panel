@@ -220,6 +220,21 @@ it('shows native pipeline receipts and next schedule in the source module', asyn
   vi.spyOn(api, 'capabilityMatrix').mockResolvedValue({
     capabilities: [], tickflow_tier: 'free',
   } as unknown as Awaited<ReturnType<typeof api.capabilityMatrix>>)
+  vi.spyOn(api, 'pbcioSources').mockResolvedValue({
+    sources: [], routes: {}, schedules: [], generation: 1,
+    native_pipeline_health: {
+      daily: {
+        status: 'succeeded', job_id: 'pipeline-7', target_date: '2026-12-11',
+        rows_received: 42, latest_date: '2026-12-11', error_category: null,
+        checked_at: '2026-12-11T15:35:00+08:00', projection_source: 'pipeline_job_receipt',
+      },
+      index_daily: {
+        status: 'failed', job_id: 'pipeline-failed', target_date: '2026-12-11',
+        rows_received: null, latest_date: null, error_category: 'upstream_failed',
+        checked_at: '2026-12-11T15:36:00+08:00', projection_source: 'pipeline_job_receipt',
+      },
+    },
+  })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
   document.body.append(host)
@@ -233,6 +248,10 @@ it('shows native pipeline receipts and next schedule in the source module', asyn
     expect(host.textContent).toContain('pipeline-7')
     expect(host.textContent).toContain('2026-12-11')
     expect(host.textContent).toContain('42')
+    expect(host.textContent).toContain('回执时间')
+    expect(host.textContent).toContain('2026-12-11T15:35:00+08:00')
+    expect([...host.querySelectorAll('a')].some(link => link.getAttribute('href') === '/data?job=pipeline-7')).toBe(true)
+    expect([...host.querySelectorAll('button')].some(button => button.textContent === '失败重跑')).toBe(true)
     expect(host.textContent).toContain('下次计划 2026-12-11T15:35:00+08:00')
   } finally {
     await act(async () => root.unmount())

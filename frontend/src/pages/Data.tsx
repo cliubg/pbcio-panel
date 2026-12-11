@@ -19,7 +19,7 @@ import {
   WandSparkles,
   Upload,
 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { EndpointTestDialog } from '@/components/EndpointTestDialog'
 import { api, pbcioFirstSuccessUrl, type ExtDataConfig } from '@/lib/api'
 import {
@@ -73,7 +73,8 @@ export function Data() {
     dataset: 'workspace',
   }, true, 2)
   const qc = useQueryClient()
-  const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [searchParams] = useSearchParams()
+  const [activeJobId, setActiveJobId] = useState<string | null>(() => searchParams.get('job'))
   const startTime = useRef<number | null>(null)
   const topRef = useRef<HTMLDivElement>(null)
 

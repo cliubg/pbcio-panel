@@ -227,6 +227,8 @@ export function SourceDetail({ source, refresh, nativeAvailable, nativeProbe }: 
 function SourceSyncControls({ source, refresh, returnLink }: { source: ManagedDataSourceItem; refresh: () => void; returnLink?: ReturnLink | null }) {
   const [search] = useSearchParams()
   const plans = source.update_plans ?? []
+  const sourceState = useQuery({ queryKey: QK.pbcioSources, queryFn: api.pbcioSources, enabled: plans.length > 0 })
+  const planCoverage = sourceState.data?.plan_coverage ?? {}
   const requestOf = (plan: Record<string, unknown>) => plan.request as { source: string; dataset: string; params: Record<string, unknown> }
   const datasets = source.datasets.filter(dataset => dataset !== 'capabilities')
   const syncPlans = plans.filter(plan => datasets.includes(requestOf(plan).dataset))
@@ -387,6 +389,9 @@ function SourceSyncControls({ source, refresh, returnLink }: { source: ManagedDa
         <Link className="text-accent underline" to={detailPath(receipt.id)}>查看任务</Link>
       </div>}
     </section>
-    {plans.length > 0 && <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">自动更新</h3><p className="text-xs text-secondary">以下开关控制各项已配置的自动计划，范围按计划名称显示。</p><div className="max-h-64 overflow-auto space-y-2">{plans.map(item => <label key={String(item.id)} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!item.enabled} disabled={toggle.isPending || !source.enabled} onChange={() => toggle.mutate(item.id)} /><span>{String(item.label || item.name || item.id)}<span className="ml-2 text-xs text-secondary">{frequency(Number(item.interval_minutes || 60))}</span></span></label>)}</div></section>}
+    {plans.length > 0 && <section className="space-y-3 border-t border-border/60 pt-4"><h3 className="text-sm font-medium">自动更新</h3><p className="text-xs text-secondary">以下开关控制各项已配置的自动计划，范围按计划名称显示。</p><div className="max-h-64 overflow-auto space-y-2">{plans.map(item => {
+      const coverage = planCoverage[String(item.id)]
+      return <label key={String(item.id)} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={!!item.enabled} disabled={toggle.isPending || !source.enabled} onChange={() => toggle.mutate(item.id)} /><span>{String(item.label || item.name || item.id)}<span className="ml-2 text-xs text-secondary">{frequency(Number(item.interval_minutes || 60))}</span>{coverage ? <span className="ml-2 text-xs text-secondary">增量截止日 {coverage.last_date || '—'} · 更新 {coverage.updated_at || '—'}</span> : null}</span></label>
+    })}</div></section>}
   </>
 }
