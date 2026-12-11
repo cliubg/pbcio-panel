@@ -418,6 +418,20 @@ export function Funds() {
   const coverageIssue: FundQueryIssue = { title: '覆盖状态', error: coverage.error, retry: () => { void coverage.refetch() } }
   const fundQueryErrors = [activeQueryIssue, sourceIssue, coverageIssue]
   const sourcePrompt = `检查当前视图 ${view}、份额类别 ${shareLabel} 的数据集 ${activeDataset}、来源 ${activeSourceLabel}、最新发布日期 ${activeLatestDate || '未返回'}、当前已发布覆盖 ${coverageRow?.rows ?? '未返回'}、generation ${activeGeneration ?? '未返回'} 与已登记问题 ${sourceIssues.length}，说明缺口和补数入口；只用当前页面同源数据。`
+  const benchmarkUnavailableReason = !compareNav
+    ? showEarnings
+      ? '货币基金收益口径没有可比较的净值证据，问题暂不可发送。'
+      : '当前没有可比较的净值证据，问题暂不可发送。'
+    : performance.isLoading
+      ? '参考指数比较仍在读取，问题暂不可发送。'
+      : performance.error
+        ? '参考指数比较查询失败，重试后再发送问题。'
+        : performance.data?.reason
+          ? `参考指数比较暂不可用：${performance.data.reason}`
+          : !performance.data?.series?.length
+            ? '当前没有可比较的共同有效观察日，问题暂不可发送。'
+            : undefined
+  const benchmarkStatusEnabled = view === 'nav' && compareNav
   const questions: FundQuestion[] = [
     ...(view === 'nav' ? [
       {
@@ -434,15 +448,12 @@ export function Funds() {
         id: 'nav-benchmark',
         title: '与参考指数如何比较',
         prompt: `仅使用当前基金 ${symbol}、份额类别 ${shareLabel} 与参考指数 ${benchmark} 的共同有效观察日，说明双方区间变化与口径差异；参考指数不是产品正式业绩基准，分红与复权因子未匹配时不下超额结论。`,
-        disabledReason: performance.isLoading
-          ? '参考指数比较仍在读取，问题暂不可发送。'
-          : performance.error
-            ? '参考指数比较查询失败，重试后再发送问题。'
-            : shareRequired
-              ? '请选择已披露份额后再发送比较问题。'
-              : !activeRows.length
-                ? '当前区间没有共同有效观察日，问题暂不可发送。'
-                : undefined,
+        disabledReason: benchmarkUnavailableReason
+          || (shareRequired
+            ? '请选择已披露份额后再发送比较问题。'
+            : !activeRows.length
+              ? '当前区间没有共同有效观察日，问题暂不可发送。'
+              : undefined),
       },
     ] : []),
     ...(view === 'managers' ? [{
@@ -688,8 +699,8 @@ export function Funds() {
               error={activeError}
               sourceLoading={sourceStatus.isLoading || coverage.isLoading}
               sourceError={sourceStatus.error || coverage.error}
-              benchmarkError={performance.error}
-              benchmarkRetry={() => { void performance.refetch() }}
+              benchmarkError={benchmarkStatusEnabled ? performance.error : undefined}
+              benchmarkRetry={benchmarkStatusEnabled ? () => { void performance.refetch() } : undefined}
             />
           </>}
         </section>
