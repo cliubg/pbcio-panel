@@ -22,6 +22,7 @@ const COMMODITIES = [['DCOILWTICO', 'WTI 库欣现货'], ['DCOILBRENTEU', 'Brent
 const FX = [['DEXCHUS', '美元兑人民币（纽约时点）'], ['CFETS_USDCNY.CN', '美元兑人民币中间价'], ['CFETS_RMB.CN', 'CFETS 人民币汇率指数'], ['DXY', 'ICE 美元指数']] as const
 
 type BondQuestion = { id: string; title: string; prompt: string; disabledReason?: string }
+type ComparisonSnapshot = { symbols: string[]; start: string; end: string; generation?: number }
 type BondQueryError = { title: string; error: unknown; retry: () => void }
 
 function formatFrequency(value: unknown): string {
@@ -180,11 +181,11 @@ export function Assets() {
   const spreadKind = params.get('spread_kind') || 'credit'
   const baseTerm = spreadKind === 'term' ? Number(params.get('base_term') || 1) : term
   const [compareSymbols, setCompareSymbols] = useState<string[]>([])
-  const [comparedSymbols, setComparedSymbols] = useState<string[]>([])
+  const [comparedRange, setComparedRange] = useState<ComparisonSnapshot | null>(null)
   const comparison = useMutation({
-    mutationFn: (requested: string[]) => api.pbcioCompare(requested, start, end, 'series'),
-    onMutate: () => setComparedSymbols([]),
-    onSuccess: (_data, requested) => setComparedSymbols(requested),
+    mutationFn: (request: ComparisonSnapshot) => api.pbcioCompare(request.symbols, request.start, request.end, 'series'),
+    onMutate: () => setComparedRange(null),
+    onSuccess: (_data, request) => setComparedRange(request),
     onError: actionError,
   })
   const directoryQuery = { asset_type: 'series', limit: 1000 }
@@ -290,18 +291,24 @@ export function Assets() {
       : undefined
   const fxFrequencyLabel = fxFrequency
   const fxComparisonSymbols = compareSymbols.length ? compareSymbols.join('、') : symbol
-  const fq1: BondQuestion = {
-    id: 'fx-range',
-    title: '当前序列如何变化',
-    prompt: `仅使用当前页面所选序列 ${symbol}、区间 ${start} 至 ${end} 的已发布数据，说明区间变化、报价方向与含义、单位、频率、最新观察日和来源；周频数据不按日解释，缺口单独列出。`,
-  }
-  const fq2Compared = compareSymbols.length >= 2
+  const comparisonSnapshotCurrent = Boolean(comparedRange
+    && JSON.stringify(comparedRange.symbols) === JSON.stringify(compareSymbols)
+    && comparedRange.start === start
+    && comparedRange.end === end
+    && comparedRange.generation === observations.data?.generation)
+  const comparisonUsable = comparisonSnapshotCurrent
     && !comparison.isPending
     && !comparison.error
     && !!comparison.data
     && !comparison.data.reason
     && comparison.data.series.length > 0
-    && JSON.stringify(comparedSymbols) === JSON.stringify(compareSymbols)
+  const comparisonStale = Boolean(comparedRange && !comparisonSnapshotCurrent)
+  const fq1: BondQuestion = {
+    id: 'fx-range',
+    title: '当前序列如何变化',
+    prompt: `仅使用当前页面所选序列 ${symbol}、区间 ${start} 至 ${end} 的已发布数据，说明区间变化、报价方向与含义、单位、频率、最新观察日和来源；周频数据不按日解释，缺口单独列出。`,
+  }
+  const fq2Compared = compareSymbols.length >= 2 && comparisonUsable
   const fq2: BondQuestion = {
     id: 'fx-compare',
     title: '共同日期比较',
@@ -314,12 +321,12 @@ export function Assets() {
         ? '共同日期比较正在进行，完成后再发送。'
         : comparison.error
           ? '共同日期比较查询失败，重试后再发送。'
-          : !comparison.data
+          : !comparedRange
             ? '请先执行共同观察区间比较。'
-            : comparison.data.reason || !comparison.data.series.length
-              ? '当前没有可比较的共同观察日。'
-              : JSON.stringify(comparedSymbols) !== JSON.stringify(compareSymbols)
-                ? '比较结果已过期，请重新执行共同观察区间比较。'
+            : !comparisonSnapshotCurrent
+              ? '区间或数据版本已变化，请重新执行共同观察区间比较。'
+              : comparison.data?.reason || !comparison.data?.series.length
+                ? '当前没有可比较的共同观察日。'
                 : undefined,
   }
   const fq3: BondQuestion = {
@@ -532,7 +539,7 @@ export function Assets() {
           </section>
         )}
         {kind !== 'fx' && <Notice error={observations.error} loading={observations.isLoading} empty={!observations.isLoading && !all.length ? '该序列尚无已发布数据，可在数据管理查看来源或补数。' : undefined} />}
-        <section className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate(compareSymbols)}>比较共同观察区间</Button><Notice empty={comparison.data?.reason} /><ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} /><p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>
+        <section aria-label="共同日期比较" className="space-y-3"><Button onClick={() => setCompareSymbols(previous => previous.includes(symbol) ? previous.filter(value => value !== symbol) : [...previous.slice(-6), symbol])}>{compareSymbols.includes(symbol) ? '移出比较' : '加入比较'}</Button><span className="ml-3 text-xs text-secondary">{compareSymbols.join(' · ')}</span><Button disabled={compareSymbols.length < 2 || comparison.isPending} onClick={() => comparison.mutate({ symbols: [...compareSymbols], start, end, generation: observations.data?.generation })}>比较共同观察区间</Button><Notice loading={comparison.isPending} error={comparison.error} empty={comparisonStale ? '比较结果已过期，区间或数据版本已变化，请重新比较。' : comparison.data?.reason} />{comparisonUsable && <ComparisonChart series={comparison.data?.series ?? []} scope={kind + '-comparison'} />}<p className="text-xs text-secondary">比较保留各指标原始方向和原币，仅使用共同有效观测日，不填补周频、月频空档。</p></section>
         <WindowSummary summary={observations.data?.summary} />
         <LineChart rows={all} scope={symbol} unit={String(all.at(-1)?.unit ?? '')} />
         <Records rows={all.slice(-30).reverse().map(row => ({ ...row, publisher: row.publication_source === 'Federal Reserve Board H.10' ? '美联储 H.10' : row.source === 'eia' ? '美国能源信息署' : row.source === 'fred' ? 'FRED' : row.source }))}
@@ -572,8 +579,8 @@ export function Assets() {
           <BondPageAi
             questions={[fq1, fq2, fq3]}
             contextReady={aiContextReady}
-            loading={observations.isLoading || sourceStatus.isLoading || comparison.isPending}
-            error={observations.error ?? sourceStatus.error ?? comparison.error}
+            loading={observations.isLoading || sourceStatus.isLoading}
+            error={observations.error ?? sourceStatus.error}
           />
         )}
       </>}
