@@ -2040,6 +2040,64 @@ it('gates FQ2 until two series are selected and the comparison actually runs', a
   await vi.waitFor(() => expect(fq2.disabled).toBe(false))
   expect(fq2.getAttribute('data-prompt')).toContain('仅使用已加入比较的序列')
   expect(fq2.getAttribute('data-prompt')).toContain('不同频率不做日频对齐、不填补空档')
+  expect(host.querySelector('[aria-label="共同日期比较"]')?.textContent).toContain('真实图表组件占位')
+
+  const endInput = host.querySelector<HTMLInputElement>('[aria-label="截止日期"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(endInput, '2026-12-09')
+    endInput.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await vi.waitFor(() => expect(getResearchContext()?.end_date).toBe('2026-12-09'))
+  await vi.waitFor(() => {
+    const questionsAfterDate = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')]
+    expect(questionsAfterDate.find(button => button.textContent === '当前序列如何变化')?.disabled).toBe(false)
+  })
+  const fq2AfterDate = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].find(button => button.textContent === '共同日期比较')!
+  expect(fq2AfterDate.disabled).toBe(true)
+  expect(fq2AfterDate.title).toContain('区间或数据版本已变化')
+  expect(host.querySelector('[aria-label="共同日期比较"]')?.textContent).not.toContain('真实图表组件占位')
+})
+
+it('keeps FQ1 and FQ3 available while the comparison query is loading', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DEXCHUS', dataset: 'series', source: 'fred', generation: 5,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 7.1, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 7.1, frequency: 'daily', unit: 'CNY/USD', source: 'fred' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'fred', display_name: 'FRED', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+  let resolveComparison: (value: Awaited<ReturnType<typeof api.pbcioCompare>>) => void = () => {}
+  vi.spyOn(api, 'pbcioCompare').mockImplementation(() => new Promise(resolve => { resolveComparison = resolve }))
+
+  await mount(<Assets />, '/research/fx?symbol=DEXCHUS&start=2026-12-01&end=2026-12-08')
+  const add = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入比较')!
+  await act(async () => add.click())
+  const seriesSelect = [...host.querySelectorAll<HTMLSelectElement>('select')].find(select => [...select.options].some(option => option.value === 'DEXCHUS'))!
+  await act(async () => {
+    seriesSelect.value = 'CFETS_USDCNY.CN'
+    seriesSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const addSecond = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '加入比较')!
+  await act(async () => addSecond.click())
+  const compare = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '比较共同观察区间')!
+  await act(async () => compare.click())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+
+  const questions = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')]
+  expect(questions.find(button => button.textContent === '共同日期比较')?.disabled).toBe(true)
+  expect(questions.find(button => button.textContent === '共同日期比较')?.title).toContain('正在进行')
+  expect(questions.find(button => button.textContent === '当前序列如何变化')?.disabled).toBe(false)
+  expect(questions.find(button => button.textContent === '当前来源与缺口')?.disabled).toBe(false)
+
+  await act(async () => resolveComparison({
+    series: [
+      { symbol: 'DEXCHUS', points: [{ date: '2026-12-08', value: 7.1 }] },
+      { symbol: 'CFETS_USDCNY.CN', points: [{ date: '2026-12-08', value: 7.05 }] },
+    ],
+  }))
+  await vi.waitFor(() => expect(questions.find(button => button.textContent === '共同日期比较')?.disabled).toBe(false))
 })
 
 it('keeps an observation source exact and does not borrow another configured source', async () => {
@@ -2125,6 +2183,9 @@ it('disables and recovers FQ2 after a failed comparison', async () => {
   expect(fq2.disabled).toBe(true)
   expect(fq2.title).toContain('共同日期比较查询失败')
   expect(fq2.getAttribute('data-prompt')).not.toContain('仅使用已加入比较的序列')
+  const questions = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')]
+  expect(questions.find(button => button.textContent === '当前序列如何变化')?.disabled).toBe(false)
+  expect(questions.find(button => button.textContent === '当前来源与缺口')?.disabled).toBe(false)
 
   vi.spyOn(api, 'pbcioCompare').mockResolvedValue({
     series: [
