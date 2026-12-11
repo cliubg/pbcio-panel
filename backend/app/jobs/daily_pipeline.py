@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
@@ -53,7 +54,34 @@ def _pipeline_receipt(
     rows: dict[str, int],
     latest_dates: dict[str, str | None],
     checked_at: str,
+    stage_state: dict[str, dict[str, str | None]] | None = None,
 ) -> dict:
+    """回执是 Dataset 级事实源: 每个 Dataset 的 status/error_category 由其
+    对应阶段的事实 (stage_state) 与 latest_date 事实生成, 不从 job 聚合状态复制。
+
+    stage_state 缺省视为阶段成功; 成功阶段再按数据事实细化:
+      latest_date 缺失 → missing; 市场节奏数据集落后于目标日 → stale。
+    非数据集软失败 (paper_settle/regime 等) 只进入 job 顶层 status, 不改写 Dataset。
+    """
+    datasets: dict[str, dict] = {}
+    for dataset in ("daily", "index_daily", "instruments", "adj_factor", "enriched"):
+        fact = (stage_state or {}).get(dataset) or {}
+        ds_status = str(fact.get("status") or "succeeded")
+        error_category = fact.get("error_category")
+        error = fact.get("error")
+        latest = latest_dates.get(dataset)
+        if ds_status == "succeeded":
+            if latest is None or latest == "":
+                ds_status, error_category = "missing", "missing_latest_date"
+            elif dataset in _MARKET_CADENCE_DATASETS and _dataset_stale(str(latest), target_date):
+                ds_status, error_category = "stale", "stale_latest_date"
+        datasets[dataset] = {
+            "rows_received": rows.get(dataset, 0),
+            "latest_date": latest,
+            "status": ds_status,
+            "error_category": error_category,
+            "error": error,
+        }
     return {
         "job_id": job_id,
         "target_date": target_date,
@@ -61,15 +89,57 @@ def _pipeline_receipt(
         "operation": operation,
         "checked_at": checked_at,
         "error_category": None,
-        "datasets": {
-            dataset: {
-                "rows_received": rows.get(dataset, 0),
-                "latest_date": latest_dates.get(dataset),
-                "error_category": None,
-            }
-            for dataset in ("daily", "index_daily", "instruments", "adj_factor", "enriched")
-        },
+        "datasets": datasets,
     }
+
+
+# 按交易日节奏推进的数据集: 落后目标日才可能是 stale (复权因子/维表不按日必达)。
+_MARKET_CADENCE_DATASETS = frozenset({"daily", "index_daily", "enriched"})
+
+
+def _dataset_stale(latest: str, target: str) -> bool:
+    """latest 落后 target 的陈旧判定。
+
+    target 确认休市/周末 (cached_verdict is False) → 数据本就不该推进, 不算 stale;
+    确认交易日 → 落后即 stale; 未知 → 按周几近似 (latest 与 target 间存在工作日)。
+    """
+    if latest >= target:
+        return False
+    try:
+        from datetime import date as _d
+
+        from app.services import trading_day
+
+        verdict = trading_day.cached_verdict(datetime.fromisoformat(target))
+        if verdict is False:
+            return False
+        if verdict is True:
+            return True
+        latest_day, target_day = _d.fromisoformat(latest[:10]), _d.fromisoformat(target[:10])
+    except Exception:  # noqa: BLE001 — 日期/探针异常时不做 stale 判定
+        return False
+    cursor = target_day
+    while cursor > latest_day:
+        if cursor.weekday() < 5:
+            return True
+        cursor -= timedelta(days=1)
+    return False
+
+
+def _archive_pipeline_receipt(data_dir: Path, job_id: str, receipt: dict) -> None:
+    """回执按 job_id 归档: job_store.fail() 不保留 result, 软失败后投影仍能取回
+    Dataset 级事实, 不会因 job 聚合失败把五个 Dataset 一并改写。"""
+    try:
+        root = data_dir / "pipeline_receipt"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / f"{job_id}.json").write_text(
+            json.dumps(receipt, ensure_ascii=False), encoding="utf-8",
+        )
+        archived = sorted(root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in archived[20:]:
+            stale.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 — 归档失败不阻断管道
+        logger.warning("pipeline receipt archive failed (job=%s)", job_id, exc_info=True)
 
 
 def _prune_partial_enriched_partitions(daily_dir: Path, enriched_dir: Path) -> list[str]:
@@ -250,6 +320,17 @@ def run_now(
     # 阶段软失败累积: 下列阶段 try/except 吞异常以不中断管道, 但失败即代表数据可能陈旧。
     # 管道末尾若非空则抛 PipelineStageError, 让任务终态如实标记为 failed(而非误报成功)。
     stage_errors: list[str] = []
+    # 各 Dataset 对应阶段的事实状态, 供 _pipeline_receipt 生成 Dataset 级 status:
+    # 只有对应阶段失败/禁用才改写该 Dataset; paper_settle/regime 等非数据集软失败
+    # 只进 stage_errors (job 聚合状态), 不碰这里。
+    stage_state: dict[str, dict[str, str | None]] = {
+        dataset: {"status": "succeeded", "error_category": None, "error": None}
+        for dataset in ("daily", "index_daily", "instruments", "adj_factor", "enriched")
+    }
+    # 指数同步阶段默认未执行 (禁用/能力不足), 实际同步成功后再置 succeeded。
+    stage_state["index_daily"] = {
+        "status": "skipped", "error_category": "stage_disabled", "error": "指数同步未启用",
+    }
 
     # Step 0: 先同步个股维表, 再解析标的池 — 确保标的池基于最新 instruments
     emit("sync_instruments", 2, "同步个股维表…")
@@ -318,6 +399,10 @@ def run_now(
     if not pull_a_share and not override_start_date:
         emit("sync_daily", 45, "已跳过 A 股日K同步(拉取内容未勾选)")
         logger.info("sync_daily: skipped (pipeline_pull_a_share=False)")
+        stage_state["daily"] = {
+            "status": "skipped", "error_category": "stage_disabled",
+            "error": "A股日K拉取未启用",
+        }
     elif override_start_date:
         # 数据修正: 强制用传入日期作起点 batch 拉取, 忽略实时行情覆写分支。
         start_date = override_start_date
@@ -356,6 +441,10 @@ def run_now(
             preview = ", ".join(repair_failed_symbols[:10])
             more = "" if len(repair_failed_symbols) <= 10 else f" 等 {len(repair_failed_symbols)} 只"
             stage_errors.append(f"日K修复有 {len(repair_failed_symbols)} 只标的拉取失败: {preview}{more}")
+            stage_state["daily"] = {
+                "status": "partial", "error_category": "partial_sync",
+                "error": f"{len(repair_failed_symbols)} 只标的拉取失败: {preview}{more}",
+            }
     elif (
         today_exists
         and stale_day is None
@@ -496,6 +585,10 @@ def run_now(
         _invalidate("adj_factor")
     else:
         skipped.append("sync_adj")
+        stage_state["adj_factor"] = {
+            "status": "skipped", "error_category": "stage_disabled",
+            "error": "除权因子同步未启用",
+        }
         logger.info("sync_adj skipped: no ADJ_FACTOR capability")
 
     # Step 2: 计算 enriched
@@ -616,6 +709,7 @@ def run_now(
             _types.append("ETF")
         emit("sync_index", 88, f"同步{'+'.join(_types)}日K…")
         # 子阶段进度分配: 88.0(开始) → 89.0(完成), 指数占前半, ETF 占后半
+        index_synced = False
         try:
             if pull_index:
                 emit("sync_index", 88, "同步指数维表…")
@@ -651,6 +745,10 @@ def run_now(
                 _invalidate("index_instruments")
                 _invalidate("index_daily")
                 _invalidate("index_enriched")
+                index_synced = True
+                stage_state["index_daily"] = {
+                    "status": "succeeded", "error_category": None, "error": None,
+                }
 
             if pull_etf:
                 emit("sync_index", 88, "同步 ETF 维表…")
@@ -720,6 +818,10 @@ def run_now(
             logger.warning("sync_index/etf failed: %s", e)
             emit("sync_index", 89, f"指数/ETF同步失败:{e}")
             stage_errors.append(f"index/etf sync: {e}")
+            if pull_index and not index_synced:
+                stage_state["index_daily"] = {
+                    "status": "failed", "error_category": "index_sync", "error": str(e),
+                }
     else:
         skipped.append("sync_index")
 
@@ -871,8 +973,9 @@ def run_now(
 
     latest_enriched = getattr(repo, "latest_enriched_date", None)
     enriched_latest = latest_enriched("stock") if callable(latest_enriched) else None
+    receipt_job_id = job_store.active_id()
     pipeline_receipt = _pipeline_receipt(
-        job_id=job_store.active_id(),
+        job_id=receipt_job_id,
         target_date=today.isoformat(),
         status="failed" if stage_errors else "succeeded",
         operation=operation,
@@ -891,7 +994,10 @@ def run_now(
                 "enriched": str(enriched_latest or ""),
         },
         checked_at=cn_now().isoformat(),
+        stage_state=stage_state,
     )
+    if receipt_job_id:
+        _archive_pipeline_receipt(repo.store.data_dir, str(receipt_job_id), pipeline_receipt)
 
     result = {
         "universe_size": len(universe),
@@ -1159,6 +1265,9 @@ def _run_tracked(fn, job_label: str) -> bool:
     if not is_new:
         logger.info("scheduled %s 跳过: 已有活跃任务在运行 (job_id=%s)", job_label, job_id)
         return False
+    # 创建即写入作业类型标识: 执行前失败(占槽/排队/异常)时 receipt 与 pipeline_mode
+    # 都还不存在, 投影靠 init 标识把调度管道失败与其它任务区分开, 不再被旧成功掩盖。
+    job_store.progress(job_id, "init", 0, job_label)
     if not try_acquire_run_slot(job_id):
         logger.warning("scheduled %s 跳过: 重任务执行槽被占用(疑似上次任务卡死)", job_label)
         job_store.fail(job_id, f"scheduled {job_label} skipped: 已有数据任务在运行")
