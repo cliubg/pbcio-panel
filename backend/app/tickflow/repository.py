@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import io
 import logging
 import os
 import threading
@@ -2702,6 +2703,25 @@ class KlineRepository:
             return None
         return (st.st_mtime_ns, st.st_size)
 
+    @staticmethod
+    def _read_partition_snapshot(path: Path) -> pl.DataFrame:
+        """按稳定快照读分区: 单 fd 读全字节, 再从内存解析。
+
+        polars 按路径 read_parquet 会在内部多次 open/stat 同一路径, 与并发
+        os.replace (tmp + rename 原子替换) 交错时拿到不一致的新旧视图, 报
+        "Invalid thrift: end of file" / "wrong page size" 等解析错误
+        (并发读写微基准 20s 内 2608/168312 次)。POSIX rename 后目标 inode
+        不再被原地修改, 单 fd 读到的必是完整一致的文件; BytesIO 解析不碰
+        路径, 读仍留在 _write_lock 外, 不影响锁外重活的设计
+        (见 test_heavy_merge_runs_outside_write_lock)。
+        """
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except FileNotFoundError:
+            return pl.DataFrame()
+        return pl.read_parquet(io.BytesIO(data))
+
     def _optimistic_upsert_partition(
         self,
         out: Path,
@@ -2726,8 +2746,11 @@ class KlineRepository:
             ).sort(["symbol", "date"])
 
         for _ in range(retries):
-            existing = pl.read_parquet(out, glob=False) if out.exists() else pl.DataFrame()
+            # 先取指纹再读 (seqlock 顺序): 锁内复检指纹未变时, 读到的基底
+            # 必是 base 版本; 反过来先读后取指纹, 读与取指纹之间被并发写入
+            # 者替换时, 会拿旧 existing 覆盖新文件, 丢掉别人刚写入的行。
             base_fp = self._partition_fingerprint(out)
+            existing = self._read_partition_snapshot(out)
             merged = _merge(existing)
             with self._write_lock:
                 if self._partition_fingerprint(out) != base_fp:
@@ -2736,7 +2759,7 @@ class KlineRepository:
             return
         # 乐观重试耗尽 (罕见: 高频并发写同一分区): 退回锁内全量模式保证正确性
         with self._write_lock:
-            existing = pl.read_parquet(out, glob=False) if out.exists() else pl.DataFrame()
+            existing = self._read_partition_snapshot(out)
             self._write_partition_locked(out, _merge(existing), existing, publication)
 
     def _write_partition_locked(
