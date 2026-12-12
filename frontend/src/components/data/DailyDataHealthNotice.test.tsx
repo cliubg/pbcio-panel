@@ -33,6 +33,27 @@ it('已知异常可在其他页面看到处理入口', async () => {
   expect(host.querySelector('a')?.getAttribute('href')).toBe('/data')
 })
 
+it('样本页不呈现日K修补横幅（UI-OBS-01 ①）', async () => {
+  health(['stock', 'etf', 'index'])
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={['/research/stocks?tab=stock&market=CN&symbol=600519.SH&data_mode=sample&bundle_id=pbcio-demo-2026-12-01-v1']}>
+      <DailyDataHealthNotice />
+    </MemoryRouter>
+  </QueryClientProvider>))
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(host.textContent).toBe('')
+})
+
+it('真实数据页带 data_mode=published 参数时横幅照常呈现', async () => {
+  health(['stock'])
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={['/research/stocks?tab=stock&market=CN&symbol=600519.SH&data_mode=published']}>
+      <DailyDataHealthNotice />
+    </MemoryRouter>
+  </QueryClientProvider>))
+  expect(host.textContent).toContain('股票日K存在未完成的修补或重算')
+})
+
 it('仅对应资产的数据修正使结果过期', async () => {
   health()
   const result = { daily_data_revisions: { stock: 'old', etf: '0' } }
