@@ -1,4 +1,5 @@
 import type { IndexAnalysis } from '@/lib/pbcioTypes'
+import { AsOfBadge } from '../ui'
 
 function barWidth(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
@@ -79,7 +80,7 @@ export function IndexAnalysisOverview({ data }: { data: IndexAnalysis }) {
           <h3 className="text-xs font-medium text-foreground">指数分析总览</h3>
           <p className="mt-1 text-[10px] text-secondary">先看情绪、估值、趋势和风险状态，再向下查看各模块明细。分位和状态只描述历史位置，不构成买卖信号。</p>
         </div>
-        <span className="text-[10px] text-muted">截至 {asOf || '—'}</span>
+        <AsOfBadge date={asOf || null} />
       </div>
       <dl className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
         {cards.map(card => (
