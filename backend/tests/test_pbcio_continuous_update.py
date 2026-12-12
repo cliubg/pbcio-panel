@@ -111,3 +111,71 @@ def test_health_display_status_separates_three_failure_classes():
     assert display("permission") != display("credential")
     assert display("credential") != display("network")
     assert display("network") != display("permission")
+
+
+def test_default_plans_cover_four_sources_and_keep_batch_two(tmp_path):
+    """DATA-PLAN-01: chinabond/treasury/shiller 默认计划入列, csi 既有, 批二不丢。"""
+    service = ResearchService(tmp_path)
+    for name in ("tushare", "csi", "chinabond", "treasury", "shiller"):
+        service.configure_source(name, {}, True)
+
+    plans = service.effective_schedules()
+    keyed = {}
+    for plan in plans:
+        key = (plan["request"]["source"], plan["request"]["dataset"])
+        assert key not in keyed, f"重复计划: {key}"
+        keyed[key] = plan
+    ids = [plan["id"] for plan in plans]
+    assert len(ids) == len(set(ids)), "计划 id 冲突"
+
+    # csi 既有计划保持在列且启用
+    assert keyed[("csi", "index_valuation")]["enabled"] is True
+    assert keyed[("csi", "index_valuation")]["request"]["params"] == {
+        "symbol": "000510.SH", "latest_business_days": 1,
+    }
+    # 三新源默认计划在列, 间隔跟随既有 1440min 模式, dataset 映射正确
+    expected = {
+        ("chinabond", "yield_curve"): "中债收益率曲线每日增量",
+        ("treasury", "yield_curve"): "美国国债收益率曲线每日增量",
+        ("shiller", "index_valuation"): "标普 500 长期估值每日增量",
+    }
+    for key, label in expected.items():
+        plan = keyed[key]
+        assert plan["enabled"] is True, key
+        assert plan["interval_minutes"] == 1440, key
+        assert plan["label"] == label, key
+
+    # 批二计划不丢
+    assert keyed[("tushare", "fund_profiles")]["enabled"] is True
+    assert keyed[("tushare", "fund_profiles")]["request"]["params"] == {"status": "L"}
+    assert keyed[("tushare", "fund_nav")]["enabled"] is True
+    assert keyed[("tushare", "fund_nav")]["request"]["params"] == {
+        "latest_business_days": 7, "overlap_business_days": 1,
+    }
+
+
+def test_existing_source_schedule_wins_without_id_collision(tmp_path):
+    """request 已存在的 (source, dataset) 不再追加默认计划, id 不撞。"""
+    service = ResearchService(tmp_path)
+    service.configure_source("chinabond", {}, True)
+    service.configure_source("treasury", {}, True)
+    service.configure_source("csi", {}, True)
+    service.set_schedules([{
+        "id": "custom-chinabond-curve",
+        "label": "手动中债计划",
+        "enabled": True,
+        "interval_minutes": 720,
+        "priority": 0,
+        "request": {"source": "chinabond", "dataset": "yield_curve",
+                    "params": {"symbol": "CGB.CN"}},
+    }])
+
+    plans = service.effective_schedules()
+    chinabond = [plan for plan in plans if plan["request"].get("source") == "chinabond"]
+    assert len(chinabond) == 1
+    assert chinabond[0]["id"] == "custom-chinabond-curve"
+    ids = [plan["id"] for plan in plans]
+    assert len(ids) == len(set(ids)), "计划 id 冲突"
+    keys = {(plan["request"]["source"], plan["request"]["dataset"]) for plan in plans}
+    assert ("treasury", "yield_curve") in keys
+    assert ("csi", "index_valuation") in keys

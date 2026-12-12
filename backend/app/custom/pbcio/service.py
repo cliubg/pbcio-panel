@@ -181,6 +181,9 @@ def _with_continuous_plans(schedules: list[dict], sources: dict) -> list[dict]:
             "overlap_business_days": 1,
         }),
         ("csi", "index_valuation", "中证指数估值每日增量", {"symbol": "000510.SH", "latest_business_days": 1}),
+        ("chinabond", "yield_curve", "中债收益率曲线每日增量", {}),
+        ("treasury", "yield_curve", "美国国债收益率曲线每日增量", {}),
+        ("shiller", "index_valuation", "标普 500 长期估值每日增量", {"symbol": "SPX.US"}),
     )
     return [
         *schedules,
