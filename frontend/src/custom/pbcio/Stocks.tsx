@@ -399,9 +399,9 @@ function SampleStockResearch({ symbol, start, end, bundleId }: { symbol: string;
 
       {!!rows.length && <>
         <div className="grid gap-2 sm:grid-cols-3">
-          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">区间收益</div><div className="mt-1 text-base font-semibold">{percent(periodReturn)}</div></div>
-          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">年化波动</div><div className="mt-1 text-base font-semibold">{volatility === null ? '—' : `${volatility.toFixed(2)}%`}</div></div>
-          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">最大回撤</div><div className="mt-1 text-base font-semibold">{percent(drawdown)}</div></div>
+          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">区间收益</div><div className="mt-1 text-[16px] leading-6 font-semibold">{percent(periodReturn)}</div></div>
+          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">年化波动</div><div className="mt-1 text-[16px] leading-6 font-semibold">{volatility === null ? '—' : `${volatility.toFixed(2)}%`}</div></div>
+          <div className="rounded-lg border border-border p-3"><div className="text-[11px] text-secondary">最大回撤</div><div className="mt-1 text-[16px] leading-6 font-semibold">{percent(drawdown)}</div></div>
         </div>
         <LineChart rows={rows} field="close" scope={`pbcio-sample-${symbol}`} unit="内置演示收盘" />
         <details className="rounded-card border border-border p-3">
@@ -1179,10 +1179,15 @@ export function Stocks({ focus }: { focus?: 'index' } = {}) {
         </div>
         {market === 'US' && tab === 'stock' && issuerCoverage && <p className="text-xs text-secondary">SEC行业属性已取得 {issuerCoverage.classification_available} / {issuerCoverage.total}；REIT筛选结合明确证券名称与SEC行业属性，普通股形式与REIT属性可重叠。</p>}
         <CatalogLayout selected={symbol} focusDetail={params.get('view') === 'financial'} onClear={() => update({ symbol: '', view: '', period: '', period_start: '', currency: '', accession: '' })} catalog={<section className="min-w-0 space-y-3">
-            <div className="text-sm text-secondary">目录 {directory.data?.total ?? 0} 项 · 第 {offset / 40 + 1} 页</div>
-            <Notice error={directory.error} loading={directory.isLoading} empty={!directory.isLoading && !directory.data?.items.length ? '当前筛选没有匹配标的，可调整市场、分类或关键词。' : undefined} />
-            {symbol ? <CatalogEntries rows={directory.data?.items ?? []} symbol={symbol} onSelect={select} /> : <div className="pbcio-directory-full"><Records rows={directory.data?.items ?? []} renderers={{ type: securityTypeLabel }} columns={tab === 'index' || tab === 'sector' ? [['name', '名称'], ['symbol', '原代码'], ['compiler', '编制方'], ['category', '分类'], ['day_change_pct', '较上次值（%）'], ['latest_date', '有效日期']] : [['name', '名称'], ['symbol', '代码'], ['type', '类型']]} onSelect={select} /></div>}
-            <div className="flex gap-2"><Button disabled={!offset} onClick={() => update({ offset: String(Math.max(0, offset - 40)) })}>上一页</Button><Button disabled={offset + 40 >= (directory.data?.total ?? 0)} onClick={() => update({ offset: String(offset + 40) })}>下一页</Button></div>
+            {isSample ? <>
+              <div className="text-sm text-secondary">样本模式 · 内置演示标的不进目录</div>
+              <Notice empty="样本数据不进入标的目录，右侧为所选样本详情。" />
+            </> : <>
+              <div className="text-sm text-secondary">目录 {directory.data?.total ?? 0} 项 · 第 {offset / 40 + 1} 页</div>
+              <Notice error={directory.error} loading={directory.isLoading} empty={!directory.isLoading && !directory.data?.items.length ? '当前筛选没有匹配标的，可调整市场、分类或关键词。' : undefined} />
+              {symbol ? <CatalogEntries rows={directory.data?.items ?? []} symbol={symbol} onSelect={select} /> : <div className="pbcio-directory-full"><Records rows={directory.data?.items ?? []} renderers={{ type: securityTypeLabel }} columns={tab === 'index' || tab === 'sector' ? [['name', '名称'], ['symbol', '原代码'], ['compiler', '编制方'], ['category', '分类'], ['day_change_pct', '较上次值（%）'], ['latest_date', '有效日期']] : [['name', '名称'], ['symbol', '代码'], ['type', '类型']]} onSelect={select} /></div>}
+              <div className="flex gap-2"><Button disabled={!offset} onClick={() => update({ offset: String(Math.max(0, offset - 40)) })}>上一页</Button><Button disabled={offset + 40 >= (directory.data?.total ?? 0)} onClick={() => update({ offset: String(offset + 40) })}>下一页</Button></div>
+            </>}
           </section>}>
           <section className="min-w-0 space-y-4">
             {!symbol ? <Notice empty="从目录选择标的查看历史、财务与来源。" />
