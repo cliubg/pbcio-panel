@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import unquote
 
 import httpx
 import polars as pl
@@ -743,6 +744,40 @@ def test_yahoo_batch_keeps_success_with_failed_symbol_metadata():
     assert result.rows[0]["symbol"] == "GOOD.US"
     assert result.metadata["partial"] is True
     assert result.metadata["failed_symbols"][0]["symbol"] == "BAD.US"
+
+
+def test_yahoo_ignores_conflicting_caret_override_and_keeps_declared_mapping():
+    requested = []
+
+    def handler(request):
+        requested.append(str(request.url))
+        native = unquote(request.url.path.rsplit("/", 1)[-1])
+        return httpx.Response(200, json={"chart": {"result": [{
+            "meta": {"symbol": native, "exchangeTimezoneName": "Asia/Hong_Kong", "currency": "HKD"},
+            "timestamp": [1796389200],
+            "indicators": {"quote": [{"open": [10], "high": [11], "low": [9], "close": [10], "volume": [5]}]},
+        }]}})
+
+    source = create_provider("yahoo", {"min_interval": 0, "retries": 0}, client=client(handler))
+    result = source.fetch("daily", {
+        "symbol": "HSTECH.HK",
+        "native_symbols": {"HSTECH.HK": "^HSTECH"},
+        "start_date": "2026-12-01", "end_date": "2026-12-05",
+    })
+    assert "/chart/HSTECH.HK" in requested[-1]
+    assert "%5EHSTECH" not in requested[-1]
+    assert result.metadata["failed_symbols"] == []
+    assert result.rows[0]["symbol"] == "HSTECH.HK"
+    # 与声明映射一致的 ^ 覆盖不受影响：HSI.HK 仍请求 ^HSI
+    source.fetch("daily", {
+        "symbol": "HSI.HK",
+        "native_symbols": {"HSI.HK": "^HSI"},
+        "start_date": "2026-12-01", "end_date": "2026-12-05",
+    })
+    assert "%5EHSI" in requested[-1]
+    assert source.fetch("daily", {
+        "symbol": "HSI.HK", "start_date": "2026-12-01", "end_date": "2026-12-05",
+    }).metadata["failed_symbols"] == []
 
 
 def test_chinabond_curves_use_ratio_and_keep_date_tenor_identity():

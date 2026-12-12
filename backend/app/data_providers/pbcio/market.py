@@ -140,7 +140,12 @@ class YahooProvider(ResearchProvider):
         self, symbol: str, params: dict[str, Any],
     ) -> tuple[list[dict[str, Any]], dict | None, dict[str, Any]]:
         start, end = _window(params)
-        native = params.get("native_symbols", {}).get(symbol) or yahoo_symbol(symbol)
+        canonical = yahoo_symbol(symbol)
+        override = (params.get("native_symbols") or {}).get(symbol)
+        # 仓库外 job 参数可能注入与声明映射冲突的 ^ 覆盖（如 ^HSTECH），忽略并回退。
+        if isinstance(override, str) and override.startswith("^") and override != canonical:
+            override = None
+        native = override or canonical
         first = int(datetime.combine(date.fromisoformat(start), time(), UTC).timestamp())
         # Yahoo's right edge is exclusive; add the whole final market date.
         last = int(datetime.combine(date.fromisoformat(end) + timedelta(days=2), time(), UTC).timestamp())
