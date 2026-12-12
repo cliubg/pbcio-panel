@@ -51,8 +51,30 @@ _CHINABOND_CURVE_CHOICES = [
 SOURCE_CHOICES = {
     'fed_h10': {'series': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}]},
     'eia': {'series': [{'symbol': 'DCOILWTICO', 'label': 'WTI 库欣现货'}, {'symbol': 'DCOILBRENTEU', 'label': 'Brent 欧洲现货'}]},
+    'tushare': {'series': [{'symbol': 'XAUUSD.FXCM', 'label': '黄金现货买入报价'},
+                           {'symbol': 'XAGUSD.FXCM', 'label': '白银现货买入报价'}]},
     'chinabond': {'yield_curve': _CHINABOND_CURVE_CHOICES, 'series': _CHINABOND_CURVE_CHOICES},
 }
+
+# CMD-DATA-01: 商品现货目录回执字段。来源显示名以 source-health 真实回执所属
+# provider 为准，最新观察日与覆盖只来自已发布 manifest。
+_SERIES_CATALOG_FIELDS = (
+    'source', 'source_display_name', 'unit', 'quote_identity', 'price_basis',
+    'frequency', 'latest_observed_date', 'coverage', 'status', 'status_reason',
+)
+
+
+def _series_catalog_choices(choices: dict, directory: dict[str, dict]) -> dict:
+    output = {}
+    for dataset, entries in choices.items():
+        enriched = []
+        for choice in entries:
+            row = directory.get(str(choice.get("symbol") or "")) if dataset == "series" else None
+            enriched.append(
+                {**choice, **{key: row[key] for key in _SERIES_CATALOG_FIELDS if key in row}} if row else choice
+            )
+        output[dataset] = enriched
+    return output
 
 
 class ResearchSourceCatalog(DataSourceCatalog):
@@ -81,6 +103,12 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['catalog'] = '境内公募目录'
             terms = SOURCE_TERMS.get(name)
             choices = SOURCE_CHOICES.get(name)
+            if choices:
+                directory = {
+                    str(row.get("symbol") or ""): row
+                    for row in state.get("commodity_series_catalog", {}).get("series", [])
+                }
+                choices = _series_catalog_choices(choices, directory)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
                            **({'usage_note': terms[0], 'terms_url': terms[1]} if terms else {}),
                            **({'dataset_choices': choices} if choices else {}),

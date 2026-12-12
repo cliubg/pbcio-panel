@@ -199,6 +199,69 @@ def _with_continuous_plans(schedules: list[dict], sources: dict) -> list[dict]:
     ]
 
 
+# CMD-DATA-01: 四条商品现货序列各自的补数入口。计划只复用已有 source/dataset，
+# 不新增 Provider、Dataset、凭据或数据根；来源未启用时计划保留但为停用状态。
+_COMMODITY_SERIES_PLANS = (
+    ("eia", "DCOILWTICO", "WTI 库欣现货日度更新", {}),
+    ("eia", "DCOILBRENTEU", "Brent 欧洲现货日度更新", {}),
+    ("tushare", "XAUUSD.FXCM", "黄金现货买入报价日度更新", {"rolling_days": 30}),
+    ("tushare", "XAGUSD.FXCM", "白银现货买入报价日度更新", {"rolling_days": 30}),
+)
+
+
+def _with_commodity_series_plans(schedules: list[dict], sources: dict) -> list[dict]:
+    existing = {
+        (request.get("source"), request.get("params", {}).get("symbol"))
+        for plan in schedules
+        if (request := plan.get("request", {})) and request.get("dataset") == "series"
+    }
+    return [
+        *schedules,
+        *(
+            {
+                "id": f"{source}-series-{symbol}",
+                "label": label,
+                "enabled": bool(sources.get(source, {}).get("enabled")),
+                "interval_minutes": 1440,
+                "priority": 2,
+                "request": {"source": source, "dataset": "series",
+                            "params": {"symbol": symbol, **extra}},
+            }
+            for source, symbol, label, extra in _COMMODITY_SERIES_PLANS
+            if source in sources and (source, symbol) not in existing
+        ),
+    ]
+
+
+def _commodity_series_status(entry: dict, receipt: dict | None, symbol: str) -> tuple[str, str | None]:
+    """逐序列判定目录状态：只读已发布数据与真实 source-health 回执，不补造。"""
+    requested = str((receipt or {}).get("requested_symbol") or "")
+    covers = not requested or requested == symbol
+    if entry:
+        if not receipt:
+            return "partial", "已发布数据，但缺少 series 的 source-health 回执；目录不代写回执"
+        state = str(receipt.get("status") or "")
+        if state == "succeeded" and covers:
+            return "ok", None
+        if state == "succeeded":
+            return "partial", f"series 回执对应 {requested}，该序列尚无自身回执"
+        detail = str(receipt.get("error") or receipt.get("reason") or "")
+        if state == "partial":
+            return "partial", detail or "最近一次 series 回执为 partial"
+        return "partial", f"最近一次 series 回执为 {state or '未知'}" + (f"：{detail}" if detail else "")
+    if not receipt:
+        return "fail", "无已发布数据，也没有 series 的 source-health 回执"
+    if requested and requested != symbol:
+        return "fail", f"无已发布数据；series 回执对应 {requested}，该序列尚无自身回执"
+    state = str(receipt.get("status") or "")
+    detail = str(receipt.get("error") or receipt.get("reason") or "")
+    if state == "succeeded":
+        return "partial", "series 回执成功，但目录没有该序列的已发布数据"
+    if state in {"partial", "skipped"}:
+        return "partial", detail or f"最近一次 series 回执为 {state}"
+    return "fail", f"series 回执为 {state or '未知'}" + (f"：{detail}" if detail else "；未取到数据")
+
+
 def _health_display_status(
     entry: dict | None,
     *,
@@ -267,7 +330,8 @@ class ResearchService:
 
     def effective_schedules(self) -> list[dict]:
         config = self.config()
-        return _with_continuous_plans(config["schedules"], config["sources"])
+        plans = _with_continuous_plans(config["schedules"], config["sources"])
+        return _with_commodity_series_plans(plans, config["sources"])
 
     def source_specs(self) -> list[dict]:
         from app.data_providers.pbcio import provider_specs
@@ -356,7 +420,40 @@ class ResearchService:
             "plan_coverage": plan_coverage,
             "native_pipeline_health": native_pipeline_health,
             "generation": manifest["generation"],
+            "commodity_series_catalog": self.commodity_series_catalog(),
         }
+
+    def commodity_series_catalog(self) -> dict:
+        """CMD-DATA-01: 四条商品现货序列目录。
+
+        单位、报价身份取自 provider 的既有定义；来源、最新观察日、覆盖与状态
+        只读已发布 manifest 和真实 source-health 回执，缺数即空态。
+        """
+        from app.data_providers.pbcio.eia import spot_definitions
+        from app.data_providers.pbcio.tushare import fx_spot_definitions
+
+        published = self.store.manifest()["datasets"].get("series", {})
+        specs = {spec["name"]: spec for spec in self.source_specs()}
+        rows = []
+        for definition in [*spot_definitions(), *fx_spot_definitions()]:
+            source = str(definition["source"])
+            symbol = str(definition["symbol"])
+            entry = published.get(source, {}).get(symbol, {})
+            receipt = read_json(self.store.root / "source_health" / f"{source}.json", {}).get("series")
+            status, reason = _commodity_series_status(entry, receipt, symbol)
+            rows.append({
+                **definition,
+                "source_display_name": specs.get(source, {}).get("display_name", source),
+                "latest_observed_date": entry.get("latest_observed_date"),
+                "coverage": (
+                    {key: entry[key] for key in ("rows", "first_date", "last_date", "updated_at") if key in entry}
+                    if entry else {}
+                ),
+                "status": status,
+                "status_reason": reason,
+                "receipt": receipt,
+            })
+        return {"dataset": "series", "scope": "commodity_spot", "series": rows}
 
     def set_routes(self, routes: dict[str, str]) -> dict:
         specs = {spec["name"]: set(spec.get("datasets", [])) for spec in self.source_specs()}

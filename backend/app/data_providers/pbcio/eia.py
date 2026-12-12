@@ -83,3 +83,15 @@ class EiaSpotProvider(ResearchProvider):
         first, last = start.isoformat(), end.isoformat()
         rows = [{**definition, "date": stamp, "value": value} for stamp, value in sorted(history.items()) if first <= stamp <= last]
         return self.result(rows, source_url=definition["source_url"], publisher="U.S. EIA", series_name=title)
+
+
+def spot_definitions() -> list[dict[str, Any]]:
+    """CMD-DATA-01: WTI/Brent 目录身份（每桶美元现货，非定盘价、非期货结算价）。"""
+    return [
+        {
+            "source": EiaSpotProvider.name,
+            "quote_identity": "现货",
+            **EiaSpotProvider._definition(symbol),
+        }
+        for symbol in _EIA_SERIES
+    ]
