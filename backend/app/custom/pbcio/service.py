@@ -628,7 +628,10 @@ class ResearchService:
 
         source, dataset = request.get("source", ""), request.get("dataset", "")
         params = request.get("params", {})
-        trace = {"job_id": request.get("_job_id"), "requested_start_date": params.get("start_date"), "requested_end_date": params.get("end_date"), "requested_date": params.get("date"), "requested_symbol": params.get("symbol")}
+        # 非任务路径没有 job_id，缺省不写键，避免回执出现 null 冒充任务回执。
+        trace = {"requested_start_date": params.get("start_date"), "requested_end_date": params.get("end_date"), "requested_date": params.get("date"), "requested_symbol": params.get("symbol")}
+        if request.get("_job_id"):
+            trace["job_id"] = request["_job_id"]
         previous_receipt = None
         if dataset in {"fund_profiles", "fund_nav"}:
             previous_receipt = read_json(
@@ -954,6 +957,8 @@ class ResearchService:
             "rows_received": committed["rows_received"],
             "generation": committed["generation"],
         }
+        if request.get("_job_id"):
+            health["job_id"] = request["_job_id"]
         if request["dataset"] in {"fund_profiles", "fund_nav"}:
             coverage = next(
                 (
@@ -971,6 +976,14 @@ class ResearchService:
                     )
                     if key in coverage
                 }
+                # 回执 rows 与 coverage rows 统计已发布分区累计记录，避免两处口径打架。
+                health["rows_received"] = coverage["rows"]
+                first = coverage.get("first_date") or coverage.get("record_first_date")
+                last = coverage.get("last_date") or coverage.get("record_last_date")
+                if first:
+                    health["first_date"] = first
+                if last:
+                    health["last_date"] = last
         self._source_health(source, request["dataset"], health)
         return {**committed, "source": source, "dataset": request["dataset"], "metadata": result.metadata}
 
