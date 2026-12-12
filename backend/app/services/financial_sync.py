@@ -25,6 +25,17 @@ _BATCH_SIZE = 100
 # 财务报表 + 历史股本表
 FINANCIAL_TABLES = ("metrics", "income", "balance_sheet", "cash_flow", "shares")
 
+# 报表周计划范围: 四张报表 (metrics 由独立的自动计划负责)
+REPORT_TABLES = ("income", "balance_sheet", "cash_flow", "shares")
+
+# 自动调度节拍。保守口径: 频率维持既有 7 天不变, 不缩短、不加密——
+# 2470 标的 metrics 单轮 ≈5000 请求 (fuyao 单股单请求, 0.12s/标的节流),
+# 报表单表 ≈2470 请求, 同窗口叠加会放大限频风险 (code=4001)。
+METRICS_FIRST_DELAY_S = 60                # metrics 首跑: 启动后 60s (既有行为)
+METRICS_INTERVAL_MINUTES = 7 * 24 * 60    # metrics 间隔: 7 天
+REPORT_FIRST_DELAY_S = 24 * 60 * 60       # 报表首跑: 启动后 24h, 与 metrics 首跑错开
+REPORT_INTERVAL_MINUTES = 7 * 24 * 60     # 报表间隔: 7 天
+
 
 # ================================================================
 # 同步函数
@@ -313,10 +324,11 @@ def get_financial_df(data_dir: Path, table: str) -> pl.DataFrame:
 # ================================================================
 
 class FinancialScheduler:
-    """独立调度器: 每周同步 metrics, 财务表支持手动同步。"""
+    """独立调度器: 每周同步 metrics + 报表周计划, 财务表支持手动同步。"""
 
     def __init__(self) -> None:
         self._task: asyncio.Task | None = None
+        self._report_task: asyncio.Task | None = None
         self._running = False
         self._data_dir: Path | None = None
         self._capset: CapabilitySet | None = None
@@ -330,7 +342,10 @@ class FinancialScheduler:
 
         auto_schedule=False (默认): 仅初始化 (设置数据目录/能力 + 恢复 last_sync),
             供 /api/financials/sync/* 手动同步使用, 不启动自动调度。
-        auto_schedule=True: 额外启动每周一次的 metrics 自动同步 (启动后 60s 首跑)。
+        auto_schedule=True: 额外启动两条自动计划——
+            metrics 每 7 天一轮 (启动后 60s 首跑);
+            报表周计划 (income/balance_sheet/cash_flow/shares) 每 7 天一轮,
+            首跑错后 24h, 与 metrics 首跑不叠在同一请求窗口。
         """
         # 先记录 data_dir/capset, 即使当前无 FINANCIAL 也保留引用:
         # 用户稍后在「设置」页升级到 Expert Key 时, update_capabilities() 会把新 capset
@@ -369,7 +384,12 @@ class FinancialScheduler:
 
         self._running = True
         self._task = asyncio.create_task(self._run_loop())
-        logger.info("FinancialScheduler started (auto-schedule enabled)")
+        self._report_task = asyncio.create_task(self._run_report_loop())
+        logger.info(
+            "FinancialScheduler started (auto-schedule enabled; metrics every %d days, "
+            "reports weekly, first report run +%ds)",
+            METRICS_INTERVAL_MINUTES // (24 * 60), REPORT_FIRST_DELAY_S,
+        )
 
     def _record_sync(self, table: str) -> None:
         """记录一张表的同步完成时间: 更新内存 + 持久化到 preferences.json。
@@ -407,14 +427,17 @@ class FinancialScheduler:
         if self._task:
             self._task.cancel()
             self._task = None
+        if self._report_task:
+            self._report_task.cancel()
+            self._report_task = None
         logger.info("FinancialScheduler stopped")
 
     async def _run_loop(self) -> None:
-        """每周执行一次 metrics 同步。"""
+        """每周执行一次 metrics 同步 (节拍常量见模块顶部, 频率 7 天不变)。"""
         try:
             while self._running:
                 # 首次启动等 60s, 之后每 7 天执行一次
-                await asyncio.sleep(60)
+                await asyncio.sleep(METRICS_FIRST_DELAY_S)
                 if not self._running:
                     break
 
@@ -427,13 +450,57 @@ class FinancialScheduler:
                     logger.warning("FinancialScheduler: metrics sync failed: %s", e)
 
                 # 等待下一次 (7天)
-                for _ in range(7 * 24 * 60):  # 每分钟检查一次 _running
+                for _ in range(METRICS_INTERVAL_MINUTES):  # 每分钟检查一次 _running
                     if not self._running:
                         break
                     await asyncio.sleep(60)
 
         except asyncio.CancelledError:
             pass
+
+    async def _run_report_loop(self) -> None:
+        """报表周计划: 每周同步四张报表 (income/balance_sheet/cash_flow/shares)。
+
+        保守限频: 首跑错后 24h, 与 metrics 启动后 60s 的首跑不叠在同一窗口;
+        之后每 7 天一轮, 与 metrics 同频、不加密。fuyao 为单股单请求且自带
+        0.12s/标的节流, 单表 2470 标的 ≈2470 请求。
+        """
+        try:
+            while self._running:
+                await asyncio.sleep(REPORT_FIRST_DELAY_S)
+                if not self._running:
+                    break
+                try:
+                    rows = self.run_reports_once()
+                    logger.info("FinancialScheduler: weekly reports synced: %s", rows)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("FinancialScheduler: weekly reports sync failed: %s", e)
+
+                # 等待下一次 (7天)
+                for _ in range(REPORT_INTERVAL_MINUTES):  # 每分钟检查一次 _running
+                    if not self._running:
+                        break
+                    await asyncio.sleep(60)
+
+        except asyncio.CancelledError:
+            pass
+
+    def run_reports_once(self) -> dict[str, int]:
+        """报表周计划单轮: 依次同步四张报表并记录 last_sync。
+
+        供 _run_report_loop 与测试调用; 与手动同步共用 run_now 的防并发锁,
+        手动同步进行中则该表跳过 (返回值里不含该表)。
+        """
+        result: dict[str, int] = {}
+        for table in REPORT_TABLES:
+            out = self.run_now(table)
+            if out.get("_skipped"):
+                logger.info(
+                    "FinancialScheduler: report %s skipped (manual sync in progress)", table
+                )
+                continue
+            result.update(out)
+        return result
 
     def _run_body(self, table: str | None) -> dict[str, int]:
         """同步逻辑本体(不加锁,假设调用方已持有 _is_syncing)。

@@ -397,9 +397,6 @@ def _latest_sync_date(config: ExtConfig, data_dir: Path) -> str | None:
     # 时序: 扫描 timeseries/date=xxx
     base = _ext_data_dir(config, data_dir)
     if not base.exists():
-        # 兼容旧路径
-        base = data_dir / "kline_ext"
-    if not base.exists():
         return None
     return _latest_sync_from_partitions(base)
 
@@ -443,9 +440,6 @@ def _date_range(config: ExtConfig, data_dir: Path) -> list[str] | None:
     if config.mode != "timeseries":
         return None
     base = _ext_data_dir(config, data_dir)
-    if not base.exists():
-        # 兼容旧路径
-        base = data_dir / "kline_ext"
     if not base.exists():
         return None
     dates: list[str] = []
@@ -1854,7 +1848,7 @@ def _refresh_views(request: Request) -> None:
     data_dir = repo.store.data_dir
 
     # 注册旧路径视图（兼容）
-    for name in ("instruments_ext", "kline_ext"):
+    for name in ("instruments_ext",):
         old_dir = data_dir / name
         if next(old_dir.rglob("*.parquet"), None) is not None:
             repo.refresh_view(name, parquet_glob(old_dir))

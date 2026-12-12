@@ -3,6 +3,7 @@
 调度:
   09:10 盘前 — 同步个股维表 instruments (全量覆盖)
   15:35 盘后 — 日K同步 + 增量除权因子 + enriched 计算 + 刷新视图
+  08:35 工作日 — 龙虎榜次日缓存预取 (T 日榜单 T+1 早晨落 JSON 缓存)
   (默认 15:35: 盘后固定价 15:30 终止 + 供应商日线定稿缓冲, 见 preferences)
 
 盘后同步策略:
@@ -30,6 +31,7 @@ from app.parquet import parquet_glob
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
 from app.services.adjustment_followup import AdjustmentFollowup, due_adjustment_followup
+from app.services.dragon_tiger import get_dragon_tiger
 from app.tickflow.adjustment_coverage import (
     acknowledge_adjustment_rebuild,
     adjustment_coverage_summary,
@@ -1686,6 +1688,31 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
                             hour=depth_sched["hour"], minute=depth_sched["minute"],
                             timezone="Asia/Shanghai"),
         id="depth_finalize",
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+
+    # 龙虎榜次日缓存: T 日榜单盘后发布, T+1 早晨才稳定可取。工作日早晨拉一次,
+    # get_dragon_tiger 对 trade_date < today 的历史日会把 JSON 落进
+    # data/dragon_tiger/date=YYYY-MM-DD.json, 之后读端纯本地命中、不再打 fuyao。
+    def _prefetch_dragon_tiger():
+        try:
+            payload = get_dragon_tiger(repo.store.data_dir)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("dragon_tiger prefetch failed: %s", e)
+            return {"state": "error", "message": str(e)}
+        logger.info(
+            "dragon_tiger prefetch: state=%s trade_date=%s requested=%s",
+            payload.get("state"), payload.get("trade_date"), payload.get("requested_date"),
+        )
+        return payload
+
+    scheduler.add_job(
+        _prefetch_dragon_tiger,
+        trigger=CronTrigger(day_of_week="mon-fri",
+                            hour=8, minute=35,
+                            timezone="Asia/Shanghai"),
+        id="dragon_tiger_prefetch",
         misfire_grace_time=3600,
         replace_existing=True,
     )
