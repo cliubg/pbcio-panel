@@ -112,6 +112,14 @@ def normalize_daily(
     }
 
 
+# CMD-DATA-01: 金银现货买入报价目录身份。报价口径是 FXCM 报告的 bid 现货，
+# 不是 LBMA 定盘价，也不是期货结算价；单位按 XAU/XAG 的美元每盎司惯例登记。
+FX_SPOT_SERIES = {
+    "XAUUSD.FXCM": {"name": "黄金现货买入报价", "unit": "USD/oz"},
+    "XAGUSD.FXCM": {"name": "白银现货买入报价", "unit": "USD/oz"},
+}
+
+
 class TushareProvider(ResearchProvider):
     name = "tushare"
     minimum_interval = 0.35
@@ -427,11 +435,36 @@ class TushareProvider(ResearchProvider):
                 "unit": "percent", "frequency": "daily", "currency": "CNY", "market": "CN",
             } for row in raw])
         if dataset == "series":
+            symbol = str(params.get("symbol") or "")
+            definition = FX_SPOT_SERIES.get(symbol)
             raw = self.call("fx_daily", values, page_size=1_000, limit=limit, offset=offset)
             return self.result([{
                 **row, "symbol": row.get("ts_code"), "date": iso_date(row.get("trade_date")),
-                "value": numeric(row.get("bid_close")), "unit": str(params.get("unit") or "price"),
+                "value": numeric(row.get("bid_close")),
+                "unit": str(params.get("unit") or (definition or {}).get("unit") or "price"),
                 "frequency": "daily", "market": "GLOBAL", "quote_side": "bid",
                 "time_basis": "FXCM reported GMT trading_date",
+                **({"price_basis": "spot", "currency": "USD"} if definition else {}),
             } for row in raw])
         raise SourceError(self.name, "unsupported", "Tushare 未声明该研究数据集")
+
+
+def fx_spot_definitions() -> list[dict[str, Any]]:
+    """CMD-DATA-01: 金银现货买入报价目录身份（bid 现货，非定盘价、非期货结算价）。"""
+    return [
+        {
+            "source": TushareProvider.name,
+            "quote_identity": "现货买入报价（bid）",
+            "quote_side": "bid",
+            "time_basis": "FXCM reported GMT trading_date",
+            "price_basis": "spot",
+            "frequency": "daily",
+            "market": "GLOBAL",
+            "currency": "USD",
+            "symbol": symbol,
+            "native_symbol": symbol,
+            "name": details["name"],
+            "unit": details["unit"],
+        }
+        for symbol, details in FX_SPOT_SERIES.items()
+    ]
