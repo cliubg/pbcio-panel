@@ -192,20 +192,17 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['catalog'] = '境内公募目录'
             terms = SOURCE_TERMS.get(name)
             choices = SOURCE_CHOICES.get(name)
-<<<<<<< HEAD
-            if choices:
-                directory = {
-                    str(row.get("symbol") or ""): row
-                    for row in state.get("commodity_series_catalog", {}).get("series", [])
-                }
-                choices = _series_catalog_choices(choices, directory)
-=======
             if name in FX_SOURCES:
                 choices = {**(choices or {}), 'series': _fx_series_entries(
                     name, source.get('health', {}).get('series'),
                     manifest.get('datasets', {}).get('series', {}).get(name, {}),
                 )}
->>>>>>> 537e4537 (feat(data): fx series catalog receipts and plans)
+            elif choices:
+                directory = {
+                    str(row.get("symbol") or ""): row
+                    for row in state.get("commodity_series_catalog", {}).get("series", [])
+                }
+                choices = _series_catalog_choices(choices, directory)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
                            **({'usage_note': terms[0], 'terms_url': terms[1]} if terms else {}),
                            **({'dataset_choices': choices} if choices else {}),
