@@ -33,7 +33,7 @@ DATA_DIR="$HOME/pbcio-data" uv run --no-sync python -m uvicorn app.main:app --ho
 
 Git 克隆遇到网络错误时，可[下载 `main` 源码 ZIP](https://codeload.github.com/cliubg/pbcio-panel/zip/refs/heads/main)。解压后进入 `frontend`，继续构建和启动步骤。
 
-打开 [本机工作台](http://127.0.0.1:3018)。首次样本研究不需要配置 AI，也不强制先配置 Key；公开历史示例可查看。后端已有内置离线样本 API，但浏览器端尚未接入该入口。需要自定义数据时，再从「设置 → 数据源」打开来源卡片，保存配置并测试连接；同步一段历史后，在对应研究页查看结果。端口、首次配置和现有数据说明见[安装与首次运行](docs/guide/quick-start.md)。银行工作使用请先核对[许可与数据权益](docs/guide/licenses.md)。
+打开 [本机工作台](http://127.0.0.1:3018)。首次样本研究不需要配置 AI，也不强制先配置 Key；公开历史示例可查看。后端内置的离线样本 API 已接入「数据管理 → 样例数据」入口页，可直接查看样例数据集清单。需要自定义数据时，再从「设置 → 数据源」打开来源卡片，保存配置并测试连接；同步一段历史后，在对应研究页查看结果。端口、首次配置和现有数据说明见[安装与首次运行](docs/guide/quick-start.md)。银行工作使用请先核对[许可与数据权益](docs/guide/licenses.md)。
 
 macOS 候选镜像、DMG、签名、公证和 Gatekeeper 检查属于后续低优先级桌面包装 backlog，可参见[构建工作台候选](docs/guide/development.md#构建和验证)。当前交付主线是源码启动本地 Web 服务并用浏览器访问；Windows、Linux 源码命令仅作为环境说明，不代表桌面打包或多用户产品承诺。
 
