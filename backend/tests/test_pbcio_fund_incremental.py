@@ -124,3 +124,43 @@ def test_failed_profile_run_preserves_previous_real_coverage(tmp_path, monkeypat
     assert receipt["status"] == "failed"
     assert receipt["coverage"]["rows"] == 1
     assert receipt["coverage"]["record_last_date"] == "2026-12-09"
+
+
+def read_health(service, dataset):
+    return json.loads((service.store.root / "source_health" / "tushare.json").read_text())[dataset]
+
+
+def test_fund_receipts_align_rows_carry_job_id_and_profile_dates(tmp_path, monkeypatch):
+    service = service_module.ResearchService(tmp_path)
+    service.configure_source("tushare", {}, True)
+    provider = SequenceProvider([
+        FetchResult([{"symbol": "028240.OF", "date": "2026-12-09", "value": 1.0}], "tushare"),
+        FetchResult([{"symbol": "028241.OF", "date": "2026-12-09", "value": 1.0}], "tushare"),
+        FetchResult([
+            {"symbol": "028240.OF", "date": "2026-12-09", "name": "样例基金A"},
+            {"symbol": "028241.OF", "date": "2026-12-09", "name": "样例基金C"},
+        ], "tushare"),
+    ])
+    monkeypatch.setattr(service_module, "resolve_credentials", lambda *args, **kwargs: {})
+    monkeypatch.setattr("app.data_providers.pbcio.create_provider", lambda *args, **kwargs: provider)
+
+    # 分两批发布两个份额：第二批回执的 rows_received 不再停在本批条数。
+    for _ in range(2):
+        job = service.jobs.submit({"source": "tushare", "dataset": "fund_nav", "params": {}})
+        service.jobs.run_one(job["id"])
+
+    nav = read_health(service, "fund_nav")
+    assert nav["status"] == "succeeded"
+    assert nav["job_id"]
+    assert nav["rows_received"] == nav["coverage"]["rows"] == 2
+    assert nav["first_date"] == nav["coverage"]["first_date"] == "2026-12-09"
+    assert nav["last_date"] == nav["coverage"]["last_date"] == "2026-12-09"
+
+    # 非任务路径（直接 collect）不得把 null job_id 写进回执。
+    service.collect({"source": "tushare", "dataset": "fund_profiles", "params": {"status": "L"}})
+    profiles = read_health(service, "fund_profiles")
+    assert profiles["status"] == "succeeded"
+    assert profiles.get("job_id") is not None or "job_id" not in profiles
+    assert profiles["rows_received"] == profiles["coverage"]["rows"] == 2
+    assert profiles["first_date"] == "2026-12-09"
+    assert profiles["last_date"] == "2026-12-09"
