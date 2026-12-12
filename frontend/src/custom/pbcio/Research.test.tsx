@@ -2643,11 +2643,130 @@ it('shows and retries only the source-status module failure while preserving cur
   expect(questionsAfterRetry.every(button => !button.disabled)).toBe(true)
 })
 
-it('keeps the new bond reference sections out of the commodity branch', async () => {
-  await mount(<Assets />, '/research/commodities?symbol=DCOILWTICO')
-  for (const label of ['研究对象与条件', '当前结论', '主图与证据', '来源与覆盖', '页面 AI', '页面动作']) {
+it('aligns the commodity branch with the four-layer structure and keeps bond-only sections out', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DCOILWTICO', dataset: 'series', source: 'eia', generation: 6,
+    summary: { count: 2, start_date: '2026-12-01', end_date: '2026-12-08', last: 70, change_ratio: 0.014 },
+    rows: [
+      { date: '2026-12-01', value: 69, frequency: 'daily', unit: 'USD/bbl', source: 'eia' },
+      { date: '2026-12-08', value: 70, frequency: 'daily', unit: 'USD/bbl', source: 'eia' },
+    ],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'eia', display_name: '美国能源信息署', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 6,
+  })
+
+  await mount(<Assets />, '/research/commodities?symbol=DCOILWTICO&start=2026-12-01&end=2026-12-08')
+
+  expect(host.textContent).toContain('当前可研究序列 4 条')
+  expect(host.textContent).toContain('不代表完整商品市场')
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  const ai = host.querySelector('[aria-label="页面 AI"]')!
+  expect(conclusion.textContent).toContain('WTI 库欣现货价格')
+  expect(conclusion.textContent).toContain('非期货结算价')
+  expect(conclusion.textContent).toContain('2026-12-08')
+  expect(conclusion.textContent).toContain('美国能源信息署')
+  expect(coverage.textContent).toContain('商品序列')
+  expect(coverage.textContent).toContain('美国能源信息署')
+  const questions = [...ai.querySelectorAll<HTMLButtonElement>('button[data-prompt]')]
+  expect(questions.map(button => button.textContent)).toEqual(['当前商品如何变化', '共同日期比较', '当前来源与缺口'])
+  const prompts = questions.map(button => button.getAttribute('data-prompt')!)
+  expect(prompts[0]).toContain('现货报价不得当作定盘价或期货结算价')
+  expect(prompts[1]).toContain('不做单位换算后的高低比较')
+  expect(prompts[2]).toContain('只用当前页面同源数据，不调用其他资产页面')
+  expect(getResearchContext()).toMatchObject({ page_id: 'asset.commodity.research', action_ids: [] })
+  for (const label of ['研究对象与条件', '主图与证据', '页面动作']) {
     expect(host.querySelector(`section[aria-label="${label}"]`)).toBeNull()
   }
+})
+
+it.each([
+  ['DCOILWTICO', 'WTI 库欣现货价格', false],
+  ['DCOILBRENTEU', 'Brent 现货价格', false],
+  ['XAUUSD.FXCM', '黄金现货买入报价', true],
+  ['XAGUSD.FXCM', '白银现货买入报价', true],
+])('keeps %s quote identity distinct on the commodity page', async (symbol, identity, spotBuyingQuote) => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol, dataset: 'series', source: 'eia', generation: 1,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 70, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 70, frequency: 'daily', unit: 'USD', source: 'eia' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'eia', display_name: '美国能源信息署', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, `/research/commodities?symbol=${symbol}&start=2026-12-01&end=2026-12-08`)
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  expect(conclusion.textContent).toContain(identity)
+  expect(conclusion.textContent).toContain('非期货结算价')
+  if (spotBuyingQuote) expect(conclusion.textContent).toContain('非 LBMA 定盘价')
+  const prompt = host.querySelector<HTMLButtonElement>('[aria-label="页面 AI"] button[data-prompt]')!.getAttribute('data-prompt')!
+  expect(prompt).toContain('现货报价不得当作定盘价或期货结算价')
+})
+
+it('explains an empty commodity interval with a supplementation path instead of a zero conclusion', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DCOILWTICO', dataset: 'series', source: 'eia', generation: 1,
+    summary: {}, reason: '所选区间没有已发布序列数据', rows: [],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'eia', display_name: '美国能源信息署', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, '/research/commodities?symbol=DCOILWTICO&start=2026-12-01&end=2026-12-02')
+
+  const conclusion = host.querySelector('[aria-label="当前结论"]')!
+  expect(conclusion.textContent).toContain('所选区间没有已发布序列数据')
+  expect(conclusion.textContent).toContain('补数入口')
+  expect(conclusion.textContent).not.toContain('0.00%')
+})
+
+it('shows an unconfigured commodity source state with a supplementation path', async () => {
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DCOILWTICO', dataset: 'series', source: 'eia', generation: 2,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 70, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 70, frequency: 'daily', unit: 'USD/bbl', source: 'eia' }],
+  })
+  vi.mocked(api.pbcioSources).mockResolvedValue({ sources: [], routes: {}, schedules: [], generation: 1 })
+
+  await mount(<Assets />, '/research/commodities?symbol=DCOILWTICO&start=2026-12-01&end=2026-12-08')
+
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('当前序列来源尚未配置')
+  expect(coverage.textContent).toContain('补数入口')
+})
+
+it('retries only the failed commodity observation module and preserves source coverage', async () => {
+  vi.mocked(api.pbcioObservations).mockRejectedValueOnce(new Error('series unavailable'))
+  vi.mocked(api.pbcioSources).mockResolvedValue({
+    sources: [{ name: 'eia', display_name: '美国能源信息署', datasets: ['series'], config_fields: [], config: {}, enabled: true, configured: true }],
+    routes: {}, schedules: [], generation: 1,
+  })
+
+  await mount(<Assets />, '/research/commodities?symbol=DCOILWTICO&start=2026-12-01&end=2026-12-08')
+
+  const coverage = host.querySelector('[aria-label="来源与覆盖"]')!
+  expect(coverage.textContent).toContain('序列查询')
+  expect(coverage.textContent).toContain('来源未返回')
+  const retry = [...coverage.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试序列查询')!
+  expect([...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')].every(button => button.disabled)).toBe(true)
+
+  vi.mocked(api.pbcioObservations).mockResolvedValue({
+    symbol: 'DCOILWTICO', dataset: 'series', source: 'eia', generation: 2,
+    summary: { count: 1, start_date: '2026-12-08', end_date: '2026-12-08', last: 70, change_ratio: 0 },
+    rows: [{ date: '2026-12-08', value: 70, frequency: 'daily', unit: 'USD/bbl', source: 'eia' }],
+  })
+  await act(async () => retry.click())
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="当前结论"]')?.textContent).toContain('2026-12-08'))
+  expect(host.querySelector('[aria-label="来源与覆盖"]')?.textContent).toContain('美国能源信息署')
+  const questions = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="页面 AI"] button')]
+  expect(questions.find(button => button.textContent === '当前商品如何变化')?.disabled).toBe(false)
+  expect(questions.find(button => button.textContent === '当前来源与缺口')?.disabled).toBe(false)
 })
 
 it.each([null, 10])('keeps weekly quantity unknown when an observation has no standardized volume (%s)', async quantity => {
