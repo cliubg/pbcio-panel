@@ -7,7 +7,7 @@ const TRACKING_PAGES = ['/research/tracking', '/monitor', '/abnormal', '/signals
 export const PBCIO_GROUPS = [
   { id: 'group:pbcio-assets', label: '资产研究', pages: [...STOCK_PAGES, '/research/bonds', '/research/fx', '/research/commodities', '/research/funds'] },
   { id: 'group:pbcio-strategies', label: '策略研究', pages: ['/research/strategies', '/screener', '/factors', '/backtest', '/research/engines', ...TRACKING_PAGES] },
-  { id: 'group:pbcio-data', label: '数据管理', pages: ['/research/sources', '/research/coverage', '/research/tasks', '/data'] },
+  { id: 'group:pbcio-data', label: '数据管理', pages: ['/research/sources', '/research/coverage', '/research/tasks', '/research/samples', '/data'] },
 ] as const
 
 const LABELS: Record<string, string> = { '/': '总览', '/market-dashboard': '市场看板', '/research/stocks': '跨市场股票研究', '/research/indices': '指数研究', '/research/strategies': '本机策略库', '/screener': '选股策略', '/factors': '因子研究', '/backtest': '回测验证', '/research/tracking': '本机策略跟踪', '/data': '行情数据同步' }
