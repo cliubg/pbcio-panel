@@ -1,3 +1,5 @@
+import json
+
 from app.custom.pbcio.service import ResearchService, _health_display_status
 
 
@@ -121,10 +123,14 @@ def test_default_plans_cover_four_sources_and_keep_batch_two(tmp_path):
 
     plans = service.effective_schedules()
     keyed = {}
+    seen_full = set()
     for plan in plans:
-        key = (plan["request"]["source"], plan["request"]["dataset"])
-        assert key not in keyed, f"重复计划: {key}"
-        keyed[key] = plan
+        req = plan["request"]
+        # 判重按完整请求：CMD-DATA-01 按 symbol 注册多条同 (source,dataset) 计划属设计内。
+        full = (req["source"], req["dataset"], json.dumps(req.get("params", {}), sort_keys=True, ensure_ascii=False))
+        assert full not in seen_full, f"重复计划: {full}"
+        seen_full.add(full)
+        keyed[(req["source"], req["dataset"])] = plan
     ids = [plan["id"] for plan in plans]
     assert len(ids) == len(set(ids)), "计划 id 冲突"
 
