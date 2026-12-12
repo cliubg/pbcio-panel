@@ -334,10 +334,12 @@ async def _application_lifespan(app: FastAPI):
     pull_scheduler.refresh(store.data_dir)
     app.state.pull_scheduler = pull_scheduler
 
-    # 财务数据 (需 Expert 套餐): 仅初始化调度器供 /api/financials/sync/* 手动同步,
-    # 不启动自动调度——用户在「财务分析」页点「同步」手动拉取。
+    # 财务数据 (需 Expert 套餐): 手动同步入口 (/api/financials/sync/*) 之外,
+    # auto_schedule=True 打开自动计划——metrics 每 7 天一轮 (启动后 60s 首跑),
+    # 四报表走同频周计划 (首跑错后 24h, 见 financial_sync._run_report_loop)。
+    # 频率维持 7 天不变:2470 标的 metrics 单轮 ≈5000 请求, 不加密。
     from app.services.financial_sync import financial_scheduler
-    financial_scheduler.start(store.data_dir, capset)
+    financial_scheduler.start(store.data_dir, capset, auto_schedule=True)
     app.state.financial_scheduler = financial_scheduler
 
     # 自愈看门狗: 探测 polars 闸与写锁, 僵死时退出交由 supervisor 拉起 (兜底层)。

@@ -152,7 +152,6 @@ class DataStore:
             "instruments_index",
             "instruments_etf",
             "instruments_ext",
-            "kline_ext",
             "pools",
             "backtest_results",
             "screener_results",
@@ -208,7 +207,7 @@ class DataStore:
                 "kline_daily", "kline_index_daily", "kline_index_enriched", "kline_etf_daily",
                 "kline_etf_enriched", "kline_etf_minute", "kline_minute", "adj_factor",
                 "adj_factor_etf", "instruments", "instruments_index", "instruments_etf",
-                "instruments_ext", "kline_ext", "depth5",
+                "instruments_ext", "depth5",
             )
         }
         views["kline_enriched"] = parquet_glob(self.data_dir / "kline_daily_enriched")
