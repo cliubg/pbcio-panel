@@ -20,10 +20,10 @@ export const inputClass = 'min-h-9 rounded-md border border-border bg-surface px
 export const buttonClass = 'pbcio-button min-h-9 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-overlay disabled:opacity-50'
 export const basisLabel = (value: unknown) => ({ raw: '原始报价', split_adjusted: '拆股调整', split_dividend_adjusted: '拆股及分红调整', price_index: '价格指数', total_return_index: '全收益指数', qfq: '前复权', source_adjustment_basis_unverified: '源调整口径待核', index_return_basis_unverified: '指数收益版本待核' } as Record<string, string>)[String(value)] || String(value || '源未说明')
 
-export function Button({ children, onClick, disabled, active, title, wrap = false }: {
-  children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean; title?: string; wrap?: boolean
+export function Button({ children, onClick, disabled, active, title, wrap = false, role, ariaSelected }: {
+  children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean; title?: string; wrap?: boolean; role?: string; ariaSelected?: boolean
 }) {
-  return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={active} title={title}
+  return <button type="button" role={role} aria-selected={ariaSelected} onClick={onClick} disabled={disabled} aria-pressed={active} title={title}
     style={wrap ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : undefined}
     className={buttonClass + (active ? ' bg-accent/10 text-accent border-accent/30' : '') + (wrap ? ' min-w-0 w-full max-w-full justify-start text-left' : '')}>{children}</button>
 }
@@ -31,9 +31,27 @@ export function Button({ children, onClick, disabled, active, title, wrap = fals
 export function Tabs({ value, choices, onChange }: {
   value: string; choices: readonly (readonly [string, string])[]; onChange: (value: string) => void
 }) {
-  return <div className="flex flex-wrap gap-2" role="group" aria-label="页面内容">
-    {choices.map(([id, label]) => <Button key={id} active={value === id} onClick={() => onChange(id)}>{label}</Button>)}
+  return <div className="flex flex-wrap gap-2" role="tablist" aria-label="页面内容">
+    {choices.map(([id, label]) => <Button key={id} active={value === id} role="tab" ariaSelected={value === id} onClick={() => onChange(id)}>{label}</Button>)}
   </div>
+}
+
+/** 截止日徽标（spec 4.4 三级制）：截至日期 + 新鲜度分级（最新 / 滞后 N 天 / 陈旧）。 */
+export function AsOfBadge({ date, label = '截至', today }: { date?: string | null; label?: string; today?: string }) {
+  if (!date) return null
+  const reference = today || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
+  const days = Math.round((Date.parse(reference + 'T00:00:00Z') - Date.parse(date + 'T00:00:00Z')) / 86400000)
+  const stale = !Number.isFinite(days)
+  const grade = stale || days <= 1
+    ? { text: '最新', cls: 'border-border bg-elevated text-secondary' }
+    : days <= 5
+      ? { text: `滞后 ${days} 天`, cls: 'border-warning/30 bg-warning/10 text-warning' }
+      : { text: '陈旧', cls: 'border-danger/30 bg-danger/10 text-danger' }
+  return <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] leading-4 ${grade.cls}`}>
+    <time dateTime={date}>{label} {date}</time>
+    <span aria-hidden="true">·</span>
+    <span>{grade.text}</span>
+  </span>
 }
 
 export function useSelection() {
@@ -274,7 +292,7 @@ export function LineChart({ rows, field = 'value', scope, unit }: {
       data: [...points].sort(([a], [b]) => a.localeCompare(b)).map(([time, value]) => ({ time, value })),
     }]
   }, [rows, field, scope])
-  if (!series[0].data.length) return null
+  if (!series[0].data.length) return <Notice empty={`暂无${scope}数据`} />
   return <div aria-label={scope + '走势图'} className="min-w-0">
     {unit && <div className="text-xs text-secondary">{unit}</div>}
     <FinancialPlot scope={scope} series={series} height={300} paneHeights={[300]} visibleBars="all" />
@@ -291,13 +309,13 @@ export function DateRange({ start, end, onChange }: { start: string; end: string
 export function ComparisonChart({ series, scope }: { series: { symbol: string; points: { date: string; value: number }[]; price_basis?: string; currency?: string }[]; scope: string }) {
   const colors = ['#3b82f6', '#e8973c', '#16a085', '#a855f7', '#db7093', '#6b8e23', '#64748b', '#bc8f8f']
   const plots: PlotSeries[] = series.map((item, index) => ({ id: item.symbol, type: 'Line', pane: 0, color: colors[index % colors.length], data: item.points.map(point => ({ time: point.date, value: point.value })) }))
-  if (!series.length) return null
+  if (!series.length) return <Notice empty="暂无可比较数据" />
   return <div className="min-w-0 space-y-2"><div className="flex flex-wrap gap-4 text-xs">{series.map((item, index) => <span key={item.symbol} style={{ color: colors[index % colors.length] }}>{item.symbol}{item.price_basis ? ' · ' + basisLabel(item.price_basis) : ''}{item.currency ? ' · ' + item.currency : ''}</span>)}<span className="text-secondary">共同首日为 100</span></div><FinancialPlot scope={scope} series={plots} height={320} paneHeights={[320]} visibleBars="all" /></div>
 }
 
 export function YieldCurveChart({ rows, onSelect }: { rows: ResearchRow[]; onSelect: (term: number) => void }) {
   const points = rows.filter(row => typeof row.term_years === 'number' && typeof row.value === 'number').map(row => ({ x: Number(row.term_years), y: Number(row.value) * 100 })).sort((a, b) => a.x - b.x)
-  if (!points.length) return null
+  if (!points.length) return <Notice empty="暂无收益率曲线数据" />
   const maxX = Math.max(...points.map(point => point.x), 1)
   const minimum = Math.min(...points.map(point => point.y))
   const maximum = Math.max(...points.map(point => point.y))
