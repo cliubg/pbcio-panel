@@ -87,7 +87,12 @@ def collect_runtime_notices(
     python_library = (Path(sys.base_prefix) / "lib" / (sysconfig.get_config_var("LDLIBRARY") or "")).resolve()
     project_paths = tuple(
         (root / item).resolve()
-        for item in ("backend/app", "frontend/dist", "packages/pbcio-host-core/src")
+        for item in (
+            "backend/app",
+            "frontend/dist",
+            "packages/pbcio-host-core/src",
+            "packaging/pbcio_demo_bundles",
+        )
     )
     project_files = {
         root / "LICENSE", root / "tiers.yaml", root / "frontend" / "package.json",
