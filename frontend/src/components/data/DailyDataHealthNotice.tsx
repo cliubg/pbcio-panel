@@ -1,5 +1,5 @@
 import { AlertTriangle } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { type DailyDataRevisions, type IntegrityAsset } from '@/lib/api'
 import { useDailyIntegrity } from '@/lib/useSharedQueries'
 import { DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
@@ -7,6 +7,9 @@ import { DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
 const LABELS: Record<IntegrityAsset, string> = { stock: '股票', etf: 'ETF', index: '指数' }
 
 export function DailyDataHealthNotice() {
+  const location = useLocation()
+  // 样本页读内置离线数据，与真实日K修补状态无关；横幅只对真实数据页面呈现（UI-OBS-01 ①）。
+  const isSample = new URLSearchParams(location.search).get('data_mode') === 'sample'
   const health = useDailyIntegrity({ poll: true })
   const qc = useQueryClient()
   const previous = useRef<string | null>(null)
@@ -21,7 +24,7 @@ export function DailyDataHealthNotice() {
     previous.current = version
   }, [version, qc])
   const assets = health.data?.blocking_assets ?? []
-  if (!assets.length) return null
+  if (isSample || !assets.length) return null
   return (
     <div role="alert" className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-btn border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
