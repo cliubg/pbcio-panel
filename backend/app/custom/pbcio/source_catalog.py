@@ -1,4 +1,6 @@
 """Publish research source settings in TSP's original data-source catalog."""
+from datetime import date
+
 from app.data_providers.pbcio.chinabond_cdb import CDB_NAME, CDB_SYMBOL
 from app.data_providers.pbcio.macro import CHINABOND_CURVES
 from app.extensions import DataSourceCatalog, DataSourceCatalogContext
@@ -48,12 +50,97 @@ _CHINABOND_CURVE_CHOICES = [
     *({'symbol': details[0], 'label': name} for name, details in CHINABOND_CURVES.items()),
     {'symbol': CDB_SYMBOL, 'label': CDB_NAME + '（年度标准期限）'},
 ]
+
+# 外汇 4 条内置序列的目录声明。频率、单位与 provider 自身发布口径一致，
+# 报价身份与方向按队列卡 §3.2 冻结：DEXCHUS 是纽约时点不是在岸即期，
+# CFETS_RMB.CN 是周频不补日频。最新观察日与 source-health 只按真实回执补全。
+FX_SERIES_CATALOG = (
+    {
+        'symbol': 'DEXCHUS', 'source': 'fed_h10', 'label': '美元兑人民币（纽约中午）',
+        'frequency': 'daily', 'unit': 'CNY/USD',
+        'quote_direction': '直接标价（1 美元兑人民币），数值上升=人民币贬值',
+        'quote_identity': '美联储 H.10 纽约中午买入价，纽约时点，不是在岸即期',
+    },
+    {
+        'symbol': 'CFETS_USDCNY.CN', 'source': 'chinamoney', 'label': '美元兑人民币中间价',
+        'frequency': 'daily', 'unit': 'CNY/USD',
+        'quote_direction': '直接标价（1 美元兑人民币），数值上升=人民币贬值',
+        'quote_identity': 'CFETS 在岸人民币兑美元中间价，不是纽约时点价',
+    },
+    {
+        'symbol': 'CFETS_RMB.CN', 'source': 'chinamoney', 'label': 'CFETS人民币汇率指数',
+        'frequency': 'weekly', 'unit': 'index_points',
+        'quote_direction': '指数（人民币对一篮子货币），数值上升=人民币对篮子升值',
+        'quote_identity': 'CFETS 人民币汇率指数点位，按公布频率发布，不补日频',
+    },
+    {
+        'symbol': 'DXY', 'source': 'yahoo', 'label': 'ICE 美元指数',
+        'frequency': 'daily', 'unit': 'index_points',
+        'quote_direction': '指数（美元对一篮子货币），数值上升=美元走强',
+        'quote_identity': 'ICE 美元指数点位，不是 USD/CNY 报价',
+    },
+)
+FX_SERIES_BY_SYMBOL = {row['symbol']: row for row in FX_SERIES_CATALOG}
+FX_SOURCES = tuple(dict.fromkeys(row['source'] for row in FX_SERIES_CATALOG))
+
+
+def _fx_series_choices(source: str) -> list[dict]:
+    return [{'symbol': row['symbol'], 'label': row['label']}
+            for row in FX_SERIES_CATALOG if row['source'] == source]
+
+
+def _fx_series_state(display_status: str) -> str:
+    if display_status == 'succeeded':
+        return 'ok'
+    if display_status == 'partial':
+        return 'partial'
+    return 'fail'
+
+
+def _fx_series_entries(source: str, health_entry: dict | None, published: dict) -> list[dict]:
+    """按 source-health 真实回执与已发布观察日补全外汇目录条目。
+
+    无发布记录即空态（latest_observation_date/coverage 为 None），不补造行。
+    回执缺失或非 succeeded/partial 一律给明确 fail/partial。
+    """
+    health = health_entry or {}
+    display_status = str(health.get('display_status') or 'not_synced')
+    today = date.today().isoformat()
+    output = []
+    for item in FX_SERIES_CATALOG:
+        if item['source'] != source:
+            continue
+        entry = published.get(item['symbol']) or {}
+        latest = entry.get('latest_observed_date') or entry.get('last_date')
+        if latest and str(latest) > today:
+            latest = None
+        output.append({
+            'symbol': item['symbol'], 'label': item['label'],
+            'frequency': item['frequency'], 'unit': item['unit'],
+            'quote_direction': item['quote_direction'], 'quote_identity': item['quote_identity'],
+            'source': source, 'source_display_name': SOURCE_TITLES.get(source, source),
+            'latest_observation_date': latest,
+            'coverage': ({
+                'rows': entry.get('rows'), 'first_date': entry.get('first_date'),
+                'last_date': latest, 'updated_at': entry.get('updated_at'),
+            } if entry else None),
+            'source_health': {
+                'status': health.get('status'), 'display_status': display_status,
+                'state': _fx_series_state(display_status), 'checked_at': health.get('checked_at'),
+                'error_category': health.get('error_category'), 'error': health.get('error'),
+            },
+        })
+    return output
+
+
 SOURCE_CHOICES = {
-    'fed_h10': {'series': [{'symbol': 'DEXCHUS', 'label': '美元兑人民币（纽约中午）'}]},
+    'fed_h10': {'series': _fx_series_choices('fed_h10')},
     'eia': {'series': [{'symbol': 'DCOILWTICO', 'label': 'WTI 库欣现货'}, {'symbol': 'DCOILBRENTEU', 'label': 'Brent 欧洲现货'}]},
     'tushare': {'series': [{'symbol': 'XAUUSD.FXCM', 'label': '黄金现货买入报价'},
                            {'symbol': 'XAGUSD.FXCM', 'label': '白银现货买入报价'}]},
     'chinabond': {'yield_curve': _CHINABOND_CURVE_CHOICES, 'series': _CHINABOND_CURVE_CHOICES},
+    'chinamoney': {'series': _fx_series_choices('chinamoney')},
+    'yahoo': {'series': _fx_series_choices('yahoo')},
 }
 
 # CMD-DATA-01: 商品现货目录回执字段。来源显示名以 source-health 真实回执所属
@@ -79,7 +166,9 @@ def _series_catalog_choices(choices: dict, directory: dict[str, dict]) -> dict:
 
 class ResearchSourceCatalog(DataSourceCatalog):
     def list_sources(self, context: DataSourceCatalogContext) -> tuple[dict, ...]:
-        state = get_service(context.data_dir, context.repository).sources()
+        service = get_service(context.data_dir, context.repository)
+        state = service.sources()
+        manifest = service.store.manifest()
         output = []
         for source in state['sources']:
             name = source['name']
@@ -103,12 +192,20 @@ class ResearchSourceCatalog(DataSourceCatalog):
                 labels['catalog'] = '境内公募目录'
             terms = SOURCE_TERMS.get(name)
             choices = SOURCE_CHOICES.get(name)
+<<<<<<< HEAD
             if choices:
                 directory = {
                     str(row.get("symbol") or ""): row
                     for row in state.get("commodity_series_catalog", {}).get("series", [])
                 }
                 choices = _series_catalog_choices(choices, directory)
+=======
+            if name in FX_SOURCES:
+                choices = {**(choices or {}), 'series': _fx_series_entries(
+                    name, source.get('health', {}).get('series'),
+                    manifest.get('datasets', {}).get('series', {}).get(name, {}),
+                )}
+>>>>>>> 537e4537 (feat(data): fx series catalog receipts and plans)
             output.append({**source, 'display_name': SOURCE_TITLES.get(name, source['display_name']),
                            **({'usage_note': terms[0], 'terms_url': terms[1]} if terms else {}),
                            **({'dataset_choices': choices} if choices else {}),
