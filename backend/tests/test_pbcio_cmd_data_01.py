@@ -165,8 +165,8 @@ def test_source_catalog_choices_carry_series_metadata_without_mixed_symbols(tmp_
     assert tushare_choices[0]["status"] == "fail"
     assert "WTI" in eia_choices[0]["label"] and "黄金" not in eia_choices[0]["label"]
     assert "白银" in tushare_choices[1]["label"] and "Brent" not in tushare_choices[1]["label"]
-    # 目录里非商品序列不受本次目录回执影响。
-    assert "unit" not in sources["fed_h10"]["dataset_choices"]["series"][0]
+    # 目录里非商品序列不受本次商品目录回执影响（fed_h10 的单位来自外汇自身声明，非商品单位）。
+    assert sources["fed_h10"]["dataset_choices"]["series"][0].get("unit") not in {"USD/barrel", "USD/oz"}
 
 
 def test_tushare_fx_spot_rows_declare_bid_spot_identity(tmp_path):
